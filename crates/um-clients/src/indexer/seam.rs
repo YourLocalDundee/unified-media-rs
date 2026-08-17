@@ -25,6 +25,12 @@
 //!
 //! Until then the service uses [`SeederRanker`], which is exactly the ordering
 //! `searchAllIndexers` returns today.
+//!
+//! The golden fixtures that gate this work are already captured and landed:
+//! `tests/fixtures/golden-parse-rank/` holds 56,408 executed TS input/output pairs, and
+//! `tests/golden_parse_rank.rs` is the harness. Its pending assertions are `#[ignore]`d behind the
+//! `golden-parity` feature; the README next to the fixtures documents the two edits that switch
+//! them on. Write the port against those fixtures rather than against a reading of the TS.
 
 use super::types::{SearchParams, SearchResult};
 
