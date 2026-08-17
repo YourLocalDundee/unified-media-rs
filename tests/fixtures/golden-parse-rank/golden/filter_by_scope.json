@@ -1,0 +1,31 @@
+{
+  "fixture": "filter_by_scope",
+  "ts_function": "src/lib/automation/grabber.ts :: filterByScope",
+  "case_shape": "cases[i] = array of scope_pool indices kept, or null, for scope_inputs.items[i]. Positional.",
+  "notes": "Year pin runs before every scope branch. null is the not_found sentinel and is distinct from an empty list.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 14,
+  "cases": [
+    [0,1,3,4,5,6,7,8,9,10],
+    [0,1,2,3,4,5,6,7,8,9,10],
+    [0,1,3,4,5,6,7,8],
+    [0,1,2,3,4,5,6,7,8],
+    [5],
+    [5,7],
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    [0,1,2,3,4,5,6,7,8,9,10]
+  ]
+}

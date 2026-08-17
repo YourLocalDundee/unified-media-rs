@@ -1,0 +1,20 @@
+{
+  "fixture": "split_tiers",
+  "ts_function": "src/lib/automation/grabber.ts :: splitTiers",
+  "case_shape": "cases = [set_id, input_candidates[{r: result_index, score, gates}], {tier1: [{r, score}], tier2: [{r, score}]}].",
+  "notes": "Tier 1 = ungated AND live (seeders > 0); everything else is tier 2. Both tiers are sorted by score descending.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 3,
+  "cases": [
+    ["no-gates",[{"r":0,"score":0,"gates":[]},{"r":1,"score":37,"gates":[]},{"r":2,"score":74,"gates":[]},{"r":3,"score":111,"gates":[]},{"r":4,"score":148,"gates":[]},{"r":5,"score":185,"gates":[]},{"r":6,"score":11,"gates":[]},{"r":7,"score":48,"gates":[]},{"r":8,"score":85,"gates":[]},{"r":9,"score":122,"gates":[]},{"r":10,"score":159,"gates":[]},{"r":11,"score":196,"gates":[]},{"r":12,"score":22,"gates":[]},{"r":13,"score":59,"gates":[]},{"r":14,"score":96,"gates":[]},{"r":15,"score":133,"gates":[]},{"r":16,"score":170,"gates":[]},{"r":17,"score":207,"gates":[]},{"r":18,"score":33,"gates":[]},{"r":19,"score":70,"gates":[]},{"r":20,"score":107,"gates":[]},{"r":21,"score":144,"gates":[]},{"r":22,"score":181,"gates":[]},{"r":23,"score":7,"gates":[]},{"r":24,"score":44,"gates":[]}],{"tier1":[{"r":17,"score":207},{"r":11,"score":196},{"r":5,"score":185},{"r":22,"score":181},{"r":16,"score":170},{"r":10,"score":159},{"r":4,"score":148},{"r":21,"score":144},{"r":15,"score":133},{"r":9,"score":122},{"r":3,"score":111},{"r":20,"score":107},{"r":14,"score":96},{"r":8,"score":85},{"r":2,"score":74},{"r":19,"score":70},{"r":13,"score":59},{"r":7,"score":48},{"r":24,"score":44},{"r":1,"score":37},{"r":18,"score":33},{"r":12,"score":22},{"r":6,"score":11},{"r":23,"score":7},{"r":0,"score":0}],"tier2":[]}],
+    ["some-gated",[{"r":0,"score":0,"gates":["sample"]},{"r":1,"score":37,"gates":[]},{"r":2,"score":74,"gates":[]},{"r":3,"score":111,"gates":["sample"]},{"r":4,"score":148,"gates":[]},{"r":5,"score":185,"gates":[]},{"r":6,"score":11,"gates":["sample"]},{"r":7,"score":48,"gates":[]},{"r":8,"score":85,"gates":[]},{"r":9,"score":122,"gates":["sample"]},{"r":10,"score":159,"gates":[]},{"r":11,"score":196,"gates":[]},{"r":12,"score":22,"gates":["sample"]},{"r":13,"score":59,"gates":[]},{"r":14,"score":96,"gates":[]},{"r":15,"score":133,"gates":["sample"]},{"r":16,"score":170,"gates":[]},{"r":17,"score":207,"gates":[]},{"r":18,"score":33,"gates":["sample"]},{"r":19,"score":70,"gates":[]},{"r":20,"score":107,"gates":[]},{"r":21,"score":144,"gates":["sample"]},{"r":22,"score":181,"gates":[]},{"r":23,"score":7,"gates":[]},{"r":24,"score":44,"gates":["sample"]}],{"tier1":[{"r":17,"score":207},{"r":11,"score":196},{"r":5,"score":185},{"r":22,"score":181},{"r":16,"score":170},{"r":10,"score":159},{"r":4,"score":148},{"r":20,"score":107},{"r":14,"score":96},{"r":8,"score":85},{"r":2,"score":74},{"r":19,"score":70},{"r":13,"score":59},{"r":7,"score":48},{"r":1,"score":37},{"r":23,"score":7}],"tier2":[{"r":21,"score":144},{"r":15,"score":133},{"r":9,"score":122},{"r":3,"score":111},{"r":24,"score":44},{"r":18,"score":33},{"r":12,"score":22},{"r":6,"score":11},{"r":0,"score":0}]}],
+    ["empty",[],{"tier1":[],"tier2":[]}]
+  ]
+}

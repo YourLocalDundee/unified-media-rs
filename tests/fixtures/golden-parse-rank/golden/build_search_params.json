@@ -1,0 +1,31 @@
+{
+  "fixture": "build_search_params",
+  "ts_function": "src/lib/automation/grabber.ts :: buildSearchParams",
+  "case_shape": "cases[i] = {q, cats} for scope_inputs.items[i]. Positional.",
+  "notes": "ep.e > 99 switches to a bare absolute-number query for anime indexers.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 14,
+  "cases": [
+    {"q":"Harry Potter and the Chamber of Secrets","cats":"2000"},
+    {"q":"One Piece","cats":"5000"},
+    {"q":"One Piece","cats":"5000"},
+    {"q":"One Piece","cats":"5000"},
+    {"q":"The Legend of Korra S02","cats":"5000"},
+    {"q":"Avatar The Last Airbender","cats":"5000"},
+    {"q":"InuYasha","cats":"5000"},
+    {"q":"InuYasha","cats":"5000"},
+    {"q":"Naruto Shippuden S01E22","cats":"5000"},
+    {"q":"One Piece 422","cats":"5000"},
+    {"q":"One Piece 422","cats":"5000"},
+    {"q":"One Piece","cats":"5000"},
+    {"q":"One Piece","cats":"5000"},
+    {"q":"Hunter x Hunter (2011)","cats":"5000"}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "fixture": "select_covering_packs",
+  "ts_function": "src/lib/automation/grabber.ts :: selectCoveringPacks",
+  "case_shape": "cases = [request_set_id, {chosen: [{release_title, covers[]}], covered: number[]}]. Candidates are scope_inputs.pack_candidates.",
+  "notes": "Widest coverage first, ties by score descending. Dead packs are skipped and a pack must cover at least 2 requested numbers to qualify.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 5,
+  "cases": [
+    ["arc-422-430",{"chosen":[{"release_title":"One Piece - 422-458 [1080p][Impel Down Arc][Multi-Audio]","covers":[422,423,424,425,426,427,428,429,430]}],"covered":[422,423,424,425,426,427,428,429,430]}],
+    ["ep-1-24",{"chosen":[{"release_title":"[Anime Time] One Piece (001-1071) [Batch] [1080p][HEVC 10bit x265][AAC][Eng Sub]","covers":[1,2,3,4,5,6,7,8,9,10,11,12,24]}],"covered":[1,2,3,4,5,6,7,8,9,10,11,12,24]}],
+    ["single",{"chosen":[],"covered":[]}],
+    ["empty",{"chosen":[],"covered":[]}],
+    ["dupes-and-zero",{"chosen":[{"release_title":"One Piece - 422-458 [1080p][Impel Down Arc][Multi-Audio]","covers":[422,423]}],"covered":[422,423]}]
+  ]
+}

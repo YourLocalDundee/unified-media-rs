@@ -1,0 +1,23 @@
+{
+  "fixture": "child_category_ids",
+  "ts_function": "src/lib/indexer/categories.ts :: childCategoryIds",
+  "case_shape": "cases = [parent_id, child_ids[]].",
+  "notes": "Derived from the fixed NEWZNAB_STANDARD_CATEGORIES table in inputs/scoring_config.json.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 6,
+  "cases": [
+    ["2000",["2040","2045"]],
+    ["5000",["5040","5045","5070","5080"]],
+    ["3000",[]],
+    ["7000",[]],
+    ["5040",[]],
+    ["9999",[]]
+  ]
+}

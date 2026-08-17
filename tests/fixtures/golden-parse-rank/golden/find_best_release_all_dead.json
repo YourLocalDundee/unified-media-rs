@@ -1,0 +1,22 @@
+{
+  "fixture": "find_best_release_all_dead",
+  "ts_function": "src/lib/automation/grabber.ts :: findBestRelease",
+  "case_shape": "cases = [profile_name, result | null]; pool is torznab_results.results[0..20) with seeders forced to 0.",
+  "notes": "Every candidate dead means auto-pick must return null regardless of quality.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 5,
+  "cases": [
+    ["Any",null],
+    ["1080p",null],
+    ["4K",null],
+    ["__capture_all_formats",null],
+    ["__capture_negative_formats",null]
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "fixture": "tmdb_get_arcs",
+  "ts_function": "src/lib/media-server/tmdb.ts :: getArcs",
+  "case_shape": "cases = [scenario_id, SeriesArc[]]. Scenarios are in inputs/tmdb_episode_groups.json.",
+  "notes": "Type-5 episode-group resolution. Selection precedence: a name matching /arcs?\\s*\\(official\\)/i, then /\\barc\\b/i, then any type 5, then none. Season-0 episodes and episode_number <= 0 are dropped, arcs left with no episodes are dropped, and the rest are sorted by `order`. The HTTP boundary is stubbed; no live TMDB call was made and the payloads are constructed.",
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "case_count": 9,
+  "cases": [
+    ["one-piece-arcs-official-preferred",[{"id":"arc-romance-dawn","order":0,"name":"Romance Dawn","episodes":[{"s":1,"e":1,"name":"I'm Luffy!","airDate":"1999-10-20","stillPath":"/b.jpg","overview":"o2","runtime":24,"voteAverage":8.3}],"episodeCount":1},{"id":"arc-impel-down","order":1,"name":"Impel Down","episodes":[{"s":13,"e":422,"name":"Ace Rescue","airDate":"2009-10-18","stillPath":"/a.jpg","overview":"o1","runtime":24,"voteAverage":7.9},{"s":13,"e":423,"name":"Impel Down","airDate":"2009-10-25","stillPath":null,"overview":null,"runtime":24,"voteAverage":8.1}],"episodeCount":2}]],
+    ["arc-word-fallback",[{"id":"g1","order":0,"name":"Saiyan Saga","episodes":[{"s":1,"e":1,"name":"E1","airDate":"1989-04-26","stillPath":null,"overview":null,"runtime":24,"voteAverage":7.5},{"s":1,"e":2,"name":"E2","airDate":"1989-05-03","stillPath":null,"overview":null,"runtime":24,"voteAverage":7.6}],"episodeCount":2}]],
+    ["any-type-5-fallback",[{"id":"b1","order":1,"name":"Block One","episodes":[{"s":1,"e":3,"name":null,"airDate":null,"stillPath":null,"overview":null,"runtime":null,"voteAverage":null}],"episodeCount":1},{"id":"b2","order":2,"name":"Block Two","episodes":[{"s":2,"e":14,"name":null,"airDate":null,"stillPath":null,"overview":null,"runtime":null,"voteAverage":null}],"episodeCount":1}]],
+    ["no-type-5-group",[]],
+    ["empty-results",[]],
+    ["missing-results-key",[]],
+    ["detail-404-network-failure",[]],
+    ["detail-missing-groups-key",[]],
+    ["group-missing-order-field",[{"id":"n1","order":0,"name":"No Order A","episodes":[{"s":1,"e":1,"name":null,"airDate":null,"stillPath":null,"overview":null,"runtime":null,"voteAverage":null}],"episodeCount":1},{"id":"n2","order":0,"name":"No Order B","episodes":[{"s":1,"e":2,"name":null,"airDate":null,"stillPath":null,"overview":null,"runtime":null,"voteAverage":null}],"episodeCount":1}]]
+  ]
+}

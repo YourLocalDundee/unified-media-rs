@@ -1,0 +1,46 @@
+{
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "inputs": [
+    "caps_xml.json",
+    "release_names.json",
+    "scope_inputs.json",
+    "scoring_config.json",
+    "tmdb_episode_groups.json",
+    "torznab_results.json",
+    "torznab_xml.json"
+  ],
+  "golden": [
+    "auto_pick_score.json",
+    "build_search_params.json",
+    "child_category_ids.json",
+    "compute_scope_key.json",
+    "detect_suspicious_upscale.json",
+    "evaluate_gates.json",
+    "extract_title.json",
+    "filter_by_scope.json",
+    "find_best_release.json",
+    "find_best_release_all_dead.json",
+    "flag_patterns.json",
+    "gate_key.json",
+    "normalize_info_hash.json",
+    "parse_audio_mode.json",
+    "parse_caps_xml.json",
+    "parse_language.json",
+    "parse_release_name.json",
+    "parse_xml.json",
+    "resolve_categories_for_indexer.json",
+    "score_release.json",
+    "score_release_soft.json",
+    "score_with_profile.json",
+    "select_covering_packs.json",
+    "split_tiers.json",
+    "tmdb_get_arcs.json"
+  ]
+}

@@ -1,0 +1,1124 @@
+{
+  "provenance": {
+    "ts_repo": "/home/joe/unified-media",
+    "ts_commit": "30b293c1a19abd94f0fbf3184299b0c73f0b94ad",
+    "ts_commit_date": "2026-08-16T17:41:22-05:00",
+    "ts_working_tree": "dirty at capture time, but none of the captured modules were modified (parser.ts, quality.ts, flags.ts, gates.ts, fake-upscale.ts, scope-key.ts, grabber.ts, indexer/*, media-server/tmdb.ts are all clean at 30b293c)",
+    "db_snapshot": "unified-snapshot.db (read-only copy of the live DB taken 2026-08-16)",
+    "captured_at": "2026-08-16"
+  },
+  "notes": "Everything the scorers read besides the release title. custom_formats/profiles 900+901 are constructed (the live DB has zero custom_formats rows); profiles 1/2/3 and quality_tiers are real snapshot rows.",
+  "condition_sets": [
+    {
+      "id": "any",
+      "conditions": []
+    },
+    {
+      "id": "req-1080p",
+      "conditions": [
+        {
+          "type": "resolution",
+          "value": "1080p",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "req-2160p",
+      "conditions": [
+        {
+          "type": "resolution",
+          "value": "2160p",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "pref-1080p",
+      "conditions": [
+        {
+          "type": "resolution",
+          "value": "1080p",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "req-x265",
+      "conditions": [
+        {
+          "type": "codec",
+          "value": "x265",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "pref-webdl",
+      "conditions": [
+        {
+          "type": "source",
+          "value": "WEB-DL",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "no-remux",
+      "conditions": [
+        {
+          "type": "source",
+          "value": "BluRay REMUX",
+          "required": true,
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": "multi-1080p-x264-bluray",
+      "conditions": [
+        {
+          "type": "resolution",
+          "value": "1080p",
+          "required": true
+        },
+        {
+          "type": "codec",
+          "value": "x264",
+          "required": false
+        },
+        {
+          "type": "source",
+          "value": "BluRay",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "score_profile_ids": [
+    1,
+    2,
+    3,
+    900,
+    901
+  ],
+  "score_sizes": [
+    null,
+    0,
+    1610612736,
+    5368709120,
+    32212254720,
+    64424509440
+  ],
+  "custom_formats": [
+    {
+      "id": 901,
+      "name": "Remux Tier",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "remux",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 902,
+      "name": "HDR",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "hdr",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 903,
+      "name": "HDR10+",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "hdr10plus",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 904,
+      "name": "Dolby Vision",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "dv",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 905,
+      "name": "Atmos",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "atmos",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 906,
+      "name": "Proper",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "proper",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 907,
+      "name": "Repack",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "repack",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 908,
+      "name": "Internal",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "internal",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 909,
+      "name": "Extended Edition",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "extended",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 910,
+      "name": "Uncut",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "uncut",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 911,
+      "name": "Hybrid",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "hybrid",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 912,
+      "name": "IMAX",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "imax",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 913,
+      "name": "Director's Cut",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "directors_cut",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 914,
+      "name": "Theatrical",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "theatrical",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 915,
+      "name": "Remastered",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "remastered",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 916,
+      "name": "Unrated",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "unrated",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 917,
+      "name": "Real",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "real",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 918,
+      "name": "Hardcoded Subs",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "hc",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 919,
+      "name": "Unknown Flag Fallback",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "DDP5.1",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 920,
+      "name": "Res 2160p",
+      "specs": [
+        {
+          "type": "resolution",
+          "value": "2160p",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 921,
+      "name": "Res 1080p",
+      "specs": [
+        {
+          "type": "resolution",
+          "value": "1080p",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 922,
+      "name": "Source contains web",
+      "specs": [
+        {
+          "type": "source",
+          "value": "web",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 923,
+      "name": "Codec x265",
+      "specs": [
+        {
+          "type": "codec",
+          "value": "x265",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 924,
+      "name": "Lang fr",
+      "specs": [
+        {
+          "type": "language",
+          "value": "fr",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 925,
+      "name": "Lang ja",
+      "specs": [
+        {
+          "type": "language",
+          "value": "ja",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 926,
+      "name": "Group NTb",
+      "specs": [
+        {
+          "type": "release_group",
+          "value": "NTb",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 927,
+      "name": "Size 2-8GB",
+      "specs": [
+        {
+          "type": "size",
+          "value": "2-8",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 928,
+      "name": "Size under 25GB",
+      "specs": [
+        {
+          "type": "size",
+          "value": "-25",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 929,
+      "name": "Size over 40GB",
+      "specs": [
+        {
+          "type": "size",
+          "value": "40-",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 930,
+      "name": "Title regex anime group",
+      "specs": [
+        {
+          "type": "title_regex",
+          "value": "^\\[[A-Za-z0-9 _-]+\\]",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 931,
+      "name": "Not Remux",
+      "specs": [
+        {
+          "type": "flag",
+          "value": "remux",
+          "required": true,
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": 932,
+      "name": "Not 720p",
+      "specs": [
+        {
+          "type": "resolution",
+          "value": "720p",
+          "required": true,
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": 933,
+      "name": "Invalid regex (must not throw)",
+      "specs": [
+        {
+          "type": "title_regex",
+          "value": "([unclosed",
+          "required": true,
+          "negate": false
+        }
+      ]
+    },
+    {
+      "id": 934,
+      "name": "AND: 2160p + remux + not hc",
+      "specs": [
+        {
+          "type": "resolution",
+          "value": "2160p",
+          "required": true,
+          "negate": false
+        },
+        {
+          "type": "flag",
+          "value": "remux",
+          "required": true,
+          "negate": false
+        },
+        {
+          "type": "flag",
+          "value": "hc",
+          "required": true,
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": 935,
+      "name": "Empty specs (matches everything)",
+      "specs": []
+    }
+  ],
+  "capture_profiles": [
+    {
+      "id": 900,
+      "name": "__capture_all_formats",
+      "conditions": []
+    },
+    {
+      "id": 901,
+      "name": "__capture_negative_formats",
+      "conditions": [
+        {
+          "type": "resolution",
+          "value": "1080p",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "profile_format_scores": {
+    "900": [
+      [
+        901,
+        3
+      ],
+      [
+        902,
+        6
+      ],
+      [
+        903,
+        9
+      ],
+      [
+        904,
+        12
+      ],
+      [
+        905,
+        15
+      ],
+      [
+        906,
+        18
+      ],
+      [
+        907,
+        21
+      ],
+      [
+        908,
+        24
+      ],
+      [
+        909,
+        27
+      ],
+      [
+        910,
+        30
+      ],
+      [
+        911,
+        33
+      ],
+      [
+        912,
+        36
+      ],
+      [
+        913,
+        39
+      ],
+      [
+        914,
+        42
+      ],
+      [
+        915,
+        45
+      ],
+      [
+        916,
+        48
+      ],
+      [
+        917,
+        51
+      ],
+      [
+        918,
+        54
+      ],
+      [
+        919,
+        57
+      ],
+      [
+        920,
+        60
+      ],
+      [
+        921,
+        63
+      ],
+      [
+        922,
+        66
+      ],
+      [
+        923,
+        69
+      ],
+      [
+        924,
+        72
+      ],
+      [
+        925,
+        75
+      ],
+      [
+        926,
+        78
+      ],
+      [
+        927,
+        81
+      ],
+      [
+        928,
+        84
+      ],
+      [
+        929,
+        87
+      ],
+      [
+        930,
+        90
+      ],
+      [
+        931,
+        93
+      ],
+      [
+        932,
+        96
+      ],
+      [
+        933,
+        99
+      ],
+      [
+        934,
+        102
+      ],
+      [
+        935,
+        105
+      ]
+    ],
+    "901": [
+      [
+        918,
+        -500
+      ],
+      [
+        931,
+        25
+      ],
+      [
+        932,
+        10
+      ],
+      [
+        935,
+        1
+      ]
+    ]
+  },
+  "quality_tiers": [
+    {
+      "id": 1,
+      "name": "Unknown",
+      "label": "Unknown",
+      "weight": 1
+    },
+    {
+      "id": 2,
+      "name": "SDTV",
+      "label": "SDTV",
+      "weight": 2
+    },
+    {
+      "id": 3,
+      "name": "WEBRip-480p",
+      "label": "WEBRip-480p",
+      "weight": 3
+    },
+    {
+      "id": 4,
+      "name": "WEBDL-480p",
+      "label": "WEBDL-480p",
+      "weight": 3
+    },
+    {
+      "id": 5,
+      "name": "DVD",
+      "label": "DVD",
+      "weight": 4
+    },
+    {
+      "id": 6,
+      "name": "Bluray-480p",
+      "label": "Bluray-480p",
+      "weight": 5
+    },
+    {
+      "id": 7,
+      "name": "WEBRip-720p",
+      "label": "WEBRip-720p",
+      "weight": 7
+    },
+    {
+      "id": 8,
+      "name": "WEBDL-720p",
+      "label": "WEBDL-720p",
+      "weight": 8
+    },
+    {
+      "id": 9,
+      "name": "HDTV-720p",
+      "label": "HDTV-720p",
+      "weight": 7
+    },
+    {
+      "id": 10,
+      "name": "Bluray-720p",
+      "label": "Bluray-720p",
+      "weight": 9
+    },
+    {
+      "id": 11,
+      "name": "HDTV-1080p",
+      "label": "HDTV-1080p",
+      "weight": 10
+    },
+    {
+      "id": 12,
+      "name": "WEBRip-1080p",
+      "label": "WEBRip-1080p",
+      "weight": 11
+    },
+    {
+      "id": 13,
+      "name": "WEBDL-1080p",
+      "label": "WEBDL-1080p",
+      "weight": 12
+    },
+    {
+      "id": 14,
+      "name": "Bluray-1080p",
+      "label": "Bluray-1080p",
+      "weight": 13
+    },
+    {
+      "id": 15,
+      "name": "Bluray-1080p-Remux",
+      "label": "Bluray-1080p-Remux",
+      "weight": 14
+    },
+    {
+      "id": 16,
+      "name": "WEBDL-2160p",
+      "label": "WEBDL-2160p",
+      "weight": 15
+    },
+    {
+      "id": 17,
+      "name": "WEBRip-2160p",
+      "label": "WEBRip-2160p",
+      "weight": 15
+    },
+    {
+      "id": 18,
+      "name": "Bluray-2160p",
+      "label": "Bluray-2160p",
+      "weight": 17
+    },
+    {
+      "id": 19,
+      "name": "Bluray-2160p-Remux",
+      "label": "Bluray-2160p-Remux",
+      "weight": 18
+    }
+  ],
+  "gate_configs": [
+    {
+      "id": "movie-default",
+      "config": {
+        "minSeeders": 1,
+        "maxSizeBytes": 107374182400
+      }
+    },
+    {
+      "id": "tv-default",
+      "config": {
+        "minSeeders": 1,
+        "maxSizeBytes": 214748364800
+      }
+    },
+    {
+      "id": "min-seed-5",
+      "config": {
+        "minSeeders": 5,
+        "maxSizeBytes": 107374182400
+      }
+    },
+    {
+      "id": "no-size-cap",
+      "config": {
+        "minSeeders": 1,
+        "maxSizeBytes": 0
+      }
+    },
+    {
+      "id": "tiny-cap-1gb",
+      "config": {
+        "minSeeders": 0,
+        "maxSizeBytes": 1073741824
+      }
+    }
+  ],
+  "gate_reason_labels": {
+    "blocklisted": "Blocklisted (previously failed)",
+    "dead": "No seeders",
+    "sample": "Sample file",
+    "oversize": "Exceeds max size"
+  },
+  "blocked_hashes": [
+    "a6964f9ed662a2820fd29889828e89111654391c",
+    "043b5e68f4646b94d1f970ece9eca37873da0cf7",
+    "2be253f52863059094e58c840d2a1131613369cd",
+    "6253b83c2977fb9ff86781db6e6fa0dcd3dc6dbd",
+    "01c71ee4c193a261c46c9eb46698a962265ac51a",
+    "13d8cf1f5ff652b544ac4cabdb0d8a925b9cf43c",
+    "35618e7d174572127dc15407a3cba2f766e85e1e",
+    "a8a8c523cea8985c6cb1605faf7f511069375645",
+    "b180e5f9bedb01cf3de1ffd4a8db9bca16315617",
+    "49f463c2b5cf40b37971e970deb9984bc9a9761b"
+  ],
+  "rank_profiles": [
+    {
+      "id": 1,
+      "name": "Any",
+      "conditions": "[]",
+      "delay_minutes": 0
+    },
+    {
+      "id": 2,
+      "name": "1080p",
+      "conditions": "[{\"type\":\"resolution\",\"value\":\"1080p\",\"required\":true}]",
+      "delay_minutes": 0
+    },
+    {
+      "id": 3,
+      "name": "4K",
+      "conditions": "[{\"type\":\"resolution\",\"value\":\"2160p\",\"required\":true}]",
+      "delay_minutes": 0
+    },
+    {
+      "id": 900,
+      "name": "__capture_all_formats",
+      "conditions": "[]",
+      "delay_minutes": 0
+    },
+    {
+      "id": 901,
+      "name": "__capture_negative_formats",
+      "conditions": "[{\"type\":\"resolution\",\"value\":\"1080p\",\"required\":true}]",
+      "delay_minutes": 0
+    }
+  ],
+  "malformed_profile": {
+    "id": 2,
+    "name": "malformed-conditions",
+    "conditions": "not json",
+    "delay_minutes": 0
+  },
+  "pref_combos": [
+    {
+      "id": "any/any/-",
+      "language": "any",
+      "audioMode": "any",
+      "mediaType": null
+    },
+    {
+      "id": "any/any/movie",
+      "language": "any",
+      "audioMode": "any",
+      "mediaType": "movie"
+    },
+    {
+      "id": "any/any/tv",
+      "language": "any",
+      "audioMode": "any",
+      "mediaType": "tv"
+    },
+    {
+      "id": "en/any/tv",
+      "language": "en",
+      "audioMode": "any",
+      "mediaType": "tv"
+    },
+    {
+      "id": "ja/sub/tv",
+      "language": "ja",
+      "audioMode": "sub",
+      "mediaType": "tv"
+    },
+    {
+      "id": "fr/dub/movie",
+      "language": "fr",
+      "audioMode": "dub",
+      "mediaType": "movie"
+    }
+  ],
+  "upscale_sizes": [
+    0,
+    214748364.8,
+    644245094.4,
+    2576980377.6,
+    2684354560,
+    12884901888,
+    64424509440
+  ],
+  "required_miss_penalty": -100,
+  "seed_dead_penalty": -1000,
+  "seed_cap": 100,
+  "lang_miss_penalty": -100,
+  "audio_miss_penalty": -100,
+  "suspicious_upscale_penalty": -150,
+  "flag_order": [
+    "proper",
+    "repack",
+    "internal",
+    "real",
+    "extended",
+    "uncut",
+    "remux",
+    "hybrid",
+    "hdr10plus",
+    "hdr",
+    "dv",
+    "atmos",
+    "imax",
+    "directors_cut",
+    "theatrical",
+    "remastered",
+    "unrated",
+    "hc"
+  ],
+  "flag_patterns": {
+    "proper": {
+      "source": "\\bproper\\b",
+      "flags": "i"
+    },
+    "repack": {
+      "source": "\\brepack\\b",
+      "flags": "i"
+    },
+    "internal": {
+      "source": "\\binternal\\b",
+      "flags": "i"
+    },
+    "real": {
+      "source": "\\breal\\b",
+      "flags": "i"
+    },
+    "extended": {
+      "source": "\\bextended\\b",
+      "flags": "i"
+    },
+    "uncut": {
+      "source": "\\buncut\\b",
+      "flags": "i"
+    },
+    "remux": {
+      "source": "\\bremux\\b",
+      "flags": "i"
+    },
+    "hybrid": {
+      "source": "\\bhybrid\\b",
+      "flags": "i"
+    },
+    "hdr10plus": {
+      "source": "\\bhdr10\\+|\\bhdr10plus\\b",
+      "flags": "i"
+    },
+    "hdr": {
+      "source": "\\bhdr\\b",
+      "flags": "i"
+    },
+    "dv": {
+      "source": "\\b(?:dv|dovi|dolby[\\s.]?vision)\\b",
+      "flags": "i"
+    },
+    "atmos": {
+      "source": "\\batmos\\b",
+      "flags": "i"
+    },
+    "imax": {
+      "source": "\\bimax\\b",
+      "flags": "i"
+    },
+    "directors_cut": {
+      "source": "\\bdirectors?'?[._\\s-]?cut\\b",
+      "flags": "i"
+    },
+    "theatrical": {
+      "source": "\\btheatrical(?:[._\\s-]?(?:cut|edition|version))?\\b",
+      "flags": "i"
+    },
+    "remastered": {
+      "source": "\\bre-?master(?:ed)?\\b",
+      "flags": "i"
+    },
+    "unrated": {
+      "source": "\\bunrated(?:[._\\s-]?(?:cut|edition))?\\b",
+      "flags": "i"
+    },
+    "hc": {
+      "source": "\\b(?:HC|HCSUB|KORSUB|RUSUB|HardSub|HardCoded)\\b",
+      "flags": "i"
+    }
+  },
+  "standard_categories": [
+    {
+      "id": "2000",
+      "name": "Movies"
+    },
+    {
+      "id": "2040",
+      "name": "Movies/HD",
+      "parent": "2000"
+    },
+    {
+      "id": "2045",
+      "name": "Movies/UHD",
+      "parent": "2000"
+    },
+    {
+      "id": "5000",
+      "name": "TV"
+    },
+    {
+      "id": "5040",
+      "name": "TV/HD",
+      "parent": "5000"
+    },
+    {
+      "id": "5045",
+      "name": "TV/UHD",
+      "parent": "5000"
+    },
+    {
+      "id": "5070",
+      "name": "TV/Anime",
+      "parent": "5000"
+    },
+    {
+      "id": "5080",
+      "name": "TV/Documentary",
+      "parent": "5000"
+    },
+    {
+      "id": "3000",
+      "name": "Audio"
+    },
+    {
+      "id": "7000",
+      "name": "Books"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "typical-caps",
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<caps>\n  <categories>\n    <category id=\"2000\" name=\"Movies\">\n      <subcat id=\"2040\" name=\"Movies/HD\" />\n      <subcat id=\"2045\" name=\"Movies/UHD\" />\n    </category>\n    <category id=\"5000\" name=\"TV\">\n      <subcat id=\"5040\" name=\"TV/HD\" />\n      <subcat id=\"5070\" name=\"TV/Anime\" />\n    </category>\n  </categories>\n</caps>"
+  },
+  {
+    "id": "flat-caps-no-subcats",
+    "xml": "<?xml version=\"1.0\"?><caps><categories><category id=\"5070\" name=\"TV/Anime\" /></categories></caps>"
+  },
+  {
+    "id": "no-categories-block",
+    "xml": "<?xml version=\"1.0\"?><caps><server version=\"1.0\"/></caps>"
+  },
+  {
+    "id": "not-xml",
+    "xml": "nope"
+  },
+  {
+    "id": "empty-string",
+    "xml": ""
+  }
+]
