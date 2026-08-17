@@ -9,11 +9,15 @@
 //!
 //! - A `ParsedRelease` type (resolution, source, codec, group, edition, season/episode, proper /
 //!   repack, language flags) produced from [`SearchResult::title`].
-//! - An implementation of [`ReleaseRanker`] carrying the gate chain (blocklist, seed floor, sample,
-//!   size cap) and the custom-format soft score — the two stages documented in
-//!   `docs/features/decision-engine.md` on the TS side.
+//! - An implementation of [`ReleaseRanker`] that orders results by what the parsed title says,
+//!   rather than by seeders alone.
 //! - Title-similarity dedup, which needs parsed titles and therefore cannot live in
 //!   [`super::dedupe`].
+//!
+//! Not part of this seam: the hard gates and custom-format scoring
+//! (`lib/automation/gates.ts`, `lib/automation/quality.ts`, documented in
+//! `docs/features/decision-engine.md`). Plan step 1.4 leaves quality-profile evaluation in the
+//! automation layer, so it moves in Phase 2 and calls this service rather than living inside it.
 //!
 //! What Phase 1.3 does **not** need to change: the client trait, the Torznab client, the registry,
 //! the fan-out, the circuit breaker, or the wire shape of [`SearchResult`]. The ranker is handed
