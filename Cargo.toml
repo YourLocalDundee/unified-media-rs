@@ -30,6 +30,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
 anyhow = "1"
 tempfile = "3"
+async-trait = "0.1"
+futures = "0.3"
+quick-xml = "0.37"
+url = "2"
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.16", default-features = false }
+wiremock = "0.6"
 
 um-models = { path = "crates/um-models" }
 um-db = { path = "crates/um-db" }
