@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO quality_profiles (id, name, conditions, user_id) VALUES (2, 'Mine', '[]', 'user-1')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "14fcd32d44bc388e8f235bb620ca6caf40bfe1919320452fbefd2e266ced92eb"
+}

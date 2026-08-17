@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO indexers (name, torznab_url, enabled, disabled_until)\n           VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "faf5edc521d04503e98bcfe511d448fedb02d1581cfd3590690ee4a84fef243e"
+}

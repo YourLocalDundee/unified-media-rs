@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT tmdb_id AS \"tmdb_id!: i64\"\n        FROM media_items\n        WHERE type = ? AND tmdb_id IS NOT NULL\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "tmdb_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0dcc2a91792a244eb966f06f8c253058b1748caba17d2495f98c205b4d2b8fc6"
+}

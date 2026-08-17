@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO quality_tiers (id, name, label, weight) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2334e5f3f72fa935c0d31446827e4a1c49fba30654b276bfc75b5e6706ec6329"
+}

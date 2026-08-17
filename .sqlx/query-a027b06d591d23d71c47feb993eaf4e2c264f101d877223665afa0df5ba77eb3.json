@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO media_items (id, type, title, tmdb_id, added_at, updated_at)\n           VALUES ('series-1', 'series', 'Firefly', 1437, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "a027b06d591d23d71c47feb993eaf4e2c264f101d877223665afa0df5ba77eb3"
+}

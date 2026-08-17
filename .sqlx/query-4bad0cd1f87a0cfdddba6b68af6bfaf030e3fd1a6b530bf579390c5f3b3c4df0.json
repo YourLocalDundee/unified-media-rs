@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO grab_history (item_id, indexer, release_title, info_hash, grabbed_at, superseded_at)\n               VALUES (?, 'demo', ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "4bad0cd1f87a0cfdddba6b68af6bfaf030e3fd1a6b530bf579390c5f3b3c4df0"
+}

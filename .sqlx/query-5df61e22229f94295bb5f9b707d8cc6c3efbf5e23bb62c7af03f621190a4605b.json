@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO monitored_items (tmdb_id, type, title, status, scope_key, created_at, updated_at)\n           VALUES (?, 'tv', ?, 'wanted', ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "5df61e22229f94295bb5f9b707d8cc6c3efbf5e23bb62c7af03f621190a4605b"
+}

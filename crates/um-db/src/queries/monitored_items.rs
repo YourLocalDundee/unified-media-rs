@@ -1,0 +1,131 @@
+use sqlx::SqlitePool;
+use um_models::MonitoredItem;
+
+use crate::error::Result;
+
+/// Items the grab cron should look at: monitored and still wanting a release.
+pub async fn wanted(pool: &SqlitePool, limit: i64) -> Result<Vec<MonitoredItem>> {
+    let rows = sqlx::query_as!(
+        MonitoredItem,
+        r#"
+        SELECT
+            id                    AS "id!: i64",
+            tmdb_id,
+            tvdb_id,
+            type                  AS "type!: String",
+            title,
+            year,
+            quality_profile_id,
+            root_path,
+            monitored,
+            status,
+            created_at,
+            updated_at,
+            download_completed_at,
+            scope_type,
+            scope_seasons,
+            scope_episodes,
+            monitor_future,
+            language,
+            scope_label,
+            scope_key,
+            audio_mode,
+            last_upgrade_scan_at,
+            alternative_titles
+        FROM monitored_items
+        WHERE status = 'wanted' AND monitored = 1
+        ORDER BY created_at
+        LIMIT ?
+        "#,
+        limit
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// One item by id.
+pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<Option<MonitoredItem>> {
+    let row = sqlx::query_as!(
+        MonitoredItem,
+        r#"
+        SELECT
+            id                    AS "id!: i64",
+            tmdb_id,
+            tvdb_id,
+            type                  AS "type!: String",
+            title,
+            year,
+            quality_profile_id,
+            root_path,
+            monitored,
+            status,
+            created_at,
+            updated_at,
+            download_completed_at,
+            scope_type,
+            scope_seasons,
+            scope_episodes,
+            monitor_future,
+            language,
+            scope_label,
+            scope_key,
+            audio_mode,
+            last_upgrade_scan_at,
+            alternative_titles
+        FROM monitored_items
+        WHERE id = ?
+        "#,
+        id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// The scope-aware dedup lookup: `(tmdb_id, type, scope_key)` is the unique index the TS app
+/// backfilled and enforced, so this returns at most one row.
+pub async fn by_scope(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+    scope_key: &str,
+) -> Result<Option<MonitoredItem>> {
+    let row = sqlx::query_as!(
+        MonitoredItem,
+        r#"
+        SELECT
+            id                    AS "id!: i64",
+            tmdb_id,
+            tvdb_id,
+            type                  AS "type!: String",
+            title,
+            year,
+            quality_profile_id,
+            root_path,
+            monitored,
+            status,
+            created_at,
+            updated_at,
+            download_completed_at,
+            scope_type,
+            scope_seasons,
+            scope_episodes,
+            monitor_future,
+            language,
+            scope_label,
+            scope_key,
+            audio_mode,
+            last_upgrade_scan_at,
+            alternative_titles
+        FROM monitored_items
+        WHERE tmdb_id = ? AND type = ? AND scope_key = ?
+        "#,
+        tmdb_id,
+        media_type,
+        scope_key
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}

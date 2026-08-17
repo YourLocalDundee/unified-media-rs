@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO custom_formats (id, name, specs) VALUES (1, 'Remux', '[]')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "a67476e7abdc82de0798e9e5d301221eb5c23df2ac332def629c9247c55ad17e"
+}

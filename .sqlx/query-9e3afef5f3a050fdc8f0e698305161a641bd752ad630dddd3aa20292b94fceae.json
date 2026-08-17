@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT profile_id, format_id, score\n        FROM quality_profile_formats\n        WHERE profile_id = ?\n        ORDER BY format_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "profile_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "format_id",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "score",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9e3afef5f3a050fdc8f0e698305161a641bd752ad630dddd3aa20292b94fceae"
+}

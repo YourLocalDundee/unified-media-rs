@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO grab_blocklist (info_hash, title, reason, blocked_at) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "f846fd9b9b28f546f4411bf45bc2ebfd67ad986131eadc6942e8d5906ebb3c43"
+}

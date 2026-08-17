@@ -1,0 +1,80 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id                  AS \"id!: i64\",\n            name,\n            conditions,\n            upgrade_allowed,\n            cutoff_quality_id,\n            min_format_score,\n            cutoff_format_score,\n            language,\n            user_id,\n            delay_minutes,\n            audio_mode\n        FROM quality_profiles\n        WHERE user_id IS NULL OR user_id = ?\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "conditions",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "upgrade_allowed",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cutoff_quality_id",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "min_format_score",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "cutoff_format_score",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "language",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "user_id",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "delay_minutes",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "audio_mode",
+        "ordinal": 10,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "88c40594131909b388af8e44a0b0432c01692cdbdeb5af2e275fd2d5183fea01"
+}

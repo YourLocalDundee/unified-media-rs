@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO media_items\n               (id, type, title, series_id, season_number, episode_number, file_path, added_at, updated_at)\n               VALUES (?, 'episode', ?, 'series-1', ?, ?, '/media/x.mkv', ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "bd89636c36d0fd00b182690eb2b9c72d50c56a7512c0cba9a7dee8705009ff7d"
+}

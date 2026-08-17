@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id        AS \"id!: i64\",\n            item_id,\n            indexer,\n            release_title,\n            info_hash,\n            grabbed_at,\n            import_status,\n            superseded_at\n        FROM grab_history\n        WHERE item_id = ? AND superseded_at IS NULL\n        ORDER BY grabbed_at DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "indexer",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "release_title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "info_hash",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "grabbed_at",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "import_status",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "superseded_at",
+        "ordinal": 7,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "7c4028ec72366383e1da89ad49d306a9516330db413539a5ed8003e38cadd42e"
+}

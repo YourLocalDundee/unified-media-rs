@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            info_hash AS \"info_hash!: String\",\n            title,\n            reason,\n            blocked_at\n        FROM grab_blocklist\n        ORDER BY blocked_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "info_hash!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "title",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "reason",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "blocked_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "53506d9b21edc5fb583510cd88909cb926da157b77ab536fb5ab61d9fc104808"
+}
