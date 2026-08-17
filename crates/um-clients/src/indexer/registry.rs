@@ -197,7 +197,10 @@ mod tests {
     fn timeouts_match_the_ts_table() {
         assert_eq!(timeout_for_search_type("dmhy"), Duration::from_secs(40));
         assert_eq!(timeout_for_search_type("uindex"), Duration::from_secs(40));
-        assert_eq!(timeout_for_search_type("tokyotosho"), Duration::from_secs(25));
+        assert_eq!(
+            timeout_for_search_type("tokyotosho"),
+            Duration::from_secs(25)
+        );
         assert_eq!(timeout_for_search_type("torznab"), Duration::from_secs(10));
         assert_eq!(timeout_for_search_type("yts"), Duration::from_secs(10));
     }

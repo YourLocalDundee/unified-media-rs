@@ -15,3 +15,15 @@ axum.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
+futures.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+um-db = { workspace = true, features = ["testing"] }
+wiremock.workspace = true

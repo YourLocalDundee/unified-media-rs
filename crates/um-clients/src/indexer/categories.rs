@@ -17,16 +17,56 @@ pub struct StandardCategory {
 /// The subset of the Newznab standard tree that matters at home-server scale. Every Torznab
 /// endpoint normalises its own tracker categories into these IDs, so they are indexer-agnostic.
 pub const NEWZNAB_STANDARD_CATEGORIES: &[StandardCategory] = &[
-    StandardCategory { id: "2000", name: "Movies", parent: None },
-    StandardCategory { id: "2040", name: "Movies/HD", parent: Some("2000") },
-    StandardCategory { id: "2045", name: "Movies/UHD", parent: Some("2000") },
-    StandardCategory { id: "5000", name: "TV", parent: None },
-    StandardCategory { id: "5040", name: "TV/HD", parent: Some("5000") },
-    StandardCategory { id: "5045", name: "TV/UHD", parent: Some("5000") },
-    StandardCategory { id: "5070", name: "TV/Anime", parent: Some("5000") },
-    StandardCategory { id: "5080", name: "TV/Documentary", parent: Some("5000") },
-    StandardCategory { id: "3000", name: "Audio", parent: None },
-    StandardCategory { id: "7000", name: "Books", parent: None },
+    StandardCategory {
+        id: "2000",
+        name: "Movies",
+        parent: None,
+    },
+    StandardCategory {
+        id: "2040",
+        name: "Movies/HD",
+        parent: Some("2000"),
+    },
+    StandardCategory {
+        id: "2045",
+        name: "Movies/UHD",
+        parent: Some("2000"),
+    },
+    StandardCategory {
+        id: "5000",
+        name: "TV",
+        parent: None,
+    },
+    StandardCategory {
+        id: "5040",
+        name: "TV/HD",
+        parent: Some("5000"),
+    },
+    StandardCategory {
+        id: "5045",
+        name: "TV/UHD",
+        parent: Some("5000"),
+    },
+    StandardCategory {
+        id: "5070",
+        name: "TV/Anime",
+        parent: Some("5000"),
+    },
+    StandardCategory {
+        id: "5080",
+        name: "TV/Documentary",
+        parent: Some("5000"),
+    },
+    StandardCategory {
+        id: "3000",
+        name: "Audio",
+        parent: None,
+    },
+    StandardCategory {
+        id: "7000",
+        name: "Books",
+        parent: None,
+    },
 ];
 
 /// Standard subcategory IDs of a top-level category, in declaration order.
@@ -129,7 +169,10 @@ mod tests {
 
     #[test]
     fn passes_through_when_caps_json_is_malformed() {
-        assert_eq!(resolve_categories_for_indexer(Some("not json"), "5000"), "5000");
+        assert_eq!(
+            resolve_categories_for_indexer(Some("not json"), "5000"),
+            "5000"
+        );
     }
 
     #[test]
@@ -146,12 +189,16 @@ mod tests {
     #[test]
     fn appends_a_known_subcat_when_the_parent_is_missing() {
         let caps = r#"[{"id":"2000","name":"Movies","subcats":[{"id":"2040","name":"Movies/HD"}]},{"id":"5040","name":"TV/HD"}]"#;
-        assert_eq!(resolve_categories_for_indexer(Some(caps), "5000"), "5000,5040");
+        assert_eq!(
+            resolve_categories_for_indexer(Some(caps), "5000"),
+            "5000,5040"
+        );
     }
 
     #[test]
     fn leaves_an_advertised_parent_alone_even_with_nested_subcats() {
-        let caps = r#"[{"id":"2000","name":"Movies","subcats":[{"id":"2040","name":"Movies/HD"}]}]"#;
+        let caps =
+            r#"[{"id":"2000","name":"Movies","subcats":[{"id":"2040","name":"Movies/HD"}]}]"#;
         assert_eq!(resolve_categories_for_indexer(Some(caps), "2000"), "2000");
     }
 

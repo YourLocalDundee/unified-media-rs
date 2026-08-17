@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::types::SearchResult;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DedupeMode {
     /// Exactly what `searchAllIndexers` does today: dedupe on infohash, keep every hash-less
     /// result untouched. Use this for shadow-mode diffing against the TS implementation.
@@ -16,14 +16,8 @@ pub enum DedupeMode {
     /// Infohash, falling back to GUID and then download URL when the indexer exposes no hash.
     /// Catches the duplicate rows that download-URL-only trackers (BT.etree, Shana Project) and
     /// two configured rows for the same tracker produce, which `InfoHashOnly` lets through.
-    #[allow(clippy::doc_markdown)]
+    #[default]
     InfoHashGuidOrUrl,
-}
-
-impl Default for DedupeMode {
-    fn default() -> Self {
-        DedupeMode::InfoHashGuidOrUrl
-    }
 }
 
 fn dedupe_key(result: &SearchResult, mode: DedupeMode) -> Option<&str> {
@@ -75,7 +69,7 @@ pub fn dedupe_and_sort(results: Vec<SearchResult>, mode: DedupeMode) -> Vec<Sear
 
     let mut merged = keyed;
     merged.append(&mut keyless);
-    merged.sort_by(|a, b| b.seeders.cmp(&a.seeders));
+    merged.sort_by_key(|r| std::cmp::Reverse(r.seeders));
     merged
 }
 
@@ -144,7 +138,11 @@ mod tests {
     #[test]
     fn sorts_by_seeders_descending() {
         let merged = dedupe_and_sort(
-            vec![result("a", 1, "low"), result("b", 100, "high"), result("c", 7, "mid")],
+            vec![
+                result("a", 1, "low"),
+                result("b", 100, "high"),
+                result("c", 7, "mid"),
+            ],
             DedupeMode::InfoHashOnly,
         );
         let titles: Vec<&str> = merged.iter().map(|r| r.title.as_str()).collect();

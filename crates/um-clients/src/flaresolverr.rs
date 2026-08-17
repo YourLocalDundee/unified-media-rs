@@ -237,7 +237,10 @@ mod tests {
             .mount(&server)
             .await;
 
-        let client = Arc::new(FlareSolverrClient::new(server.uri(), reqwest::Client::new()));
+        let client = Arc::new(FlareSolverrClient::new(
+            server.uri(),
+            reqwest::Client::new(),
+        ));
         let completed = Arc::new(AtomicUsize::new(0));
 
         let started = std::time::Instant::now();

@@ -373,7 +373,9 @@ pub fn parse_xml(xml: &str, indexer_name: &str, indexer_id: i64) -> Result<Vec<S
             }
             Ok(Event::Text(e)) => {
                 if field.is_some() {
-                    let text = e.unescape().map_err(|err| IndexerError::Xml(err.to_string()))?;
+                    let text = e
+                        .unescape()
+                        .map_err(|err| IndexerError::Xml(err.to_string()))?;
                     buf.push_str(&text);
                 }
             }
@@ -464,33 +466,31 @@ pub fn parse_caps_xml(xml: &str) -> Result<Vec<IndexerCategory>> {
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                match e.name().as_ref() {
-                    b"categories" => in_categories = true,
-                    b"category" if in_categories => {
-                        if let Some(done) = current.take() {
-                            categories.push(done);
-                        }
-                        let (id, name) = id_and_name(&e)?;
-                        current = match (id, name) {
-                            (Some(id), Some(name)) => Some(IndexerCategory {
-                                id,
-                                name,
-                                subcats: Vec::new(),
-                            }),
-                            _ => None,
-                        };
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.name().as_ref() {
+                b"categories" => in_categories = true,
+                b"category" if in_categories => {
+                    if let Some(done) = current.take() {
+                        categories.push(done);
                     }
-                    b"subcat" => {
-                        if let Some(cat) = current.as_mut() {
-                            if let (Some(id), Some(name)) = id_and_name(&e)? {
-                                cat.subcats.push(SubCategory { id, name });
-                            }
-                        }
-                    }
-                    _ => {}
+                    let (id, name) = id_and_name(&e)?;
+                    current = match (id, name) {
+                        (Some(id), Some(name)) => Some(IndexerCategory {
+                            id,
+                            name,
+                            subcats: Vec::new(),
+                        }),
+                        _ => None,
+                    };
                 }
-            }
+                b"subcat" => {
+                    if let Some(cat) = current.as_mut() {
+                        if let (Some(id), Some(name)) = id_and_name(&e)? {
+                            cat.subcats.push(SubCategory { id, name });
+                        }
+                    }
+                }
+                _ => {}
+            },
             Ok(Event::End(e)) => match e.name().as_ref() {
                 b"category" => {
                     if let Some(done) = current.take() {
@@ -600,7 +600,10 @@ mod tests {
 
         let first = &results[0];
         assert_eq!(first.title, "Some.Release.2024.1080p.WEB-DL");
-        assert_eq!(first.download_url, "https://tracker.test/download/1.torrent");
+        assert_eq!(
+            first.download_url,
+            "https://tracker.test/download/1.torrent"
+        );
         assert_eq!(first.guid, "https://tracker.test/details/1");
         assert_eq!(first.size, 2_147_483_648);
         // First value wins for a repeated non-category attribute.
@@ -633,7 +636,10 @@ mod tests {
             <guid>magnet:?xt=urn:btih:MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U</guid>
         </item></channel></rss>"#;
         let results = parse_xml(xml, "t", 1).expect("parses");
-        assert_eq!(results[0].info_hash, "6162636465666768696a6b6c6d6e6f7071727374");
+        assert_eq!(
+            results[0].info_hash,
+            "6162636465666768696a6b6c6d6e6f7071727374"
+        );
     }
 
     #[test]
@@ -664,8 +670,14 @@ mod tests {
                     id: "2000".to_string(),
                     name: "Movies".to_string(),
                     subcats: vec![
-                        SubCategory { id: "2010".to_string(), name: "Movies/Foreign".to_string() },
-                        SubCategory { id: "2030".to_string(), name: "Movies/SD".to_string() },
+                        SubCategory {
+                            id: "2010".to_string(),
+                            name: "Movies/Foreign".to_string()
+                        },
+                        SubCategory {
+                            id: "2030".to_string(),
+                            name: "Movies/SD".to_string()
+                        },
                     ],
                 },
                 IndexerCategory {
@@ -727,7 +739,9 @@ mod tests {
             },
             reqwest::Client::new(),
         );
-        let url = client.build_search_url(&SearchParams::default()).expect("url");
+        let url = client
+            .build_search_url(&SearchParams::default())
+            .expect("url");
         let apikeys: Vec<String> = url
             .query_pairs()
             .filter(|(k, _)| k == "apikey")
@@ -828,8 +842,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let client = TorznabClient::new(row(&format!("{}/api", server.uri())), reqwest::Client::new())
-            .with_timeout(Duration::from_millis(80));
+        let client = TorznabClient::new(
+            row(&format!("{}/api", server.uri())),
+            reqwest::Client::new(),
+        )
+        .with_timeout(Duration::from_millis(80));
         let err = client
             .search(&SearchParams::default())
             .await
