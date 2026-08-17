@@ -24,14 +24,100 @@ jobs:
       - name: test
         run: cargo test --workspace
 
+  # The parity harness (Phase 0.2). Everything below runs for real; nothing is stubbed out to keep
+  # the job green. What is NOT here is called out in the last step rather than faked.
   contract-suite:
     runs-on: ubuntu-latest
     needs: check
+    env:
+      # Throwaway credentials for the mock target. The runner and the stub read the same variables,
+      # so no credential is ever written into the manifest or into this file. Real runs point these
+      # at a real test account.
+      UMC_USER_USERNAME: stub-user
+      UMC_USER_PASSWORD: stub-pass
+      UMC_ADMIN_USERNAME: stub-admin
+      UMC_ADMIN_PASSWORD: stub-pass
+      MANIFEST: tools/um-contract/manifests/unified-media.toml
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: build docker-compose test stack
+
+      - name: build the runner
+        run: cargo build -p um-contract --bins
+
+      - name: validate the manifest
+        run: ./target/debug/um-contract validate --manifest "$MANIFEST"
+
+      # Covers the runner end to end against the TS-shaped mock, and diffs the shipped manifest's
+      # indexer cases between that mock and a real um-indexer on a migrated throwaway database.
+      - name: runner self-test and um-indexer parity diff
+        run: cargo test -p um-contract --test suite
+
+      - name: read-only tier against the mock target
         run: |
-          echo "TODO: bring up the docker-compose test stack once um-indexer (Phase 1) exists,"
-          echo "then run the contract suite from unified-frontend against it."
+          ./target/debug/um-contract-stub --addr 127.0.0.1:38801 &
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:38801/api/health >/dev/null && break
+            sleep 0.2
+          done
+          ./target/debug/um-contract run \
+            --manifest "$MANIFEST" \
+            --base-url http://127.0.0.1:38801 \
+            --require-auth
+
+      # The mutating tier never runs against anything but the mock. `run` refuses it outright
+      # against a host in UMC_PROTECTED_HOSTS.
+      - name: mutating tier against the mock target
+        run: |
+          ./target/debug/um-contract run \
+            --manifest "$MANIFEST" \
+            --base-url http://127.0.0.1:38801 \
+            --tiers read,mutate \
+            --require-auth
+
+      # Compare mode has to fail on real drift, or a green shadow-mode run in Phase 1.5 would mean
+      # nothing. The second stub serves deliberately drifted responses; the suite must exit 1.
+      - name: compare mode detects drift
+        run: |
+          ./target/debug/um-contract-stub --addr 127.0.0.1:38802 --drift &
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:38802/api/health >/dev/null && break
+            sleep 0.2
+          done
+          if ./target/debug/um-contract compare \
+               --manifest "$MANIFEST" \
+               --base-url http://127.0.0.1:38801 \
+               --compare-url http://127.0.0.1:38802 \
+               --require-auth \
+               --json compare-report.json; then
+            echo "compare mode did not notice the drifted target" >&2
+            exit 1
+          fi
+          grep -q '"failed"' compare-report.json
+
+      - name: upload compare report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-compare-report
+          path: compare-report.json
+          if-no-files-found: ignore
+
+      # Honest statement of what this job does not cover yet.
+      - name: remaining work
+        run: |
+          cat <<'EOF'
+          Covered above: the runner, the manifest, both tiers, compare mode, and a real diff of
+          um-indexer's /search against the TS-shaped mock of /api/torznab/search.
+
+          Not covered, and not faked:
+            - No docker-compose test stack. It needs a Next.js image of unified-media plus a seeded
+              SQLite database with a known test user and admin, neither of which exists in this
+              repo. Until then the authenticated cases run against the mock, not the real app.
+            - Because of that, the authenticated half of the suite has never run against the TS
+              app in CI. Its expectations come from reading the route handlers, so treat the first
+              real run as a calibration pass, not a regression check.
+            - um-api, um-media and um-automation have no routes yet, so nothing outside the
+              indexer cases can be compared between implementations.
+          EOF

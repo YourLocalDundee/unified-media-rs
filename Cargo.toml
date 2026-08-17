@@ -11,6 +11,7 @@ members = [
     "services/um-api",
     "frontend/um-web",
     "frontend/um-native",
+    "tools/um-contract",
 ]
 
 [workspace.package]

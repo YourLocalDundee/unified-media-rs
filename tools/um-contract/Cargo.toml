@@ -1,0 +1,39 @@
+[package]
+name = "um-contract"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Black-box contract/parity test runner for unified-media (TS today, Rust services at cutover)"
+
+[[bin]]
+name = "um-contract"
+path = "src/main.rs"
+
+# Mock target used by the self-test and by CI until a real docker-compose test
+# stack exists. It serves the same contract slice the manifest describes.
+[[bin]]
+name = "um-contract-stub"
+path = "src/bin/stub.rs"
+
+[dependencies]
+tokio.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+toml = "0.8"
+
+[dev-dependencies]
+# The first real Rust target the suite can be pointed at. Used by the parity test to run the
+# same case against um-indexer and the TS-shaped stub in one process.
+um-indexer = { path = "../../services/um-indexer" }
+um-clients.workspace = true
+um-db = { workspace = true, features = ["testing"] }
+metrics-exporter-prometheus.workspace = true

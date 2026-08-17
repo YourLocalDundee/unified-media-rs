@@ -1,0 +1,423 @@
+## unified-media contract suite — hand-written slice.
+##
+## The TS app is the spec, quirks included. Where it does something odd (307 instead of 401, an
+## admin redirect to /, a typo path that answers with HTML) the case asserts the odd behaviour,
+## because that is what a client depends on and what the Rust replacement has to reproduce.
+##
+## Tiers: everything here is `read` unless marked `tier = "mutate"`. The read tier is safe to point
+## at a live deployment. The mutate tier writes and is opt-in (`--tiers read,mutate`); it is refused
+## against a host in UMC_PROTECTED_HOSTS.
+##
+## Tags in use:
+##   smoke     — the handful worth running as a liveness check
+##   ts-gate   — asserts the TS app's own auth gating; meaningless against a bare Rust service, so
+##               shadow runs drop these with `--exclude-tag ts-gate`
+##   gotcha    — encodes a documented trap from unified-media/CLAUDE.md §7
+##   safe-post — a POST that does not change state (rejected before any write)
+##   indexer   — comparable with um-indexer today
+##
+## This file is hand-written until contracts/openapi.yaml exists (Lane 4, Phase 0.1). The mapping
+## from an OpenAPI operation to a case is in ../README.md; keep the two in step.
+
+version = 1
+
+[defaults]
+timeout_ms = 15000
+
+[defaults.compare]
+# Fields that legitimately differ between two implementations of the same contract.
+ignore = [
+  "$.timestamp",
+  "$.**.createdAt",
+  "$.**.updated_at",
+]
+
+[auth]
+login_path = "/api/auth/login"
+identity_path = "/api/auth/me"
+cookie_name = "unified-session"
+role_pointer = "/role"
+
+# ---------------------------------------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "health.ok"
+description = "Liveness plus dependency probe. 200 when the DB and the first media root are reachable, 503 when not."
+method = "GET"
+path = "/api/health"
+auth = "anonymous"
+tags = ["smoke"]
+expect.status = 200
+expect.content_type = "application/json"
+expect.body_shape = { status = "string", db = "bool", media = "bool", timestamp = "string" }
+expect.body_subset = { status = "ok" }
+# The timestamp moves on every call, so it can never be part of a diff.
+compare.ignore = ["$.timestamp"]
+
+# ---------------------------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "auth.me.anonymous"
+description = "The one API route that answers 401 itself instead of redirecting: /api/auth/me is public in proxy.ts."
+method = "GET"
+path = "/api/auth/me"
+auth = "anonymous"
+tags = ["smoke", "ts-gate"]
+expect.status = 401
+expect.content_type = "application/json"
+expect.body_subset = { error = "Unauthorized" }
+
+[[case]]
+id = "auth.me.user"
+description = "Session identity for the client context. Returns only the four fields AuthContext needs; IP, UA and expiry stay server-side."
+method = "GET"
+path = "/api/auth/me"
+auth = "user"
+tags = ["smoke"]
+expect.status = 200
+expect.body_shape = { userId = "string", username = "string", displayName = "string?", role = "string" }
+expect.body_subset = { role = "user" }
+
+[[case]]
+id = "auth.me.admin"
+description = "Same route, admin account. Guards against a suite that silently runs its admin cases as a plain user."
+method = "GET"
+path = "/api/auth/me"
+auth = "admin"
+expect.status = 200
+expect.body_subset = { role = "admin" }
+
+[[case]]
+id = "auth.login.csrf_origin_rejected"
+description = """
+verifyOrigin() runs before rate limiting and before any DB write, so a cross-origin login is \
+rejected with 403 without touching login_attempts. That ordering is why this case is read-tier."""
+method = "POST"
+path = "/api/auth/login"
+auth = "anonymous"
+tier = "read"
+tags = ["safe-post", "gotcha"]
+origin = "https://not-an-allowed-origin.example"
+body.json = { username = "csrf-probe", password = "csrf-probe" }
+expect.status = 403
+expect.body_subset = { error = "Forbidden" }
+expect.set_cookie = { name = "unified-session", present = false }
+
+[[case]]
+id = "auth.login.session_cookie_flags"
+description = """
+A successful login must set unified-session HttpOnly, SameSite=Lax, Path=/. The cookie contract \
+is as much a part of the API as the JSON body — a Rust service that drops HttpOnly is a \
+regression the shape check would never see. Note this writes a sessions row, hence mutate tier."""
+method = "POST"
+path = "/api/auth/login"
+auth = "anonymous"
+tier = "mutate"
+body.json = { username = "${UMC_USER_USERNAME}", password = "${UMC_USER_PASSWORD}" }
+expect.status = 200
+expect.body_shape = { username = "string", role = "string" }
+expect.set_cookie = { name = "unified-session", present = true, http_only = true, same_site = "Lax", path = "/" }
+
+[[case]]
+id = "auth.login.bad_credentials"
+description = """
+Unknown user and wrong password are one identical 401 — never a distinct status for a \
+non-existent account. Mutate tier because a failed attempt inserts into login_attempts and burns \
+the 10-per-15-minutes-per-IP budget for real users."""
+method = "POST"
+path = "/api/auth/login"
+auth = "anonymous"
+tier = "mutate"
+body.json = { username = "${UMC_USER_USERNAME}", password = "definitely-not-the-password" }
+expect.status = 401
+expect.body_subset = { error = "Invalid username or password" }
+expect.set_cookie = { name = "unified-session", present = false }
+
+# ---------------------------------------------------------------------------------------------
+# Auth gating — the 307-to-/login quirk
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "gate.media_items.anonymous"
+description = """
+Unauthenticated API calls get a 307 to /login?from=…, not a 401: proxy.ts redirects on a missing \
+cookie and requireAuth() redirects again inside the handler. The query string is dropped from \
+`from`. Any client that only checks res.ok sees an HTML login page as success."""
+method = "GET"
+path = "/api/media/items"
+auth = "anonymous"
+tags = ["smoke", "ts-gate", "gotcha"]
+expect.status = 307
+expect.location = "/login?from=%2Fapi%2Fmedia%2Fitems"
+
+[[case]]
+id = "gate.requests.anonymous"
+method = "GET"
+path = "/api/requests"
+auth = "anonymous"
+tags = ["ts-gate"]
+expect.status = 307
+expect.location = "/login?from=%2Fapi%2Frequests"
+
+[[case]]
+id = "gate.search.anonymous"
+description = "The `from` parameter carries the path only — /api/search?q=x still redirects to from=%2Fapi%2Fsearch."
+method = "GET"
+path = "/api/search"
+query = { q = "the matrix" }
+auth = "anonymous"
+tags = ["ts-gate"]
+expect.status = 307
+expect.location = "/login?from=%2Fapi%2Fsearch"
+
+[[case]]
+id = "gate.qbit.anonymous"
+method = "GET"
+path = "/api/qbit/transfer/info"
+auth = "anonymous"
+tags = ["ts-gate"]
+expect.status = 307
+expect.location_starts_with = "/login?from=%2Fapi%2Fqbit"
+
+# ---------------------------------------------------------------------------------------------
+# Library / browse reads
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "library.items.recent"
+description = "No q and no type → recently added, movies and series only, newest first."
+method = "GET"
+path = "/api/media/items"
+query = { limit = "5" }
+auth = "user"
+tags = ["smoke"]
+expect.status = 200
+expect.content_type = "application/json"
+expect.body_shape = [{ id = "string", type = "string", title = "string", file_path = "string?" }]
+# Ordering is `added_at DESC, title ASC`, deterministic, so this array is NOT declared unordered.
+
+[[case]]
+id = "library.items.by_type_series"
+description = """
+Series containers exist as FK targets only and carry file_path = NULL — never generate /play/{id} \
+for them. The shape assertion pins file_path as nullable so a Rust port cannot quietly make it \
+non-null."""
+method = "GET"
+path = "/api/media/items"
+query = { type = "series", limit = "5" }
+auth = "user"
+tags = ["gotcha"]
+expect.status = 200
+expect.body_shape = [{ id = "string", type = "string", title = "string", file_path = "string?" }]
+
+[[case]]
+id = "library.items.limit_is_clamped"
+description = "limit is clamped to 1..200 and offset to >= 0, so a NaN or negative parameter can never reach LIMIT/OFFSET and 500 (A3-14)."
+method = "GET"
+path = "/api/media/items"
+query = { limit = "-1", offset = "not-a-number" }
+auth = "user"
+expect.status = 200
+expect.body_shape = []
+
+[[case]]
+id = "library.stats.admin"
+description = "Owned-media counts. Admin-only via requireAdmin()."
+method = "GET"
+path = "/api/media/stats"
+auth = "admin"
+expect.status = 200
+expect.body_shape = { movies = "integer", episodes = "integer", series = "integer" }
+# Counts move whenever the scanner runs; two implementations reading one database still agree.
+
+[[case]]
+id = "library.stats.non_admin_redirected_home"
+description = """
+requireAdmin() sends a non-admin to / rather than returning 403, so route existence is not leaked. \
+An authed non-admin therefore gets 307 → / where an anonymous caller gets 307 → /login."""
+method = "GET"
+path = "/api/media/stats"
+auth = "user"
+tags = ["ts-gate", "gotcha"]
+expect.status = 307
+expect.location = "/"
+
+# ---------------------------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "search.blank_query"
+description = "A blank q returns an empty envelope rather than a 400."
+method = "GET"
+path = "/api/search"
+query = { q = "  " }
+auth = "user"
+expect.status = 200
+expect.body_shape = { results = "array", totalResults = "integer", totalPages = "integer", page = "integer" }
+expect.body_subset = { totalResults = 0, page = 1 }
+
+[[case]]
+id = "search.query"
+description = "TMDB-backed search. Results are upstream data and move on their own schedule, so a diff compares the envelope only."
+method = "GET"
+path = "/api/search"
+query = { q = "the matrix", type = "movie" }
+auth = "user"
+expect.status = 200
+expect.body_shape = { results = "array", totalResults = "integer", page = "integer" }
+compare.ignore = ["$.results", "$.totalResults", "$.totalPages"]
+
+# ---------------------------------------------------------------------------------------------
+# Indexer search — the Phase 1 cutover surface
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "indexer.search.missing_query"
+description = """
+Neither q nor imdbid → 400 with this exact message. `?q=` (empty) counts as absent because the TS \
+route tests `!q`. um-indexer reproduces both, which is why this case is comparable across the two \
+implementations with --compare-rewrite /api/torznab=."""
+method = "GET"
+path = "/api/torznab/search"
+query = { cats = "2000" }
+auth = "user"
+tags = ["indexer"]
+expect.status = 400
+expect.body_subset = { error = "At least one of q or imdbid is required" }
+
+[[case]]
+id = "indexer.search.envelope"
+description = """
+The { results, count } envelope. Against a database with no enabled torznab rows this is an empty \
+result set on both implementations — and note that only 1 of the 24 enabled rows in the live \
+database is a torznab type today, the other 23 are native adapters that um-indexer reports as \
+skipped. Any expectation about result counts against the live DB has to account for that, so the \
+count itself is left out of the diff."""
+method = "GET"
+path = "/api/torznab/search"
+query = { q = "ubuntu", cats = "2000" }
+auth = "user"
+tags = ["indexer"]
+expect.status = 200
+expect.body_shape = { results = "array", count = "integer" }
+compare.ignore = ["$.results", "$.count"]
+
+# ---------------------------------------------------------------------------------------------
+# Requests
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "requests.list.user"
+description = "Admins see every request, a plain user sees only their own. Both return a bare array."
+method = "GET"
+path = "/api/requests"
+auth = "user"
+expect.status = 200
+expect.content_type = "application/json"
+expect.body_shape = [{ id = "integer", user_id = "string", tmdb_id = "integer", status = "string" }]
+compare.unordered = ["$"]
+
+[[case]]
+id = "requests.list.admin"
+method = "GET"
+path = "/api/requests"
+auth = "admin"
+expect.status = 200
+expect.body_shape = []
+compare.unordered = ["$"]
+
+[[case]]
+id = "requests.create"
+description = """
+Creates a media_requests row and, on the auto-approve path, a monitored_items row and possibly a \
+grab. Writes, and can start a download — mutate tier, and never against a protected host."""
+method = "POST"
+path = "/api/requests"
+auth = "user"
+tier = "mutate"
+body.json = { tmdbId = 603, mediaType = "movie", title = "The Matrix", year = 1999, requestType = "longterm", requestMethod = "auto-pick" }
+expect.status_in = [201, 409]
+expect.body_shape = { id = "integer", status = "string" }
+compare.ignore = ["$.id", "$.created_at", "$.updated_at"]
+
+# ---------------------------------------------------------------------------------------------
+# UMT proxy — /api/qbit with an i, admin only
+# ---------------------------------------------------------------------------------------------
+
+[[case]]
+id = "qbit.transfer_info.admin"
+description = """
+The UMT proxy attaches a server-side SID, so both GET and POST are admin-gated. Upload fields are \
+up_*, not ul_*: reading ul_* returns undefined and renders as "NaN undefined/s"."""
+method = "GET"
+path = "/api/qbit/transfer/info"
+auth = "admin"
+tags = ["gotcha"]
+expect.status = 200
+expect.content_type = "application/json"
+expect.body_shape = { dl_info_speed = "number", up_info_speed = "number", up_info_data = "number" }
+# Live transfer counters; the diff is about the field names being present, not their values.
+compare.ignore_body = true
+
+[[case]]
+id = "qbit.transfer_info.non_admin_redirected"
+description = "An authed non-admin gets requireAdmin()'s silent 307 to /, not a 403."
+method = "GET"
+path = "/api/qbit/transfer/info"
+auth = "user"
+tags = ["ts-gate", "gotcha"]
+expect.status = 307
+expect.location = "/"
+
+[[case]]
+id = "qbt.typo_path_is_not_json"
+description = """
+/api/qbt/... (no `i`) is not a route. It falls through to the page router and comes back as HTML, \
+which a caller checking only res.ok reads as a successful proxy response. CLAUDE.md §7 records \
+the status as 200; status_in accepts 404 too because that half has not been re-verified against a \
+live authenticated session. The assertion that matters either way is: not JSON."""
+method = "GET"
+path = "/api/qbt/transfer/info"
+auth = "admin"
+tags = ["gotcha"]
+expect.status_in = [200, 404]
+expect.content_type = "text/html"
+
+[[case]]
+id = "qbit.write.non_admin_redirected"
+description = """
+The write half of the proxy is admin-only too (A-3). requireAdmin() runs before anything is \
+forwarded, so a non-admin POST is rejected inside the app and never reaches UMT — no torrent is \
+touched, which is why this sits in the read tier."""
+method = "POST"
+path = "/api/qbit/torrents/pause"
+auth = "user"
+tier = "read"
+tags = ["safe-post", "ts-gate"]
+body.form = { hashes = "0000000000000000000000000000000000000000" }
+expect.status = 307
+expect.location = "/"
+
+[[case]]
+id = "qbit.write.csrf_origin_rejected"
+description = """
+verifyOrigin() is the first line of the qbit POST handler, ahead of requireAdmin() and ahead of \
+any call to UMT, so a cross-origin write is 403 with nothing forwarded."""
+method = "POST"
+path = "/api/qbit/torrents/pause"
+auth = "admin"
+tier = "read"
+tags = ["safe-post", "gotcha"]
+origin = "https://not-an-allowed-origin.example"
+body.form = { hashes = "0000000000000000000000000000000000000000" }
+expect.status = 403
+expect.body_subset = { error = "Forbidden" }
+
+# No case adds, deletes or pauses a real torrent, in either tier. The admin write path is covered
+# by the two rejection cases above and by requests.create; a contract suite has no business
+# grabbing.
