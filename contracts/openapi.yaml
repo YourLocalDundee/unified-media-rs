@@ -4837,8 +4837,8 @@ components:
         selected: { type: boolean, description: "true only for the result actually sent to UMT" }
         gates:
           type: array
-          description: "hard-gate failure reasons; empty/absent means it passed every gate and is auto-grabbable"
-          items: { type: object, properties: { reason: { type: string } } }
+          description: "hard-gate failure reasons (src/lib/automation/gates.ts); empty/absent means it passed every gate and is auto-grabbable"
+          items: { type: string, enum: [blocklisted, dead, sample, oversize] }
         upscaleWarning: { type: [string, 'null'], description: "fake-2160p-upscale suspicion; informational only, never a gate" }
     GrabCandidatesResponse:
       type: object
