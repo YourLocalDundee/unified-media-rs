@@ -74,27 +74,39 @@ impl Selection {
     }
 }
 
-/// Refuse to point the mutating tier at a protected host. Mutating cases add torrents, create
-/// requests and delete rows; production is not a test target.
-pub fn guard_mutating(host: &str, protected: &[String]) -> Result<()> {
-    if protected.iter().any(|p| p.eq_ignore_ascii_case(host)) {
+/// Refuse to point the mutating tier anywhere it was not explicitly allowed. Mutating cases add
+/// torrents, create requests and delete rows; production is not a test target.
+///
+/// This is an ALLOWLIST and it fails closed. It used to be a denylist naming the live host, which
+/// had two problems: the repo had to carry a real deployment hostname, and the guard silently
+/// stopped protecting anything the day that hostname changed — which is exactly what happened when
+/// the app moved to a new public name. An allowlist cannot rot that way: a host nobody listed is
+/// refused, whatever it is called.
+pub fn guard_mutating(host: &str, allowed: &[String]) -> Result<()> {
+    if !allowed.iter().any(|a| a.eq_ignore_ascii_case(host)) {
         bail!(
-            "refusing to run the mutating tier against `{host}`: it is in UMC_PROTECTED_HOSTS. \
-             Point --base-url at a test stack."
+            "refusing to run the mutating tier against `{host}`: it is not in \
+             UMC_MUTATING_ALLOW_HOSTS (default: loopback only). Point --base-url at a test stack, \
+             or list the host explicitly if you are certain it is disposable."
         );
     }
     Ok(())
 }
 
-pub fn protected_hosts_from_env() -> Vec<String> {
-    match std::env::var("UMC_PROTECTED_HOSTS") {
+/// Hosts the mutating tier may write to. Loopback only unless the operator says otherwise, so an
+/// unconfigured run can never reach a deployment.
+pub fn mutating_allowed_hosts_from_env() -> Vec<String> {
+    match std::env::var("UMC_MUTATING_ALLOW_HOSTS") {
         Ok(raw) => raw
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect(),
-        // The live deployment, so an unconfigured run cannot write to it by accident.
-        Err(_) => vec!["<app-host>".to_string()],
+        Err(_) => vec![
+            "localhost".to_string(),
+            "127.0.0.1".to_string(),
+            "::1".to_string(),
+        ],
     }
 }
 
@@ -398,9 +410,9 @@ mod tests {
 
     #[test]
     fn protected_host_blocks_mutating_runs() {
-        let protected = vec!["<app-host>".to_string()];
-        assert!(guard_mutating("localhost", &protected).is_ok());
-        let err = guard_mutating("MEDIA.LAB.MINIJOE.DEV", &protected).unwrap_err();
+        let allowed = vec!["localhost".to_string()];
+        assert!(guard_mutating("localhost", &allowed).is_ok());
+        let err = guard_mutating("a-deployment.example", &allowed).unwrap_err();
         assert!(err.to_string().contains("refusing"));
     }
 

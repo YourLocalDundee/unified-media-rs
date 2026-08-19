@@ -61,7 +61,7 @@ Credentials are never in the manifest or on the command line.
 | `UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` | Admin account. Must actually hold the admin role. |
 | `UMC_COMPARE_USER_*` / `UMC_COMPARE_ADMIN_*` | Override credentials for the second target only; falls back to the pair above. |
 | `UMC_ORIGIN` / `UMC_COMPARE_ORIGIN` | `Origin` header override. Defaults to the base URL's origin. |
-| `UMC_PROTECTED_HOSTS` | Comma-separated hosts the mutating tier is refused against. Defaults to `<app-host>`. |
+| `UMC_MUTATING_ALLOW_HOSTS` | Comma-separated hosts the mutating tier is ALLOWED to write to. Defaults to loopback only, so an unconfigured run can never reach a deployment. |
 | `UMC_MANIFEST` | Default for `--manifest`. |
 
 Any `${VAR}` in a manifest path, query value, header or body resolves from the same environment. A
@@ -93,7 +93,8 @@ The suite is read-only by default and is meant to be safe to point at the live a
   write: a cross-origin login (`verifyOrigin` runs ahead of rate limiting) and a non-admin UMT
   write (`requireAdmin` runs ahead of the proxy call).
 - The mutating tier only runs when you pass `--tiers read,mutate`, and it is refused outright
-  against a host in `UMC_PROTECTED_HOSTS`. That check happens before the first request.
+  against any host not listed in `UMC_MUTATING_ALLOW_HOSTS` (loopback by default). That
+  check happens before the first request.
 - No case adds, deletes or pauses a real torrent, in either tier.
 - Running any authenticated case creates a real session row, and the mutating tier writes to
   `login_attempts` and `media_requests`. That is unavoidable for an authenticated black-box suite;

@@ -280,7 +280,7 @@ async fn run_single(args: RunArgs) -> Result<ExitCode> {
     )?;
 
     if selection.includes_mutating() {
-        runner::guard_mutating(target.host(), &runner::protected_hosts_from_env())?;
+        runner::guard_mutating(target.host(), &runner::mutating_allowed_hosts_from_env())?;
         eprintln!(
             "um-contract: the mutating tier is enabled — {} will be written to.",
             target.base_url
@@ -323,9 +323,9 @@ async fn run_compare(args: CompareArgs) -> Result<ExitCode> {
     )?;
 
     if selection.includes_mutating() {
-        let protected = runner::protected_hosts_from_env();
-        runner::guard_mutating(left.host(), &protected)?;
-        runner::guard_mutating(right.host(), &protected)?;
+        let allowed = runner::mutating_allowed_hosts_from_env();
+        runner::guard_mutating(left.host(), &allowed)?;
+        runner::guard_mutating(right.host(), &allowed)?;
     }
 
     let unavailable_left =

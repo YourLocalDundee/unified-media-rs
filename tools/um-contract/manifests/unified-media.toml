@@ -6,7 +6,7 @@
 ##
 ## Tiers: everything here is `read` unless marked `tier = "mutate"`. The read tier is safe to point
 ## at a live deployment. The mutate tier writes and is opt-in (`--tiers read,mutate`); it is refused
-## against a host in UMC_PROTECTED_HOSTS.
+## against any host not listed in UMC_MUTATING_ALLOW_HOSTS (loopback by default).
 ##
 ## Tags in use:
 ##   smoke     — the handful worth running as a liveness check
