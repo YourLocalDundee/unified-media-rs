@@ -12,11 +12,14 @@
 //! * [`registry::ClientRegistry`] — picks a client for a row; custom clients register per
 //!   `search_type`.
 //! * [`categories`] — the Newznab standard category tree and additive per-indexer widening.
+//! * [`adapters`] — the native (non-Torznab) sources, each split into a pure URL builder and a
+//!   pure parser so the captured corpus can replay them.
 //! * [`dedupe`] — identity-based dedup across indexers.
 //! * [`rank`] — quality ordering and title-similarity dedup, the stage that reads release names.
 //! * [`infohash`] — hash normalisation and recovery, which dedup depends on.
 //! * [`error::IndexerError`] — the crate's error type.
 
+pub mod adapters;
 pub mod categories;
 pub mod client;
 pub mod dedupe;

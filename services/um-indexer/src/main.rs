@@ -74,9 +74,9 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .context("building the HTTP client")?;
 
-    // Custom clients for the native adapters register here as they are ported; every other row
-    // uses the generic Torznab client.
-    let registry = ClientRegistry::new(http);
+    // Every native adapter registers here; any other row uses the generic Torznab client.
+    let mut registry = ClientRegistry::new(http);
+    um_clients::indexer::adapters::register_all(&mut registry);
 
     let concurrency = std::env::var("UM_INDEXER_CONCURRENCY")
         .ok()

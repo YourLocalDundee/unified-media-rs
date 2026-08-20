@@ -36,6 +36,7 @@ async-trait = "0.1"
 futures = "0.3"
 quick-xml = "0.37"
 regex = "1"
+scraper = "0.27"
 url = "2"
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.16", default-features = false }

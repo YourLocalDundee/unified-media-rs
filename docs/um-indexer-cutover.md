@@ -101,11 +101,16 @@ Differences that are expected and not a reason to stop:
 * **Only the Rust side dedupes on GUID and download URL.** The TS dedupes on infohash alone, so
   trackers that expose no hash (BT.etree, Shana Project) produce duplicate rows there and one row
   here. Expect `onlyTs` to carry the extra copies.
-* **Adapters are not ported.** Only `search_type='torznab'` rows are searched by the Rust service —
-  1 of the 24 enabled indexers at the time of writing. Until the native adapters land, expect the
-  Rust result set to be a small subset, and read the diff for *ordering and agreement within what
-  both sides searched*, not for parity of totals. This is the real gate on finishing Phase 1, and
-  it is bigger than the shadow window.
+* **Two adapters are broken at source, on both sides.** `btetree` serves a Cloudflare interstitial
+  to a plain fetch and `solidtorrents` was returning 5xx when the corpus was captured. Both fail
+  identically in TypeScript and Rust, so they should show up as nothing at all rather than as a
+  diff.
+* **Live markup drift.** Nine adapters scrape HTML. The corpus proves the Rust parses the captured
+  bytes exactly as the TypeScript did; it cannot prove a site has not changed its markup since. A
+  scraper that suddenly returns zero rows on *both* sides is the site changing, not the port.
+
+All twenty adapters are ported, so both sides search the same 24 indexers and the result totals are
+comparable. That was the real gate on finishing Phase 1 and it is now cleared.
 
 ### 2. Flip
 
@@ -118,9 +123,12 @@ each one is a search that fell back, and a steady trickle means the flip is not 
 
 ### 3. Delete
 
-Only after the adapters are ported and a week of `primary` is quiet: remove the TS indexer layer
-(`app/src/lib/indexer/`), its routes, and this seam. That is the Phase 1 exit criterion, and it is
-not reachable while 23 of 24 indexers only exist in TypeScript.
+Once a week of `primary` is quiet: remove the TS indexer layer (`app/src/lib/indexer/`), its
+routes, and this seam. That is the Phase 1 exit criterion.
+
+Keep `tests/fixtures/indexer-adapters/capture/` when the TypeScript goes. It is the only remaining
+description of what the old implementation did, and re-capturing after the source is deleted is no
+longer possible.
 
 ## Rolling back
 

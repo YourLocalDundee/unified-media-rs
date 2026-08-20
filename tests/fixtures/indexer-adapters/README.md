@@ -83,10 +83,21 @@ what you want when one tracker was down on the first pass.
 
 ## Using it
 
-A ported adapter is checked by replaying the recorded exchanges through it and comparing the
-results to `golden/<search_type>.json`, field for field. That is the same discipline
-`golden-parse-rank` uses, and for the same reason: these parsers are full of per-site selector
-quirks that look arbitrary and are not.
+`crates/um-clients/tests/native_adapters.rs` is the harness. It replays each recorded body through
+the ported adapter and compares the results to `golden/<search_type>.json` field for field, with no
+network involved, and separately checks that the URL each adapter *builds* is the one that was
+actually captured — a differently-encoded query string is a different search, and comparing only
+the parse would miss it.
+
+Two bugs it caught while the port was being written, both of which would have looked like working
+code:
+
+* A size parser that accepted a bare `B` read the `0b` at the start of a hex info hash as a
+  zero-byte size and stopped, so releases came back sized 1 byte. The TS pattern is `[KMGT]i?B` and
+  cannot match a lone `B`.
+* Tokyo Toshokan really does emit malformed sizes like `..GB`. The TS regex takes the *first*
+  number-and-unit match and yields 0 when it will not parse, so scanning on for a later, better
+  formed size invents a size the TypeScript never reported.
 
 Two things the corpus cannot tell you, and which no offline corpus could:
 

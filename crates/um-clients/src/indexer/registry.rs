@@ -2,10 +2,10 @@
 //!
 //! Dispatch mirrors `searchAllIndexers`/`testIndexer` on the TS side: a registered client for the
 //! row's `search_type` wins, and anything unregistered falls through to the generic Torznab
-//! client. The one deliberate difference is that a `search_type` known to be a native adapter with
-//! no Rust implementation yet returns [`IndexerError::UnsupportedSearchType`] instead of falling
-//! through — a native row has an empty `torznab_url`, so a fall-through would only produce a
-//! confusing "missing url" failure and feed the circuit breaker garbage.
+//! client. The one deliberate difference is that a `search_type` known to be a native adapter but
+//! not registered returns [`IndexerError::UnsupportedSearchType`] instead of falling through — a
+//! native row has an empty `torznab_url`, so a fall-through would only produce a confusing
+//! "missing url" failure and feed the circuit breaker garbage.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,8 +16,13 @@ use super::error::{IndexerError, Result};
 use super::torznab::TorznabClient;
 use um_models::Indexer;
 
-/// Every `search_type` the TS `adapterRegistry` handles natively. None of these have a Rust client
-/// yet; they are listed so the registry can tell "not ported" apart from "unknown row".
+/// Every `search_type` the TS `adapterRegistry` handles natively.
+///
+/// All of these now have a Rust adapter, registered by
+/// [`crate::indexer::adapters::register_all`]. The list stays because it is what lets the registry
+/// tell "a native source whose adapter was not registered" apart from "an unknown row that should
+/// fall through to Torznab" — a service that forgets to register gets a clear error instead of a
+/// confusing "missing url" failure against an empty `torznab_url`.
 pub const NATIVE_SEARCH_TYPES: &[&str] = &[
     "yts",
     "eztv",
