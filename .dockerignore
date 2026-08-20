@@ -1,0 +1,9 @@
+# Everything the image never needs. `target` alone is several GB and would otherwise be sent to the
+# daemon on every build.
+target
+.git
+.github
+tests/fixtures
+contracts
+README.md
+**/*.md

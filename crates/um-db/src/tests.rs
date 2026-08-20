@@ -2,6 +2,7 @@
 //! from [`crate::testing::TestDb`], so the baseline migration is exercised on every run.
 
 use crate::migrate::MIGRATOR;
+use crate::pool::DbConfig;
 use crate::queries;
 use crate::testing::TestDb;
 
@@ -65,6 +66,35 @@ async fn pool_applies_the_same_pragmas_as_the_ts_app() {
         .await
         .unwrap();
     assert_eq!(synchronous, 1, "NORMAL");
+}
+
+#[tokio::test]
+async fn a_read_only_pool_opens_a_wal_database_without_writing_to_it() {
+    // um-indexer reads a database the TS app owns and writes. Opening read-only is what stops a
+    // stray write, but setting the journal mode is itself a write, so a read-only connection must
+    // not try — it used to, and failed the whole startup with "attempt to write a readonly
+    // database" before serving a single request.
+    let db = TestDb::new().await.unwrap();
+    let path = db.path().to_string_lossy().to_string();
+
+    let pool = crate::connect(&DbConfig::from_path(&path).read_only(true))
+        .await
+        .expect("a read-only pool must open a WAL database");
+
+    let journal: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        journal, "wal",
+        "the mode the owning process set is inherited"
+    );
+
+    let write =
+        sqlx::query("INSERT INTO indexers (name, torznab_url, api_key) VALUES ('x','y','')")
+            .execute(&pool)
+            .await;
+    assert!(write.is_err(), "a read-only pool must refuse writes");
 }
 
 #[tokio::test]

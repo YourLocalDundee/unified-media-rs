@@ -110,16 +110,25 @@ impl DbConfig {
                 source,
             }
         })?;
-        Ok(opts
+        let opts = opts
             .create_if_missing(self.create_if_missing)
             .read_only(self.read_only)
             .foreign_keys(self.foreign_keys)
-            .journal_mode(SqliteJournalMode::Wal)
             // Durable under WAL: a crash can lose the last transaction, never corrupt the file.
             .synchronous(SqliteSynchronous::Normal)
             .busy_timeout(self.busy_timeout)
             .pragma("cache_size", format!("-{}", self.cache_size_kib))
-            .pragma("mmap_size", self.mmap_size_bytes.to_string()))
+            .pragma("mmap_size", self.mmap_size_bytes.to_string());
+
+        // Setting the journal mode is itself a write, so a read-only connection cannot do it: the
+        // handshake fails with "attempt to write a readonly database" before the first query. A
+        // reader takes the mode the owning process already set, which is what it wants anyway —
+        // changing the journal mode of a database another process owns is never right.
+        Ok(if self.read_only {
+            opts
+        } else {
+            opts.journal_mode(SqliteJournalMode::Wal)
+        })
     }
 }
 

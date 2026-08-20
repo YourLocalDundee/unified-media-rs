@@ -10,6 +10,8 @@
 //! It is a real file in a temp directory rather than `sqlite::memory:`, so WAL, `busy_timeout` and
 //! multi-connection behaviour match production instead of being silently ignored.
 
+use std::path::{Path, PathBuf};
+
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -19,6 +21,7 @@ use crate::pool::{connect, DbConfig};
 /// A migrated SQLite database that deletes itself when dropped.
 pub struct TestDb {
     pool: SqlitePool,
+    path: PathBuf,
     // Field order matters: the pool must drop before the directory it lives in.
     _dir: TempDir,
 }
@@ -33,11 +36,20 @@ impl TestDb {
             .max_connections(4);
         let pool = connect(&config).await?;
         crate::migrate::run(&pool).await?;
-        Ok(Self { pool, _dir: dir })
+        Ok(Self {
+            pool,
+            path,
+            _dir: dir,
+        })
     }
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    /// The database file, for a test that needs to open a second pool of its own against it.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 }
 
