@@ -1,0 +1,1 @@
+{"provenance":{"captured_at":"2026-08-20T22:59:01.802Z","ts_repo":"/home/joe/unified-media","note":"Live capture against real trackers. Bodies are verbatim responses."},"fixture":"eztv","cases":[{"query":"one-piece","error":null,"ms":1,"requests":0,"result_count":0,"results":[]},{"query":"the-matrix","error":null,"ms":699,"requests":1,"result_count":0,"results":[]}]}

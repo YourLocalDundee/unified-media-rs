@@ -1,0 +1,472 @@
+{
+ "corpus": "native indexer adapters",
+ "captured_at": "2026-08-20T22:59:01.802Z",
+ "search_types": 23,
+ "usable": 21,
+ "http": [
+  "acgnx__one-piece.json",
+  "acgnx__the-matrix.json",
+  "acgrip__one-piece.json",
+  "acgrip__the-matrix.json",
+  "animetosho__one-piece.json",
+  "animetosho__the-matrix.json",
+  "bangumimoe__one-piece.json",
+  "bangumimoe__the-matrix.json",
+  "btetree__one-piece.json",
+  "btetree__the-matrix.json",
+  "dmhy__one-piece.json",
+  "dmhy__the-matrix.json",
+  "eztv__one-piece.json",
+  "eztv__the-matrix.json",
+  "internetarchive__one-piece.json",
+  "internetarchive__the-matrix.json",
+  "kisssub__one-piece.json",
+  "kisssub__the-matrix.json",
+  "knaben__one-piece.json",
+  "knaben__the-matrix.json",
+  "limetorrents__one-piece.json",
+  "limetorrents__the-matrix.json",
+  "mikan__one-piece.json",
+  "mikan__the-matrix.json",
+  "nyaa__one-piece.json",
+  "nyaa__the-matrix.json",
+  "shanaproject__one-piece.json",
+  "shanaproject__the-matrix.json",
+  "solidtorrents__one-piece.json",
+  "solidtorrents__the-matrix.json",
+  "subsplease__one-piece.json",
+  "subsplease__the-matrix.json",
+  "thepiratebay__one-piece.json",
+  "thepiratebay__the-matrix.json",
+  "therarbg__one-piece.json",
+  "therarbg__the-matrix.json",
+  "tokyotosho__one-piece.json",
+  "tokyotosho__the-matrix.json",
+  "torrentdownload__one-piece.json",
+  "torrentdownload__the-matrix.json",
+  "torrentscsv__one-piece.json",
+  "torrentscsv__the-matrix.json",
+  "uindex__one-piece.json",
+  "uindex__the-matrix.json",
+  "yts__one-piece.json",
+  "yts__the-matrix.json"
+ ],
+ "golden": [
+  "acgnx.json",
+  "acgrip.json",
+  "animetosho.json",
+  "bangumimoe.json",
+  "btetree.json",
+  "dmhy.json",
+  "eztv.json",
+  "internetarchive.json",
+  "kisssub.json",
+  "knaben.json",
+  "limetorrents.json",
+  "mikan.json",
+  "nyaa.json",
+  "shanaproject.json",
+  "solidtorrents.json",
+  "subsplease.json",
+  "thepiratebay.json",
+  "therarbg.json",
+  "tokyotosho.json",
+  "torrentdownload.json",
+  "torrentscsv.json",
+  "uindex.json",
+  "yts.json"
+ ],
+ "adapters": {
+  "acgnx": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 50,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 4,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "acgrip": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 30,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "animetosho": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 75,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 23,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "bangumimoe": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 30,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "btetree": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 0,
+     "requests": 1,
+     "error": "HTTP 403"
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": "HTTP 403"
+    }
+   ],
+   "usable": false
+  },
+  "dmhy": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 80,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "eztv": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 0,
+     "requests": 0,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "internetarchive": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 100,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 100,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "kisssub": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 50,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 50,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "knaben": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 97,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 90,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "limetorrents": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 40,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 40,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "mikan": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 1000,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 1,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "nyaa": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 75,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 5,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "shanaproject": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 50,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "solidtorrents": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 0,
+     "requests": 1,
+     "error": "HTTP 520"
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": "HTTP 500"
+    }
+   ],
+   "usable": false
+  },
+  "subsplease": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 90,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "thepiratebay": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 100,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 100,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "therarbg": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 50,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 42,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "tokyotosho": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 142,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 0,
+     "requests": 1,
+     "error": "HTTP 500"
+    }
+   ],
+   "usable": true
+  },
+  "torrentdownload": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 50,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 49,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "torrentscsv": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 25,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 25,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "uindex": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 100,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 100,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  },
+  "yts": {
+   "queries": [
+    {
+     "query": "one-piece",
+     "results": 31,
+     "requests": 1,
+     "error": null
+    },
+    {
+     "query": "the-matrix",
+     "results": 22,
+     "requests": 1,
+     "error": null
+    }
+   ],
+   "usable": true
+  }
+ }
+}

@@ -1,0 +1,96 @@
+# Capture corpus: the 20 native indexer adapters
+
+Phase 1 cannot exit while 23 of the 24 enabled indexers exist only in TypeScript. Those 23 are
+served by 20 adapter modules in `app/src/lib/indexer/adapters/`, and unlike everything else in
+Phase 1 they had **nothing captured**: they scrape live HTML, XML and JSON, and no response was
+ever stored anywhere in the TS app. A port had nothing to be checked against.
+
+This is that corpus. Every byte here came out of a real tracker, and every expected result is what
+the real TypeScript adapter parsed out of it.
+
+**23 search types, 46 cases, 10 MB.** Two queries per adapter — one anime-shaped (`one piece`), one
+film-shaped (`the matrix`, with `imdbid=tt0133093` for the adapters that need one).
+
+## Provenance
+
+| | |
+| --- | --- |
+| Captured | 2026-08-20, live, against the real trackers |
+| TS repo | `/home/joe/unified-media` |
+| Method | `globalThis.fetch` wrapped to record every exchange, then the real adapter run through `adapterRegistry` |
+
+Deliberately small. These are other people's servers, and the harness sleeps between requests.
+
+## Layout
+
+```
+http/<search_type>__<query>.json   every HTTP exchange the adapter made, verbatim
+golden/<search_type>.json          what the TS adapter parsed out of them
+capture/capture-adapters.test.ts   the harness, so the corpus is reproducible
+manifest.json                      per-adapter status
+summary.json                       one line per case: requests, statuses, counts, timing
+```
+
+An `http` file is a list of exchanges in the order the adapter made them, each with the request URL
+and method and the verbatim response status, content type and body. That is everything a Rust port
+needs to replay the parse offline: no adapter reads bytes, headers beyond content type, or cookies.
+
+## What captured, and what did not
+
+21 of 23 search types returned usable data. The two that did not are **not** capture bugs — they
+are adapters that are broken in production right now, which the capture is how we found out:
+
+| Adapter | What happened |
+| --- | --- |
+| `btetree` | Consistent **HTTP 403** with a Cloudflare "Just a moment" interstitial. bt.etree.org has put itself behind Cloudflare, and this is a Tier B (plain fetch) adapter, so it can no longer succeed at all. It needs to move to the FlareSolverr path before it can work, in TypeScript or Rust. |
+| `solidtorrents` | **HTTP 520 and 500** on repeated attempts, hours apart. Their server is erroring, not ours. |
+
+Six more cases returned zero results with a clean HTTP 200, which is correct rather than broken:
+the Chinese and Japanese anime trackers (`acgrip`, `bangumimoe`, `dmhy`, `shanaproject`,
+`subsplease`) genuinely have nothing for "the matrix", and `eztv` is TV-only and is only queried
+when an `imdbid` is present. Those cases are worth keeping precisely because "parses to an empty
+list" is a behaviour a port has to reproduce.
+
+## The FlareSolverr gotcha
+
+`dmhy` and `uindex` are Cloudflare-gated and go through FlareSolverr. The first capture pass
+recorded `fetch failed` for both, because FlareSolverr runs **inside gluetun's network namespace** —
+so from the `gluetun_default` network it answers to `gluetun:8191`, not to `flaresolverr:8191`. Same
+shape as the qBittorrent-behind-gluetun gotcha. Re-running with the right URL captured both.
+
+## Regenerating
+
+Runs in a container against a copy of the TS source; `node_modules` is mounted read-only and the
+real repo is never written to.
+
+```bash
+S=/path/to/scratch; H=$S/harness
+mkdir -p $H && cp -r /home/joe/unified-media/app/src $H/src
+cp /home/joe/unified-media/app/{package.json,tsconfig.json,vitest.config.ts} $H/
+cp capture/capture-adapters.test.ts $H/src/
+# Any migrated database will do: the adapters read nothing from it, but the module graph opens one.
+cp /path/to/scratch.db $H/capture.db
+
+docker run --rm -u $(id -u):$(id -g) --network gluetun_default \
+  -e DB_PATH=/app/capture.db -e FLARESOLVERR_URL=http://gluetun:8191 \
+  -v $H:/app -v /home/joe/unified-media/app/node_modules:/app/node_modules:ro \
+  -v $S/fixtures:/fx-out -w /app \
+  node:24-slim node_modules/.bin/vitest run src/capture-adapters.test.ts
+```
+
+`CAPTURE_ONLY=dmhy,uindex` re-runs a subset without disturbing the rest of the corpus, which is
+what you want when one tracker was down on the first pass.
+
+## Using it
+
+A ported adapter is checked by replaying the recorded exchanges through it and comparing the
+results to `golden/<search_type>.json`, field for field. That is the same discipline
+`golden-parse-rank` uses, and for the same reason: these parsers are full of per-site selector
+quirks that look arbitrary and are not.
+
+Two things the corpus cannot tell you, and which no offline corpus could:
+
+* **Whether a selector still matches tomorrow.** These sites change their markup without notice. The
+  corpus pins the port against the TS implementation, not against the future.
+* **Anything about the two broken adapters.** `btetree` and `solidtorrents` have to be ported
+  without a reference, or left until their sites are reachable again.
