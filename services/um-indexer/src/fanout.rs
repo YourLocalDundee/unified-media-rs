@@ -71,7 +71,9 @@ pub struct FanOut {
     limiter: RateLimiter,
     concurrency: usize,
     dedupe_mode: DedupeMode,
-    /// Phase 1.3 plugs in here. Until then this is [`SeederRanker`], which changes nothing.
+    /// The ranking stage a plain [`FanOut::search`] uses. [`SeederRanker`] by default, which is
+    /// TS-identical; a caller that wants quality ordering passes its own to
+    /// [`FanOut::search_with_ranker`] rather than changing this.
     ranker: Arc<dyn ReleaseRanker>,
 }
 
@@ -97,7 +99,7 @@ impl FanOut {
         self
     }
 
-    /// Replace the ranking stage. The only caller today is Phase 1.3.
+    /// Replace the default ranking stage for every search this fan-out runs.
     pub fn with_ranker(mut self, ranker: Arc<dyn ReleaseRanker>) -> Self {
         self.ranker = ranker;
         self
@@ -117,6 +119,21 @@ impl FanOut {
     /// caller gets whatever the healthy indexers returned, which is the behaviour the search UI
     /// depends on.
     pub async fn search(&self, indexers: &[Indexer], params: &SearchParams) -> SearchOutcome {
+        self.search_with_ranker(indexers, params, self.ranker.as_ref())
+            .await
+    }
+
+    /// [`FanOut::search`] with the ranking stage chosen per request.
+    ///
+    /// Ranking is the one stage a caller may reasonably want to vary — automation wants quality
+    /// ordering, a shadow-mode diff wants the TS ordering — and it is pure, so it does not justify
+    /// a second fan-out with its own circuit-breaker and rate-limiter state.
+    pub async fn search_with_ranker(
+        &self,
+        indexers: &[Indexer],
+        params: &SearchParams,
+        ranker: &dyn ReleaseRanker,
+    ) -> SearchOutcome {
         let started = Instant::now();
         let now = now_ms();
 
@@ -146,7 +163,7 @@ impl FanOut {
         reports.sort_by(|a, b| a.name.cmp(&b.name));
 
         let merged = dedupe_and_sort(all, self.dedupe_mode);
-        let results = self.ranker.rank(params, merged);
+        let results = ranker.rank(params, merged);
 
         let duration = started.elapsed();
         metrics::record_search(duration);
