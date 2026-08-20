@@ -2567,6 +2567,7 @@ dependencies = [
  "tokio",
  "tracing",
  "um-models",
+ "um-rank",
  "url",
  "wiremock",
 ]
@@ -2663,6 +2664,15 @@ dependencies = [
 [[package]]
 name = "um-native"
 version = "0.1.0"
+
+[[package]]
+name = "um-rank"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "um-web"

@@ -24,3 +24,6 @@ golden-parity = []
 
 [dev-dependencies]
 wiremock.workspace = true
+# The Phase 1.3 parse/rank port, exercised by tests/golden_parse_rank.rs. A dev-dependency only:
+# nothing in this crate's own API depends on ranking.
+um-rank.workspace = true

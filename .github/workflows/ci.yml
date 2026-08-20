@@ -23,6 +23,11 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      # The 56k-case parse/rank corpus is behind a feature so a plain `cargo test` stays quick;
+      # CI always runs it, because it is the only thing standing between a subtle regex difference
+      # and a silently different grab decision.
+      - name: golden parity corpus
+        run: cargo test -p um-clients --features golden-parity
 
   # The parity harness (Phase 0.2). Everything below runs for real; nothing is stubbed out to keep
   # the job green. What is NOT here is called out in the last step rather than faked.

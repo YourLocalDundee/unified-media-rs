@@ -5,6 +5,7 @@ members = [
     "crates/um-db",
     "crates/um-config",
     "crates/um-clients",
+    "crates/um-rank",
     "services/um-indexer",
     "services/um-automation",
     "services/um-media",
@@ -34,6 +35,7 @@ tempfile = "3"
 async-trait = "0.1"
 futures = "0.3"
 quick-xml = "0.37"
+regex = "1"
 url = "2"
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.16", default-features = false }
@@ -43,6 +45,7 @@ um-models = { path = "crates/um-models" }
 um-db = { path = "crates/um-db" }
 um-config = { path = "crates/um-config" }
 um-clients = { path = "crates/um-clients" }
+um-rank = { path = "crates/um-rank" }
 
 [profile.release]
 lto = true

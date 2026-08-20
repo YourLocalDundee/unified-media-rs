@@ -120,30 +120,43 @@ samples, CAM/TS junk, and names with no quality anchors at all.
 `the_corpus_covers_the_release_shapes_that_break_naive_parsers` in the Rust harness asserts these
 categories are still present, so a future trim cannot silently drop one.
 
-## Switching the parity assertions on (Phase 1.3)
+## Running the parity assertions
 
-The Rust harness has three groups of tests:
+Phase 1.3 has landed. The Rust harness has three groups of tests:
 
-1. **Fixture integrity** — runs today. Checks the manifest, case counts, index ranges, and that
-   every captured record still fits the parity types.
-2. **Live parity** — runs today, for real. `normalize_info_hash`, `parse_xml`, `parse_caps_xml`,
-   `child_category_ids` and `resolve_categories_for_indexer` already exist in `um-clients`, and
-   are asserted against captured TS output on every `cargo test`.
-3. **Pending parity** — 19 tests, compiled but `#[ignore]`d.
+1. **Fixture integrity** — runs on every `cargo test`. Checks the manifest, case counts, index
+   ranges, and that every captured record still fits the parity types.
+2. **Live parity** — runs on every `cargo test`. `normalize_info_hash`, `parse_xml`,
+   `parse_caps_xml`, `child_category_ids` and `resolve_categories_for_indexer` in `um-clients`,
+   asserted against captured TS output.
+3. **Full parity** — 19 tests behind the `golden-parity` feature, covering everything the port
+   landed: parsing, both scorers, flags, quality-profile scoring, the gate chain, fake-upscale
+   detection, scope keys, scope filtering, auto-pick ranking, tier splitting, pack coverage, and
+   the TMDB arc resolution.
 
-To switch group 3 on, in `crates/um-clients/tests/golden_parse_rank.rs`:
+```bash
+cargo test -p um-clients --features golden-parity
+```
 
-1. Implement the `ParseRankPort` trait for the real Rust type. It is a test-only adapter trait, not
-   a constraint on the production API — its method docs record the semantics the TS has that are
-   easy to lose (`score_release` returning `None` is a hard rejection, not a low score;
-   `filter_by_scope` returning `None` is the `not_found` sentinel, not an empty list).
-2. Change the one-line `type Port = Unimplemented;` alias to the real type.
-3. Run with `cargo test -p um-clients --features golden-parity`, and add that flag to CI in the
-   same commit.
+CI runs that line on every push. The feature exists so a plain `cargo test` does not spend the
+~56k assertions on every local run; it is not a switch anything is allowed to leave off.
 
-Until step 1 is done, running with the feature fails loudly — every pending test panics with
-"Phase 1.3 has not landed" rather than passing vacuously. That is deliberate: the feature is the
-switch, and the stub cannot be mistaken for a green result.
+The implementation is `crates/um-rank`, plus `um_clients::tmdb` for the arcs. `ParseRankPort` in
+the harness is the adapter between the two: the trait is shaped like the *capture* (JSON values,
+profile ids, indices into shared input tables) while `um-rank` takes borrowed candidates and
+pre-loaded rows, because nothing in it touches the database. `UmRank::from_fixtures` loads what the
+TS read from SQLite — quality tiers, custom formats per profile, resolved gate configs — out of
+`inputs/scoring_config.json`, which is what the capture ran against.
+
+Two things worth knowing if a case ever moves:
+
+* **`detect_suspicious_upscale` takes the size as a float.** The size grid deliberately probes the
+  2160p floors at exact equality, and the episode floor (0.6 GB) is not a whole number of bytes, so
+  truncating the probe to an integer moves the boundary cases off the boundary and flips them.
+* **`find_best_release` ran with an empty blocklist.** Its gate path calls `loadBlocklist()`, which
+  reads `grab_blocklist` — and the capture's `seedDb` never wrote to that table.
+  `scoring_config.blocked_hashes` is a constructed set for the `evaluate_gates` fixture only, and
+  is not what this fixture saw.
 
 ## Regenerating
 

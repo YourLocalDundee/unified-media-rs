@@ -14,25 +14,20 @@
 //! 2. **Live parity** — always runs. The pieces Phase 1.2 already landed (`normalize_info_hash`,
 //!    `parse_xml`, `parse_caps_xml`, the category tree) are asserted against the captured TS output
 //!    right now, for real.
-//! 3. **Pending parity** — compiled but ignored. Everything gated on Phase 1.3 (parsing, scoring,
-//!    ranking) and Phase 2.x (custom formats, TMDB arcs). These call [`ParseRankPort`], which is
-//!    currently implemented by [`Unimplemented`].
+//! 3. **Full parity** — every function Phase 1.3 ported (parsing, scoring, ranking, gates, scope
+//!    keys, pack coverage) plus the Phase 2.2 TMDB arc resolution, through [`ParseRankPort`] as
+//!    implemented by [`UmRank`] over `um-rank`.
 //!
-//! # Switching group 3 on (Phase 1.3)
+//! # The `golden-parity` feature
 //!
-//! Two edits, both in this file:
-//!
-//! 1. Implement [`ParseRankPort`] for the real type and change the `type Port` alias below to it.
-//! 2. Run with the feature enabled: `cargo test -p um-clients --features golden-parity`.
-//!
-//! The `golden-parity` feature is the switch. Without it these tests are `#[ignore]`d and the
-//! suite stays green; with it they run for real and a stub implementation panics loudly rather
-//! than passing. Add `--features golden-parity` to CI in the same commit that lands Phase 1.3.
+//! Group 3 runs behind the `golden-parity` feature, which CI enables:
+//! `cargo test -p um-clients --features golden-parity`. Without it those tests are `#[ignore]`d,
+//! so a plain `cargo test` still compiles them but does not spend the ~56k assertions on them.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use um_clients::indexer::categories::{child_category_ids, resolve_categories_for_indexer};
@@ -102,8 +97,9 @@ fn scope_inputs() -> Value {
 ///
 /// Deriving `Deserialize` here is deliberate: it pins the field names and null-vs-absent handling
 /// the Rust port must reproduce, and the integrity test below fails if a captured record stops
-/// fitting it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// fitting it. `Serialize` is what lets the adapter cross-check that the production type in
+/// `um-rank` serialises to the same shape (see `transcode`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseMeta {
     pub resolution: Option<String>,
@@ -120,7 +116,7 @@ pub struct ReleaseMeta {
     pub audio_mode: Option<AudioMode>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioMode {
     Dub,
@@ -129,7 +125,7 @@ pub enum AudioMode {
 
 /// `GateReason` from `lib/automation/gates.ts`. The order a gate list comes back in is the
 /// evaluation order and is part of the contract, so this is compared as a sequence, not a set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GateReason {
     Blocklisted,
@@ -138,7 +134,7 @@ pub enum GateReason {
     Oversize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct GateConfig {
     #[serde(rename = "minSeeders")]
     pub min_seeders: u32,
@@ -147,7 +143,7 @@ pub struct GateConfig {
     pub max_size_bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct QualityCondition {
     #[serde(rename = "type")]
     pub kind: String,
@@ -254,11 +250,14 @@ pub trait ParseRankPort {
     ) -> Vec<GateReason>;
     fn gate_key(&self, result: &Value) -> String;
 
+    /// `size_bytes` is a float because the capture's size grid probes the 2160p floors at exact
+    /// equality, and the episode floor (0.6 GB) is not a whole number of bytes. Truncating it to an
+    /// integer would move the boundary cases off the boundary.
     fn detect_suspicious_upscale(
         &self,
         resolution: Option<&str>,
         media_type: MediaType,
-        size_bytes: u64,
+        size_bytes: f64,
         title: &str,
     ) -> bool;
 
@@ -306,123 +305,404 @@ pub trait ParseRankPort {
         candidates: &[Value],
     ) -> (Vec<ChosenPack>, Vec<i64>);
 
-    /// Phase 2.2. `episode_groups` and `group_detail` are the two captured TMDB payloads; an
-    /// implementation resolves the type-5 grouping and flattens it, making no network call.
+    /// Phase 2.2. `episode_groups` is the captured groupings list and `group_detail` maps a group
+    /// id to that group's detail payload — the two documents `getArcs` fetches. An implementation
+    /// resolves the type-5 grouping and flattens it, making no network call; a group id with no
+    /// detail entry is the failed-fetch path and yields no arcs.
     fn resolve_arcs(&self, episode_groups: &Value, group_detail: &Value) -> Vec<SeriesArc>;
 }
 
-/// Stand-in until Phase 1.3 lands. Every method panics, so a pending test that is switched on
-/// before the port exists fails loudly instead of quietly passing.
-pub struct Unimplemented;
+// ═══════════════════════════════════════════════════════════════════════════
+// The Phase 1.3 adapter
+// ═══════════════════════════════════════════════════════════════════════════
 
-macro_rules! not_yet {
-    ($name:literal) => {
-        unimplemented!(
-            "Phase 1.3 has not landed: {} is unimplemented. See \
-             tests/fixtures/golden-parse-rank/README.md for how to switch these tests on.",
-            $name
-        )
-    };
+/// [`ParseRankPort`] over the real implementation in `um-rank` (and, for the arcs fixture,
+/// `um_clients::tmdb`).
+///
+/// The adapter exists because the trait is written in the shape the *fixtures* were captured in —
+/// JSON values, profile ids, indices into shared input tables — while the production API takes
+/// borrowed candidates and pre-loaded rows. Everything database-backed in the TS is loaded here
+/// from `inputs/scoring_config.json`, which is what the capture ran against.
+pub struct UmRank {
+    tiers: um_rank::TierTable,
+    /// `quality_profile_formats` joined to `custom_formats`, per profile, in the order the capture's
+    /// query returned them.
+    formats: HashMap<i64, Vec<um_rank::ProfileFormat>>,
+    /// The resolved `getGateConfig(type)` output for each media type.
+    gate_configs: HashMap<&'static str, um_rank::GateConfig>,
+    /// Seeders per index in `torznab_results`. `splitTiers` reads the pool its candidates came
+    /// from, which [`TierCandidate`] does not carry.
+    seeders: Vec<u32>,
 }
 
-impl ParseRankPort for Unimplemented {
-    fn parse_release_name(&self, _: &str) -> ReleaseMeta {
-        not_yet!("parse_release_name")
+impl UmRank {
+    fn from_fixtures() -> Self {
+        let cfg = scoring_config();
+
+        let tiers = um_rank::TierTable::from_rows(
+            cfg["quality_tiers"].as_array().unwrap().iter().map(|tier| {
+                (
+                    tier["name"].as_str().unwrap().to_string(),
+                    tier["id"].as_i64().unwrap(),
+                    tier["weight"].as_i64().unwrap(),
+                )
+            }),
+        );
+
+        let specs_by_id: HashMap<i64, (String, String)> = cfg["custom_formats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|format| {
+                (
+                    format["id"].as_i64().unwrap(),
+                    (
+                        format["name"].as_str().unwrap().to_string(),
+                        format["specs"].to_string(),
+                    ),
+                )
+            })
+            .collect();
+
+        let formats = cfg["profile_format_scores"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(profile_id, pairs)| {
+                let rows = pairs
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|pair| {
+                        let format_id = pair[0].as_i64().unwrap();
+                        let (name, specs) = specs_by_id[&format_id].clone();
+                        um_rank::ProfileFormat {
+                            format_id,
+                            name,
+                            specs,
+                            score: pair[1].as_i64().unwrap(),
+                        }
+                    })
+                    .collect();
+                (profile_id.parse().unwrap(), rows)
+            })
+            .collect();
+
+        let gate_configs = cfg["gate_configs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| {
+                let id = match entry["id"].as_str()? {
+                    "movie-default" => "movie",
+                    "tv-default" => "tv",
+                    _ => return None,
+                };
+                Some((id, serde_json::from_value(entry["config"].clone()).unwrap()))
+            })
+            .collect();
+
+        let seeders = torznab_results()
+            .iter()
+            .map(|result| result["seeders"].as_u64().unwrap_or(0) as u32)
+            .collect();
+
+        UmRank {
+            tiers,
+            formats,
+            gate_configs,
+            seeders,
+        }
     }
-    fn extract_title(&self, _: &str) -> Option<String> {
-        not_yet!("extract_title")
+
+    fn profile(&self, profile_id: i64) -> um_rank::grabber::ProfileScoring<'_> {
+        um_rank::grabber::ProfileScoring {
+            formats: self.formats.get(&profile_id).map_or(&[], Vec::as_slice),
+            tiers: &self.tiers,
+        }
     }
-    fn parse_language(&self, _: &str) -> Option<String> {
-        not_yet!("parse_language")
+}
+
+/// The fields of a captured `TorznabResult` the port reads.
+fn candidate(result: &Value) -> um_rank::Candidate<'_> {
+    um_rank::Candidate {
+        title: result["title"].as_str().unwrap_or_default(),
+        info_hash: result["infoHash"].as_str().unwrap_or_default(),
+        size: result["size"].as_u64().unwrap_or_default(),
+        seeders: result["seeders"].as_u64().unwrap_or_default() as u32,
     }
-    fn parse_audio_mode(&self, _: &str) -> Option<AudioMode> {
-        not_yet!("parse_audio_mode")
+}
+
+/// A captured `monitored_items` row, as the scope functions see it.
+fn scope_item(item: &Value) -> um_rank::ScopeItem<'_> {
+    um_rank::ScopeItem {
+        media_type: item["type"].as_str().unwrap_or_default(),
+        title: item["title"].as_str().unwrap_or_default(),
+        year: item["year"].as_i64().map(|year| year as i32),
+        scope_type: item["scope_type"].as_str(),
+        scope_seasons: item["scope_seasons"].as_str(),
+        scope_episodes: item["scope_episodes"].as_str(),
     }
-    fn score_release(&self, _: &ReleaseMeta, _: &[QualityCondition]) -> Option<i64> {
-        not_yet!("score_release")
+}
+
+/// Re-read a value through its serialised form. The two sides of each of these pairs are declared
+/// independently — the parity type here from the captured JSON, the production type in `um-rank` —
+/// so round-tripping asserts the wire shapes agree as well as the values.
+fn transcode<T: serde::Serialize, U: serde::de::DeserializeOwned>(value: &T) -> U {
+    serde_json::from_value(serde_json::to_value(value).expect("serialise"))
+        .expect("parity type and production type must share a serialised shape")
+}
+
+fn to_conditions(conditions: &[QualityCondition]) -> Vec<um_rank::QualityCondition> {
+    conditions.iter().map(transcode).collect()
+}
+
+fn to_media_type(media_type: MediaType) -> um_rank::MediaType {
+    match media_type {
+        MediaType::Movie => um_rank::MediaType::Movie,
+        MediaType::Tv => um_rank::MediaType::Tv,
     }
-    fn score_release_soft(&self, _: &ReleaseMeta, _: &[QualityCondition]) -> i64 {
-        not_yet!("score_release_soft")
+}
+
+impl ParseRankPort for UmRank {
+    fn parse_release_name(&self, name: &str) -> ReleaseMeta {
+        transcode(&um_rank::parse_release_name(name))
     }
-    fn matching_flags(&self, _: &str) -> Vec<String> {
-        not_yet!("matching_flags")
+
+    fn extract_title(&self, name: &str) -> Option<String> {
+        um_rank::extract_title(name)
     }
-    fn score_with_profile(&self, _: &str, _: i64, _: Option<u64>) -> ProfileScore {
-        not_yet!("score_with_profile")
+
+    fn parse_language(&self, name: &str) -> Option<String> {
+        um_rank::parse_language(name).map(str::to_string)
     }
-    fn evaluate_gates(&self, _: &Value, _: GateConfig, _: &HashSet<String>) -> Vec<GateReason> {
-        not_yet!("evaluate_gates")
+
+    fn parse_audio_mode(&self, name: &str) -> Option<AudioMode> {
+        um_rank::parse_audio_mode(name).map(|mode| transcode(&mode))
     }
-    fn gate_key(&self, _: &Value) -> String {
-        not_yet!("gate_key")
+
+    fn score_release(&self, meta: &ReleaseMeta, conditions: &[QualityCondition]) -> Option<i64> {
+        um_rank::score_release(&transcode(meta), &to_conditions(conditions))
     }
-    fn detect_suspicious_upscale(&self, _: Option<&str>, _: MediaType, _: u64, _: &str) -> bool {
-        not_yet!("detect_suspicious_upscale")
+
+    fn score_release_soft(&self, meta: &ReleaseMeta, conditions: &[QualityCondition]) -> i64 {
+        um_rank::score_release_soft(&transcode(meta), &to_conditions(conditions))
     }
+
+    fn matching_flags(&self, name: &str) -> Vec<String> {
+        um_rank::matching_flags(name)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn score_with_profile(
+        &self,
+        release_title: &str,
+        profile_id: i64,
+        size_bytes: Option<u64>,
+    ) -> ProfileScore {
+        let profile = self.profile(profile_id);
+        let scored =
+            um_rank::score_with_profile(release_title, profile.formats, profile.tiers, size_bytes);
+        ProfileScore {
+            quality_tier_id: scored.quality_tier_id,
+            quality_tier_weight: scored.quality_tier_weight,
+            total_score: scored.total_score,
+            matched_format_ids: scored
+                .matched_formats
+                .iter()
+                .map(|format| format.format_id)
+                .collect(),
+        }
+    }
+
+    fn evaluate_gates(
+        &self,
+        result: &Value,
+        config: GateConfig,
+        blocked: &HashSet<String>,
+    ) -> Vec<GateReason> {
+        um_rank::evaluate_gates(&candidate(result), transcode(&config), blocked)
+            .iter()
+            .map(transcode)
+            .collect()
+    }
+
+    fn gate_key(&self, result: &Value) -> String {
+        um_rank::gate_key(&candidate(result)).to_string()
+    }
+
+    fn detect_suspicious_upscale(
+        &self,
+        resolution: Option<&str>,
+        media_type: MediaType,
+        size_bytes: f64,
+        title: &str,
+    ) -> bool {
+        um_rank::detect_suspicious_upscale(resolution, to_media_type(media_type), size_bytes, title)
+            .suspicious
+    }
+
     fn compute_scope_key(
         &self,
-        _: &str,
-        _: Option<&str>,
-        _: Option<&Value>,
-        _: Option<&Value>,
+        media_type: &str,
+        scope_type: Option<&str>,
+        scope_seasons: Option<&Value>,
+        scope_episodes: Option<&Value>,
     ) -> String {
-        not_yet!("compute_scope_key")
+        um_rank::compute_scope_key(media_type, scope_type, scope_seasons, scope_episodes)
     }
-    fn build_search_params(&self, _: &Value) -> (String, String) {
-        not_yet!("build_search_params")
+
+    fn build_search_params(&self, item: &Value) -> (String, String) {
+        um_rank::build_search_params(&scope_item(item))
     }
-    fn filter_by_scope(&self, _: &[Value], _: &Value) -> Option<Vec<usize>> {
-        not_yet!("filter_by_scope")
+
+    fn filter_by_scope(&self, pool: &[Value], item: &Value) -> Option<Vec<usize>> {
+        let candidates: Vec<um_rank::Candidate<'_>> = pool.iter().map(candidate).collect();
+        um_rank::filter_by_scope(&candidates, &scope_item(item))
     }
+
     fn auto_pick_score(
         &self,
-        _: &Value,
-        _: &[QualityCondition],
-        _: i64,
-        _: &str,
-        _: &str,
-        _: Option<MediaType>,
+        result: &Value,
+        conditions: &[QualityCondition],
+        profile_id: i64,
+        language: &str,
+        audio_mode: &str,
+        media_type: Option<MediaType>,
     ) -> i64 {
-        not_yet!("auto_pick_score")
+        um_rank::auto_pick_score(
+            &candidate(result),
+            &to_conditions(conditions),
+            self.profile(profile_id),
+            language,
+            audio_mode,
+            media_type.map(to_media_type),
+        )
     }
+
     fn find_best_release(
         &self,
-        _: &[Value],
-        _: &Value,
-        _: &str,
-        _: Option<MediaType>,
-        _: &str,
+        pool: &[Value],
+        profile: &Value,
+        language: &str,
+        gate_type: Option<MediaType>,
+        audio_mode: &str,
     ) -> Option<usize> {
-        not_yet!("find_best_release")
+        let candidates: Vec<um_rank::Candidate<'_>> = pool.iter().map(candidate).collect();
+        let conditions =
+            um_rank::grabber::parse_conditions(profile["conditions"].as_str().unwrap_or_default());
+        let profile_id = profile["id"].as_i64().unwrap();
+
+        // `loadBlocklist()` reads `grab_blocklist`, which the capture's seed step never wrote to —
+        // `scoring_config.blocked_hashes` is a constructed set for the gate fixture only. So the
+        // blocklist this path saw was empty.
+        let blocked = HashSet::new();
+        let gate = gate_type.map(|media_type| um_rank::GateOpts {
+            media_type: to_media_type(media_type),
+            config: self.gate_configs[match media_type {
+                MediaType::Movie => "movie",
+                MediaType::Tv => "tv",
+            }],
+            blocked: &blocked,
+        });
+
+        um_rank::find_best_release(
+            &candidates,
+            &conditions,
+            self.profile(profile_id),
+            language,
+            gate,
+            audio_mode,
+            None,
+        )
     }
-    fn split_tiers(&self, _: &[TierCandidate]) -> (Vec<TierCandidate>, Vec<TierCandidate>) {
-        not_yet!("split_tiers")
+
+    fn split_tiers(&self, scored: &[TierCandidate]) -> (Vec<TierCandidate>, Vec<TierCandidate>) {
+        let input: Vec<um_rank::ScoredCandidate<usize>> = scored
+            .iter()
+            .map(|c| um_rank::ScoredCandidate {
+                item: c.index,
+                score: c.score,
+                gates: c.gates.iter().map(transcode).collect(),
+                seeders: self.seeders[c.index],
+            })
+            .collect();
+        let back = |tier: Vec<um_rank::ScoredCandidate<usize>>| -> Vec<TierCandidate> {
+            tier.into_iter()
+                .map(|c| TierCandidate {
+                    index: c.item,
+                    score: c.score,
+                    gates: c.gates.iter().map(transcode).collect(),
+                })
+                .collect()
+        };
+        let (tier1, tier2) = um_rank::split_tiers(input);
+        (back(tier1), back(tier2))
     }
-    fn select_covering_packs(&self, _: &[i64], _: &[Value]) -> (Vec<ChosenPack>, Vec<i64>) {
-        not_yet!("select_covering_packs")
+
+    fn select_covering_packs(
+        &self,
+        requested_nums: &[i64],
+        candidates: &[Value],
+    ) -> (Vec<ChosenPack>, Vec<i64>) {
+        let packs: Vec<um_rank::PackCandidate<'_, &str>> = candidates
+            .iter()
+            .map(|c| um_rank::PackCandidate {
+                title: c["title"].as_str().unwrap(),
+                seeders: c["seeders"].as_u64().unwrap() as u32,
+                score: c["score"].as_i64().unwrap(),
+                release: c["release"].as_str().unwrap(),
+            })
+            .collect();
+        let (chosen, covered) = um_rank::select_covering_packs(requested_nums, packs);
+        (
+            chosen
+                .into_iter()
+                .map(|pack| ChosenPack {
+                    release_title: pack.release.to_string(),
+                    covers: pack.covers,
+                })
+                .collect(),
+            covered,
+        )
     }
-    fn resolve_arcs(&self, _: &Value, _: &Value) -> Vec<SeriesArc> {
-        not_yet!("resolve_arcs")
+
+    fn resolve_arcs(&self, episode_groups: &Value, group_detail: &Value) -> Vec<SeriesArc> {
+        let Some(group_id) = um_clients::tmdb::select_arc_group(episode_groups) else {
+            return Vec::new();
+        };
+        // The captured payloads are keyed by group id, mirroring the second fetch `getArcs` makes.
+        // A missing entry is the 404 scenario, which `getArcs` swallows into "no arcs" so the
+        // caller falls back to plain seasons.
+        let Some(detail) = group_detail.get(group_id) else {
+            return Vec::new();
+        };
+        um_clients::tmdb::flatten_arc_groups(detail)
+            .iter()
+            .map(transcode)
+            .collect()
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SWITCH-ON POINT (Phase 1.3): change this alias to the real implementation.
+// SWITCH-ON POINT (Phase 1.3): switched on — the pending tests run against um-rank.
 // ─────────────────────────────────────────────────────────────────────────────
-type Port = Unimplemented;
+type Port = UmRank;
 
 fn port() -> Port {
-    Unimplemented
+    UmRank::from_fixtures()
 }
 
-/// Applied to every pending parity test. Without `--features golden-parity` the test is skipped,
-/// so the suite is green today; with it, the test runs and the stub panics until Phase 1.3 lands.
+/// Applied to every full-parity test: it runs only under `--features golden-parity`, so a plain
+/// `cargo test` stays fast while CI asserts the whole corpus.
 macro_rules! pending_parity {
     ($(#[$meta:meta])* fn $name:ident() $body:block) => {
         #[test]
         #[cfg_attr(
             not(feature = "golden-parity"),
-            ignore = "Phase 1.3 not landed — run with --features golden-parity"
+            ignore = "corpus parity — run with --features golden-parity"
         )]
         $(#[$meta])*
         fn $name() $body
@@ -720,7 +1000,7 @@ fn live_parity_parse_caps_xml() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 3. Pending parity — compiled, ignored until --features golden-parity
+// 3. Full parity — compiled always, run under --features golden-parity
 // ═══════════════════════════════════════════════════════════════════════════
 
 pending_parity! {
@@ -905,20 +1185,22 @@ pending_parity! {
         let p = port();
         let names = release_names();
         let cfg = scoring_config();
-        let sizes: Vec<u64> = cfg["upscale_sizes"]
+        let sizes: Vec<f64> = cfg["upscale_sizes"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_f64().unwrap() as u64)
+            .map(|v| v.as_f64().unwrap())
             .collect();
 
         // The fixture lists only the combinations that returned true; everything else is false.
+        // Sizes are keyed by their bit pattern: the grid lands exactly on the 2160p floors, so two
+        // probes that differ only below the decimal point are different cases.
         let mut expected_true: HashSet<(usize, String, u64)> = HashSet::new();
         for c in golden("detect_suspicious_upscale").cases {
             expected_true.insert((
                 c[0].as_u64().unwrap() as usize,
                 c[1].as_str().unwrap().to_string(),
-                c[2].as_f64().unwrap() as u64,
+                c[2].as_f64().unwrap().to_bits(),
             ));
         }
 
@@ -926,7 +1208,7 @@ pending_parity! {
             let resolution = p.parse_release_name(name).resolution;
             for (label, mt) in [("movie", MediaType::Movie), ("tv", MediaType::Tv)] {
                 for &size in &sizes {
-                    let want = expected_true.contains(&(n, label.to_string(), size));
+                    let want = expected_true.contains(&(n, label.to_string(), size.to_bits()));
                     assert_eq!(
                         p.detect_suspicious_upscale(resolution.as_deref(), mt, size, name),
                         want,
