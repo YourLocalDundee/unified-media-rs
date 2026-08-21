@@ -20,8 +20,10 @@ async fn baseline_migration_creates_the_production_schema() {
     .await
     .unwrap();
 
-    // 34 tables in the live database as of the snapshot this baseline was taken from.
-    assert_eq!(tables.len(), 34, "tables: {tables:?}");
+    // 34 tables in the live database as of the snapshot the baseline was taken from, plus
+    // `job_runs`, which the Rust side owns and the TS knows nothing about.
+    assert_eq!(tables.len(), 35, "tables: {tables:?}");
+    assert!(tables.iter().any(|name| name == "job_runs"));
     for expected in [
         "grab_blocklist",
         "grab_history",
@@ -373,27 +375,23 @@ async fn quality_profiles_and_formats() {
 #[tokio::test]
 async fn quality_tiers_order_best_first() {
     let db = TestDb::new().await.unwrap();
-    // The seed lives in the TS migration runner, not in the schema, so seed what the test needs.
-    for (id, name, label, weight) in [
-        (1, "Unknown", "Unknown", 1),
-        (13, "WEBDL-1080p", "WEBDL-1080p", 12),
-        (19, "Bluray-2160p-Remux", "Bluray-2160p-Remux", 18),
-    ] {
-        sqlx::query!(
-            r#"INSERT INTO quality_tiers (id, name, label, weight) VALUES (?, ?, ?, ?)"#,
-            id,
-            name,
-            label,
-            weight
-        )
-        .execute(db.pool())
-        .await
-        .unwrap();
-    }
 
+    // The ladder is seeded by a migration. It used to be written only by the TS app at runtime, so
+    // a database built from the schema alone had none and every release resolved to no tier.
     let tiers = queries::quality::tiers(db.pool()).await.unwrap();
-    let names: Vec<&str> = tiers.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, vec!["Bluray-2160p-Remux", "WEBDL-1080p", "Unknown"]);
+    assert_eq!(tiers.len(), 19);
+
+    // Best first, and weights are not unique — WEBRip-480p and WEBDL-480p are both 3, HDTV-720p
+    // ties with WEBRip-720p — so id breaks the tie for a stable order.
+    assert_eq!(tiers[0].name, "Bluray-2160p-Remux");
+    assert_eq!(tiers[0].weight, 18);
+    assert_eq!(tiers.last().unwrap().name, "Unknown");
+    assert!(
+        tiers
+            .windows(2)
+            .all(|pair| pair[0].weight >= pair[1].weight),
+        "weights descend"
+    );
 }
 
 #[tokio::test]

@@ -141,20 +141,99 @@ async fn the_blocklist_is_lowercased_for_comparison() {
 async fn the_tier_table_is_indexed_by_the_names_the_scorer_uses() {
     let db = TestDb::new().await.expect("db");
 
-    // The rows are seeded by the TS app at runtime, not by the baseline migration, so a freshly
-    // migrated database has an empty ladder and this has to seed its own. Worth knowing before
-    // Phase 2 cutover: a Rust-only deployment would start with no tiers at all.
-    sqlx::query(
-        "INSERT INTO quality_tiers (id, name, label, weight) VALUES
-         (14, 'Bluray-1080p', 'Bluray-1080p', 15),
-         (12, 'WEBDL-1080p', 'WEBDL-1080p', 13)",
-    )
-    .execute(db.pool())
-    .await
-    .expect("tiers");
-
+    // The ladder is seeded by a migration now. It used to be written only by the TS app at
+    // runtime, so a database built from the schema alone had none and every release resolved to no
+    // tier at all — invisible for as long as the Rust side read the TS's database.
     let tiers = tier_table(db.pool()).await.expect("tiers");
     let (id, weight) = tiers.get("Bluray-1080p").expect("Bluray-1080p");
-    assert_eq!((id, weight), (14, 15));
+    assert_eq!((id, weight), (14, 13));
+    // Weights are not unique, which is why ordering elsewhere breaks ties on id.
+    assert_eq!(tiers.get("WEBRip-480p").expect("WEBRip-480p").1, 3);
+    assert_eq!(tiers.get("WEBDL-480p").expect("WEBDL-480p").1, 3);
     assert!(tiers.get("Nonexistent-Tier").is_none());
+}
+
+#[tokio::test]
+async fn job_runs_are_persisted_so_the_history_outlives_a_restart() {
+    use std::time::Duration;
+    use um_automation::{JobHistory, JobRun, Outcome};
+
+    let db = TestDb::new().await.expect("db");
+    let history = JobHistory::persisted(db.pool().clone());
+
+    history
+        .record(JobRun {
+            name: "grab",
+            started_at: 1_000,
+            duration: Duration::from_millis(250),
+            outcome: Outcome::Ok(4),
+            error: None,
+        })
+        .await;
+    history
+        .record(JobRun {
+            name: "reaper",
+            started_at: 2_000,
+            duration: Duration::from_millis(10),
+            outcome: Outcome::Failed,
+            error: Some("download client unreachable".to_string()),
+        })
+        .await;
+
+    // In memory for the health endpoint to read cheaply...
+    assert_eq!(history.snapshot().await.len(), 2);
+
+    // ...and on disk, so a restart does not empty the record of what happened before it.
+    let rows = um_db::writes::job_runs::latest_per_job(db.pool())
+        .await
+        .expect("rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "grab");
+    assert_eq!(rows[0].outcome, "ok");
+    assert_eq!(rows[0].item_count, 4);
+    assert_eq!(rows[0].duration_ms, 250);
+    assert_eq!(rows[1].name, "reaper");
+    assert_eq!(rows[1].outcome, "failed");
+    assert_eq!(
+        rows[1].error.as_deref(),
+        Some("download client unreachable")
+    );
+}
+
+#[tokio::test]
+async fn only_the_latest_run_of_each_job_is_reported_and_old_ones_can_be_pruned() {
+    use std::time::Duration;
+    use um_automation::{JobHistory, JobRun, Outcome};
+
+    let db = TestDb::new().await.expect("db");
+    let history = JobHistory::persisted(db.pool().clone());
+    for started_at in [1_000, 2_000, 3_000] {
+        history
+            .record(JobRun {
+                name: "grab",
+                started_at,
+                duration: Duration::from_millis(1),
+                outcome: Outcome::Ok(0),
+                error: None,
+            })
+            .await;
+    }
+
+    let rows = um_db::writes::job_runs::latest_per_job(db.pool())
+        .await
+        .expect("rows");
+    assert_eq!(rows.len(), 1, "one row per job, the most recent");
+    assert_eq!(rows[0].started_at, 3_000);
+
+    // Eight jobs ticking as often as every two minutes is roughly 800 rows a day, forever, unless
+    // something prunes.
+    let pruned = um_db::writes::job_runs::prune(db.pool(), 2_500)
+        .await
+        .expect("prune");
+    assert_eq!(pruned, 2);
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM job_runs")
+        .fetch_one(db.pool())
+        .await
+        .expect("count");
+    assert_eq!(remaining, 1);
 }

@@ -2938,6 +2938,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "um-seed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "um-db",
+]
+
+[[package]]
 name = "um-web"
 version = "0.1.0"
 

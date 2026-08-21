@@ -13,6 +13,7 @@ members = [
     "frontend/um-web",
     "frontend/um-native",
     "tools/um-contract",
+    "tools/um-seed",
 ]
 
 [workspace.package]

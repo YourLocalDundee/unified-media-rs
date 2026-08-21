@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT name, started_at, duration_ms, outcome, item_count, error\n        FROM job_runs\n        WHERE id IN (SELECT max(id) FROM job_runs GROUP BY name)\n        ORDER BY name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "name",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "duration_ms",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "outcome",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "item_count",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "error",
+        "ordinal": 5,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "3f97b729aef198948d5f82e51fa7239045540015a5ace5f69fed204b05e300eb"
+}

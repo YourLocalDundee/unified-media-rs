@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO job_runs (name, started_at, duration_ms, outcome, item_count, error)\n         VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "663b4a7f1e92516921a107c8ac5a8c9604bbc76189b430360170062bf9402ef7"
+}

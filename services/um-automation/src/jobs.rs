@@ -12,9 +12,10 @@
 //!   so a grab loop that outruns its five-minute interval overlaps itself; the TS relies on a
 //!   database claim to survive that. Here a tick that arrives while the previous one is still
 //!   running is skipped and counted, which is visible in the metrics rather than implicit.
-//! * **Every run is recorded.** Name, when it started, how long it took, and what happened. The
-//!   deep-health endpoint reads this later; for now it is in memory and on `/metrics`, because
-//!   persisting it needs a table and the schema is frozen mid-phase.
+//! * **Every run is recorded.** Name, when it started, how long it took, and what happened, in the
+//!   `job_runs` table so the record survives the restart that is usually what you are
+//!   investigating. Recording is best-effort: a database that cannot be written must not stop the
+//!   pipeline, so a failure there is logged and the job still runs.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -80,13 +81,55 @@ impl Job {
 }
 
 /// The last run of each job, and a place to record the next one.
-#[derive(Debug, Default)]
+///
+/// Kept in memory for the health endpoint to read cheaply, and written through to `job_runs` when a
+/// pool is attached so the history outlives the process.
+#[derive(Default)]
 pub struct JobHistory {
     last: RwLock<HashMap<&'static str, JobRun>>,
+    pool: Option<um_db::SqlitePool>,
+}
+
+impl std::fmt::Debug for JobHistory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobHistory")
+            .field("persisted", &self.pool.is_some())
+            .finish()
+    }
 }
 
 impl JobHistory {
+    /// A history that also writes each run to the database.
+    pub fn persisted(pool: um_db::SqlitePool) -> Self {
+        Self {
+            last: RwLock::default(),
+            pool: Some(pool),
+        }
+    }
+
     pub async fn record(&self, run: JobRun) {
+        if let Some(pool) = &self.pool {
+            let (outcome, count) = match run.outcome {
+                Outcome::Ok(count) => ("ok", count as i64),
+                Outcome::Failed => ("failed", 0),
+                Outcome::Overlapped => ("overlapped", 0),
+            };
+            // Best-effort: a job whose *record* fails has still run, and refusing to run jobs
+            // because the bookkeeping is unavailable would be the worse failure.
+            if let Err(err) = um_db::writes::job_runs::record(
+                pool,
+                run.name,
+                run.started_at,
+                run.duration.as_millis() as i64,
+                outcome,
+                count,
+                run.error.as_deref(),
+            )
+            .await
+            {
+                warn!(job = run.name, error = %err, "could not record the job run");
+            }
+        }
         self.last.write().await.insert(run.name, run);
     }
 
