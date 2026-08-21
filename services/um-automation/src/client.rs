@@ -1,10 +1,10 @@
 //! What the job bodies need from a download client.
 //!
-//! Three traits rather than one, split by what each job is allowed to do: the availability sweep
-//! reads the listing and nothing else, the reaper can delete a torrent but never its data, and only
-//! the upgrade completion — which has already confirmed the replacement file exists — can delete
-//! both. Handing the sweep a handle that could empty a library would be granting it authority it
-//! never uses.
+//! One trait per thing a job is allowed to do, rather than one trait for the client: the
+//! availability sweep reads the listing and nothing else, the importer can move a torrent, the
+//! reaper can delete one but never its data, and only the upgrade completion — which has already
+//! confirmed the replacement file exists — can delete both. Handing the sweep a handle that could
+//! empty a library would be granting it authority it never uses.
 //!
 //! Both are narrower than [`TorrentDetail`], and both are implemented for it, so production passes
 //! the real UMT client and a test passes a few lines of struct.
@@ -25,6 +25,16 @@ pub trait TorrentRemover: TorrentLister {
     /// there is nothing worth keeping — but nothing worth destroying either, and a torrent-only
     /// delete cannot be the thing that empties a library.
     async fn delete_torrent(&self, hash: &str) -> Result<()>;
+}
+
+/// Read them, and move one into the library.
+///
+/// The importer's primary path: the client already has the files, so it does the move itself and
+/// nothing is copied. That only works because both sides address the library at the same path —
+/// see [`crate::paths`].
+#[async_trait]
+pub trait TorrentMover: TorrentLister {
+    async fn move_torrent(&self, hash: &str, location: &str) -> Result<()>;
 }
 
 /// Read them, and remove one along with its data.
@@ -57,5 +67,13 @@ impl<T: TorrentDetail + ?Sized> TorrentPurger for T {
     async fn delete_torrent_and_files(&self, hash: &str) -> Result<()> {
         let hashes = [hash.to_string()];
         self.delete_torrents(&hashes, true).await
+    }
+}
+
+#[async_trait]
+impl<T: TorrentDetail + ?Sized> TorrentMover for T {
+    async fn move_torrent(&self, hash: &str, location: &str) -> Result<()> {
+        let hashes = [hash.to_string()];
+        self.set_location(&hashes, location).await
     }
 }

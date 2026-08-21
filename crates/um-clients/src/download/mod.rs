@@ -32,6 +32,10 @@ pub trait DownloadClient: Send + Sync {
     async fn add_torrent(&self, payload: &AddTorrentPayload) -> Result<()>;
 
     async fn delete_torrents(&self, hashes: &[String], delete_files: bool) -> Result<()>;
+
+    /// Move a torrent's content to another directory. The client does the move, which is why the
+    /// path has to mean the same thing to it as it does to the caller.
+    async fn set_location(&self, hashes: &[String], location: &str) -> Result<()>;
     async fn pause_torrents(&self, hashes: &[String]) -> Result<()>;
     async fn resume_torrents(&self, hashes: &[String]) -> Result<()>;
 }

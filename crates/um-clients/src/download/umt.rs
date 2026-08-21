@@ -407,6 +407,19 @@ impl DownloadClient for UmtClient {
         Ok(())
     }
 
+    async fn set_location(&self, hashes: &[String], location: &str) -> Result<()> {
+        self.api(
+            "POST",
+            "/api/v2/torrents/setLocation",
+            Some(vec![
+                ("hashes".to_string(), hashes.join("|")),
+                ("location".to_string(), location.to_string()),
+            ]),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn pause_torrents(&self, hashes: &[String]) -> Result<()> {
         // v5 calls the pause endpoint `stop`.
         self.api(

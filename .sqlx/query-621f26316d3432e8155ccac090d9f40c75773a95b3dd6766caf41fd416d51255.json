@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_requests SET status = 'available', updated_at = ?\n         WHERE tmdb_id = ? AND media_type = ? AND status = 'approved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "621f26316d3432e8155ccac090d9f40c75773a95b3dd6766caf41fd416d51255"
+}

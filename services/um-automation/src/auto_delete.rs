@@ -22,50 +22,16 @@
 //! which is free.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tracing::{info, warn};
 use um_db::{queries, writes, SqlitePool};
 
+use crate::paths::MediaRoots;
+
 /// Subtitle files sit beside the media file and are not tracked in `media_items`, so they are swept
 /// by extension rather than by row.
 const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sub"];
-
-/// The configured library roots, and the boundary the directory sweep may not cross.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MediaRoots(Vec<PathBuf>);
-
-impl MediaRoots {
-    /// Parse the colon-separated form the container is configured with, e.g.
-    /// `/media/movies:/media/tv`. Blank entries are dropped rather than becoming a root of `""`,
-    /// which would make every path look prunable.
-    pub fn parse(raw: &str) -> Self {
-        MediaRoots(
-            raw.split(':')
-                .map(str::trim)
-                .filter(|part| !part.is_empty())
-                .map(PathBuf::from)
-                .collect(),
-        )
-    }
-
-    /// From `MEDIA_ROOTS`, as the TS side reads it. Unset means no roots, which means the directory
-    /// sweep does nothing — the safe direction to fail in.
-    pub fn from_env() -> Self {
-        Self::parse(&std::env::var("MEDIA_ROOTS").unwrap_or_default())
-    }
-
-    /// Whether a directory may be removed when it is empty.
-    ///
-    /// True only *strictly* inside a root: a root itself is never removed, and neither is anything
-    /// outside one. The comparison is on whole path components, so `/media/movies-old` is not
-    /// inside `/media/movies` on a string prefix.
-    pub fn is_prunable(&self, dir: &Path) -> bool {
-        self.0
-            .iter()
-            .any(|root| dir != root.as_path() && dir.starts_with(root))
-    }
-}
 
 /// Run one pass, returning how many requests were expired.
 pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::Result<u64> {
@@ -172,49 +138,5 @@ fn prune_empty(roots: &MediaRoots, directory: &Path) {
     remove_if_empty(directory);
     if let Some(parent) = directory.parent() {
         remove_if_empty(parent);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roots_parse_from_the_colon_separated_form() {
-        let roots = MediaRoots::parse("/media/movies:/media/tv");
-        assert!(roots.is_prunable(Path::new("/media/movies/Arrival (2016)")));
-        assert!(roots.is_prunable(Path::new("/media/tv/Show/Season 1")));
-    }
-
-    #[test]
-    fn a_root_itself_is_never_prunable() {
-        let roots = MediaRoots::parse("/media/movies:/media/tv");
-        assert!(!roots.is_prunable(Path::new("/media/movies")));
-        assert!(!roots.is_prunable(Path::new("/media/tv")));
-    }
-
-    #[test]
-    fn nothing_outside_a_root_is_prunable() {
-        let roots = MediaRoots::parse("/media/movies");
-        assert!(!roots.is_prunable(Path::new("/media")));
-        assert!(!roots.is_prunable(Path::new("/")));
-        assert!(!roots.is_prunable(Path::new("/srv/other")));
-        // Not a string prefix match: this is a different directory that happens to share letters.
-        assert!(!roots.is_prunable(Path::new("/media/movies-archive")));
-    }
-
-    #[test]
-    fn no_roots_configured_means_nothing_is_prunable() {
-        // The safe direction to fail in: an unset MEDIA_ROOTS sweeps no directories at all.
-        let roots = MediaRoots::parse("");
-        assert!(!roots.is_prunable(Path::new("/media/movies/Arrival (2016)")));
-        assert_eq!(roots, MediaRoots::default());
-    }
-
-    #[test]
-    fn blank_entries_do_not_become_a_root_that_matches_everything() {
-        let roots = MediaRoots::parse("/media/movies::  :");
-        assert!(!roots.is_prunable(Path::new("/etc")));
-        assert!(roots.is_prunable(Path::new("/media/movies/Arrival (2016)")));
     }
 }

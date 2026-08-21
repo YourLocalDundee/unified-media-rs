@@ -7,7 +7,8 @@
 //! The job bodies live beside them: [`reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
 //! than the profile asked for, and [`collections`] follows a franchise so its films arrive on
-//! their own. [`auto_delete`] gives back the slot a quick request borrowed. [`client`] and [`notify`] are the seams they
+//! their own. [`import`] gets a finished download into the library, and [`auto_delete`] gives back
+//! the slot a quick request borrowed. [`client`] and [`notify`] are the seams they
 //! reach the outside world through.
 
 pub mod auto_delete;
@@ -16,20 +17,25 @@ pub mod client;
 pub mod collections;
 pub mod context;
 pub mod decide;
+pub mod import;
 pub mod jobs;
 pub mod notify;
+pub mod paths;
 pub mod reap;
+pub mod scan;
 pub mod schedule;
 pub mod upgrade;
 
-pub use auto_delete::MediaRoots;
 pub use availability::check_availability;
-pub use client::{TorrentLister, TorrentPurger, TorrentRemover};
+pub use client::{TorrentLister, TorrentMover, TorrentPurger, TorrentRemover};
 pub use collections::sync_all as sync_collections;
 pub use context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
+pub use import::Importer;
 pub use jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
 pub use notify::NotifySink;
+pub use paths::{MediaKind, MediaRoots};
 pub use reap::{reap, ReapConfig, ReapTarget};
+pub use scan::LibraryScanner;
 pub use schedule::Schedule;
 pub use upgrade::{is_upgrade, meets_cutoff, QualitySnapshot, UpgradePlan, UpgradeSkip};

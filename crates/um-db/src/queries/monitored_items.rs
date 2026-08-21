@@ -86,6 +86,48 @@ pub async fn grabbed_with_tmdb_id(pool: &SqlitePool) -> Result<Vec<MonitoredItem
     Ok(rows)
 }
 
+/// Every item whose release is with the download client, `tmdb_id` or not.
+///
+/// The importer takes all of them: an item with no TMDB id can still be matched to its download by
+/// release name and placed, which is the route that unsticks one the library can never confirm.
+pub async fn grabbed(pool: &SqlitePool) -> Result<Vec<MonitoredItem>> {
+    let rows = sqlx::query_as!(
+        MonitoredItem,
+        r#"
+        SELECT
+            id                    AS "id!: i64",
+            tmdb_id,
+            tvdb_id,
+            type                  AS "type!: String",
+            title,
+            year,
+            quality_profile_id,
+            root_path,
+            monitored,
+            status,
+            created_at,
+            updated_at,
+            download_completed_at,
+            scope_type,
+            scope_seasons,
+            scope_episodes,
+            monitor_future,
+            language,
+            scope_label,
+            scope_key,
+            audio_mode,
+            last_upgrade_scan_at,
+            alternative_titles
+        FROM monitored_items
+        WHERE status = 'grabbed'
+        ORDER BY created_at
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 /// One item by id.
 pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<Option<MonitoredItem>> {
     let row = sqlx::query_as!(
