@@ -2802,6 +2802,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "serde",
+ "serde_json",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2809,6 +2812,7 @@ dependencies = [
  "um-config",
  "um-db",
  "um-models",
+ "um-rank",
 ]
 
 [[package]]
@@ -2863,6 +2867,7 @@ dependencies = [
 name = "um-db"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",

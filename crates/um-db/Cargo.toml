@@ -11,6 +11,7 @@ testing = ["dep:tempfile"]
 
 [dependencies]
 um-models.workspace = true
+serde.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true

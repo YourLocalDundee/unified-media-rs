@@ -42,9 +42,11 @@ shadow-mode seam exists on both sides — see
 What is left in Phase 1.5 is the part that cannot be written: deploying the container and watching
 a week of real shadow traffic before flipping and deleting the TypeScript indexer layer.
 
-Phase 2 (automation) has started at the client layer: `um-clients::download` is the UMT
-(qBittorrent-compatible) torrent client, verified against the live client read-only as well as
-against mocks.
+Phase 2 (automation) is under way. `um-clients::download` is the UMT (qBittorrent-compatible)
+torrent client and `um-clients::tmdb` the TMDB one, both verified against the live services
+read-only as well as against mocks. `um-automation::decide` is the grab decision chain — which
+release to grab for a monitored item, or why none was — over the parse/rank port, with its database
+inputs loaded in `um-automation::context`.
 
 The TS app remains the system of record.
 

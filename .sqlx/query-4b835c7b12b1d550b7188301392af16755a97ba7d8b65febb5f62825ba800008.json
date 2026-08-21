@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT qpf.format_id, cf.name, cf.specs, qpf.score\n        FROM quality_profile_formats qpf\n        JOIN custom_formats cf ON cf.id = qpf.format_id\n        WHERE qpf.profile_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "format_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "specs",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "score",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4b835c7b12b1d550b7188301392af16755a97ba7d8b65febb5f62825ba800008"
+}

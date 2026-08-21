@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use um_models::{QualityProfile, QualityProfileFormat, QualityTier};
 
@@ -59,6 +60,16 @@ pub async fn profiles_for_user(pool: &SqlitePool, user_id: &str) -> Result<Vec<Q
     Ok(rows)
 }
 
+/// One custom format attached to a profile, with the definition it scores against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ProfileFormatRow {
+    pub format_id: i64,
+    pub name: String,
+    /// Raw JSON from `custom_formats.specs`.
+    pub specs: String,
+    pub score: i64,
+}
+
 /// Custom-format scores attached to a profile.
 pub async fn format_scores(
     pool: &SqlitePool,
@@ -71,6 +82,30 @@ pub async fn format_scores(
         FROM quality_profile_formats
         WHERE profile_id = ?
         ORDER BY format_id
+        "#,
+        profile_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// A profile's custom formats, joined to their definitions.
+///
+/// The specs column is handed back as raw JSON rather than parsed, because the scorer in `um-rank`
+/// owns that shape and a format whose specs do not parse has to be skipped rather than fail the
+/// whole load.
+///
+/// Deliberately unordered, matching the TS query it replaces: the order rows come back in is the
+/// order matched formats are reported in, and imposing one here would change that output.
+pub async fn profile_formats(pool: &SqlitePool, profile_id: i64) -> Result<Vec<ProfileFormatRow>> {
+    let rows = sqlx::query_as!(
+        ProfileFormatRow,
+        r#"
+        SELECT qpf.format_id, cf.name, cf.specs, qpf.score
+        FROM quality_profile_formats qpf
+        JOIN custom_formats cf ON cf.id = qpf.format_id
+        WHERE qpf.profile_id = ?
         "#,
         profile_id
     )
