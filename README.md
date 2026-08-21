@@ -44,12 +44,14 @@ shadow-mode seam exists on both sides — see
 What is left in Phase 1.5 is the part that cannot be written: deploying the container and watching
 a week of real shadow traffic before flipping and deleting the TypeScript indexer layer.
 
-Phase 2 (automation) is under way. `um-clients::download` is the UMT (qBittorrent-compatible)
-torrent client and `um-clients::tmdb` the TMDB one, both verified against the live services
-read-only as well as against mocks. `um-automation::decide` is the grab decision chain — which
-release to grab for a monitored item, or why none was — over the parse/rank port, with its database
-inputs loaded in `um-automation::context`, and `um-automation::jobs` is the background runner the
-pipeline hangs off. The individual job bodies land as their dependencies do.
+Phase 2 (automation) is code-complete. All eight jobs the TypeScript scheduler runs — grab,
+import, upgrade-scan, reaper, availability, import-lists, collections, auto-delete — are ported,
+registered and running in `um-automation`. Registration is conditional on the environment, so a
+partial deployment runs what it can rather than failing every tick on what it is missing. grab and
+upgrade-scan search through um-indexer over HTTP rather than duplicating its fan-out. The service
+containerises and exposes a `/health` endpoint reporting what each job last did; Web Push is the
+one piece of the TS automation layer not yet ported. What is left is the cutover itself — see
+[`docs/um-automation-cutover.md`](docs/um-automation-cutover.md).
 
 The Rust services run on **their own database**, built from the TS app's by `um-seed` — the TS app
 keeps its own and never goes down. See [`docs/two-databases.md`](docs/two-databases.md) for what
