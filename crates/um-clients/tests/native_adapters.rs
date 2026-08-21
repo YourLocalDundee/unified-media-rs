@@ -34,18 +34,11 @@ fn manifest() -> Value {
 
 /// Cases whose tracker was unreachable at capture time, so there is no expected output to compare
 /// against. Listed one by one rather than skipped silently: a new failure has to fail this test
-/// rather than quietly reduce the coverage, and when one of these starts working again the corpus
-/// can be re-captured and the entry dropped.
+/// rather than quietly reduce the coverage.
 ///
-/// btetree serves a Cloudflare interstitial on every attempt and solidtorrents was returning 5xx;
-/// Tokyo Toshokan answered one query and 500'd the other.
-const UNCAPTURED: [(&str, &str); 5] = [
-    ("btetree", "one-piece"),
-    ("btetree", "the-matrix"),
-    ("solidtorrents", "one-piece"),
-    ("solidtorrents", "the-matrix"),
-    ("tokyotosho", "the-matrix"),
-];
+/// Tokyo Toshokan answers "one piece" and returns 500 for "the matrix", repeatably and hours apart,
+/// so this is the site's own behaviour rather than a transport problem.
+const UNCAPTURED: [(&str, &str); 1] = [("tokyotosho", "the-matrix")];
 
 /// The search params the capture used, by query id.
 fn params_for(query: &str) -> SearchParams {

@@ -4,9 +4,10 @@
 //! info hash appears anywhere on the page — getting one would mean downloading and bencode-parsing
 //! the torrent itself. Download-URL-only results are expected here.
 //!
-//! The site has since put itself behind Cloudflare and answers a plain fetch with an interstitial,
-//! so there is no captured corpus for this adapter and it cannot be checked against the TypeScript.
-//! Moving it to the FlareSolverr path is what would fix that, on either side.
+//! The site put itself behind Cloudflare at some point after the adapter was written, and a plain
+//! fetch has answered every request with an interstitial since — which is why it went quietly dead
+//! rather than loudly broken. FlareSolverr clears the challenge, so it goes straight through the
+//! solver.
 
 use std::sync::LazyLock;
 
@@ -14,7 +15,7 @@ use scraper::{Html, Selector};
 
 use super::html::{find, find_attr, parse_count, parse_size_binary, selector, text};
 use super::js::encode_uri_component;
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{NativeAdapter, SearchParams, SearchResult, Transport};
 
 const BASE_URL: &str = "https://bt.etree.org";
 
@@ -41,6 +42,10 @@ impl NativeAdapter for BtEtree {
 
     fn indexer_name(&self) -> &'static str {
         "BT.etree"
+    }
+
+    fn transport(&self) -> Transport {
+        Transport::FlareSolverr
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

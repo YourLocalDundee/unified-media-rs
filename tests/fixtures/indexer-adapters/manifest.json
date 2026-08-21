@@ -2,7 +2,7 @@
  "corpus": "native indexer adapters",
  "captured_at": "2026-08-20T22:59:01.802Z",
  "search_types": 23,
- "usable": 21,
+ "usable": 23,
  "http": [
   "acgnx__one-piece.json",
   "acgnx__the-matrix.json",
@@ -149,18 +149,18 @@
    "queries": [
     {
      "query": "one-piece",
-     "results": 0,
+     "results": 45,
      "requests": 1,
-     "error": "HTTP 403"
+     "error": null
     },
     {
      "query": "the-matrix",
-     "results": 0,
+     "results": 50,
      "requests": 1,
-     "error": "HTTP 403"
+     "error": null
     }
    ],
-   "usable": false
+   "usable": true
   },
   "dmhy": {
    "queries": [
@@ -319,18 +319,18 @@
    "queries": [
     {
      "query": "one-piece",
-     "results": 0,
+     "results": 20,
      "requests": 1,
-     "error": "HTTP 520"
+     "error": null
     },
     {
      "query": "the-matrix",
-     "results": 0,
+     "results": 20,
      "requests": 1,
-     "error": "HTTP 500"
+     "error": null
     }
    ],
-   "usable": false
+   "usable": true
   },
   "subsplease": {
    "queries": [

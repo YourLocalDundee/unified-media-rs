@@ -101,16 +101,20 @@ Differences that are expected and not a reason to stop:
 * **Only the Rust side dedupes on GUID and download URL.** The TS dedupes on infohash alone, so
   trackers that expose no hash (BT.etree, Shana Project) produce duplicate rows there and one row
   here. Expect `onlyTs` to carry the extra copies.
-* **Two adapters are broken at source, on both sides.** `btetree` serves a Cloudflare interstitial
-  to a plain fetch and `solidtorrents` was returning 5xx when the corpus was captured. Both fail
-  identically in TypeScript and Rust, so they should show up as nothing at all rather than as a
-  diff.
+* **Sites that are simply down.** `solidtorrents` and Tokyo Toshokan both return 5xx
+  intermittently. Both sides see the same failure, so it costs nothing in the diff, but it does
+  move result totals around between runs.
 * **Live markup drift.** Nine adapters scrape HTML. The corpus proves the Rust parses the captured
   bytes exactly as the TypeScript did; it cannot prove a site has not changed its markup since. A
   scraper that suddenly returns zero rows on *both* sides is the site changing, not the port.
 
 All twenty adapters are ported, so both sides search the same 24 indexers and the result totals are
 comparable. That was the real gate on finishing Phase 1 and it is now cleared.
+
+One adapter is *better* than it was: `btetree` had gone silently dead behind a Cloudflare
+interstitial and now goes through FlareSolverr on both sides, so expect it to start contributing
+rows again. A direct-fetch adapter that meets a challenge also retries through the solver
+automatically now, so the next site to add Cloudflare should not go dark the same way.
 
 ### 2. Flip
 

@@ -39,6 +39,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use tracing::warn;
 
 use super::client::IndexerClient;
 use super::error::{IndexerError, Result};
@@ -54,11 +55,33 @@ const FLARESOLVERR_SOLVE_TIMEOUT: Duration = Duration::from_secs(35);
 /// How an adapter's one request is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
-    /// A plain HTTP GET.
+    /// A plain HTTP GET, falling back to the solver if the response turns out to be a Cloudflare
+    /// challenge. The fallback costs nothing while a site is unprotected and means a site that
+    /// adds Cloudflare keeps working instead of going dark — which is exactly what happened to
+    /// BT.etree, whose adapter simply stopped returning anything.
     Direct,
-    /// Through FlareSolverr, for the two sources behind a Cloudflare challenge that it can actually
-    /// solve. The body that comes back is the solved HTML.
+    /// Straight through FlareSolverr, for sources known to be permanently gated. Skips the wasted
+    /// request the fallback would make on every single search.
     FlareSolverr,
+}
+
+/// Whether a response is a Cloudflare interstitial rather than the page that was asked for.
+///
+/// Both halves have to hold. The status codes alone are ordinary rejections that a solver cannot
+/// help with, and the markers alone could appear in a page that merely talks about Cloudflare.
+pub fn is_cloudflare_challenge(status: u16, body: &str) -> bool {
+    if !matches!(status, 403 | 503) {
+        return false;
+    }
+    const MARKERS: [&str; 5] = [
+        "just a moment",
+        "cf-browser-verification",
+        "challenge-platform",
+        "__cf_chl",
+        "cf_chl_opt",
+    ];
+    let head = &body[..body.len().min(4096)].to_lowercase();
+    MARKERS.iter().any(|marker| head.contains(marker))
 }
 
 /// One native source, split into the parts that need the network and the parts that do not.
@@ -103,6 +126,18 @@ pub struct NativeClient {
 }
 
 impl NativeClient {
+    /// Fetch a page through FlareSolverr.
+    ///
+    /// The inner solve timeout is deliberately shorter than the outer per-search-type one, so a
+    /// site that cannot be solved fails fast into backoff instead of racing the fan-out's cancel.
+    async fn solve(&self, url: &str) -> Result<String> {
+        Ok(self
+            .flaresolverr
+            .solve(url, FLARESOLVERR_SOLVE_TIMEOUT)
+            .await?
+            .html)
+    }
+
     pub fn new(
         adapter: Arc<dyn NativeAdapter>,
         http: reqwest::Client,
@@ -161,23 +196,28 @@ impl IndexerClient for NativeClient {
                     .send()
                     .await
                     .map_err(IndexerError::Transport)?;
-                let status = response.status();
-                if !status.is_success() {
+                let status = response.status().as_u16();
+                let body = response.text().await.map_err(IndexerError::Transport)?;
+
+                if status / 100 == 2 {
+                    body
+                } else if is_cloudflare_challenge(status, &body) {
+                    // The site has put itself behind Cloudflare since this adapter was written.
+                    // Solving is worth one extra round trip: the alternative is an indexer that
+                    // silently returns nothing until somebody notices.
+                    warn!(
+                        indexer = %self.name,
+                        status,
+                        "Cloudflare challenge on a direct fetch; retrying through FlareSolverr"
+                    );
+                    self.solve(&url).await?
+                } else {
                     // The TS adapters throw `HTTP {status}` here, and the fan-out turns that into a
                     // breaker hit. Same text, same effect.
-                    return Err(IndexerError::Http(status.as_u16()));
+                    return Err(IndexerError::Http(status));
                 }
-                response.text().await.map_err(IndexerError::Transport)?
             }
-            Transport::FlareSolverr => {
-                // The inner solve timeout is deliberately shorter than the outer per-search-type
-                // one, so a site that cannot be solved fails fast into backoff instead of racing
-                // the fan-out's cancel.
-                self.flaresolverr
-                    .solve(&url, FLARESOLVERR_SOLVE_TIMEOUT)
-                    .await?
-                    .html
-            }
+            Transport::FlareSolverr => self.solve(&url).await?,
         };
 
         let mut results = self.adapter.parse(&body);
@@ -312,12 +352,25 @@ mod tests {
     }
 
     #[test]
-    fn only_the_cloudflare_gated_pair_uses_the_solver() {
+    fn the_known_gated_sources_go_straight_to_the_solver() {
         let solved: Vec<&str> = all_adapters()
             .iter()
             .filter(|a| a.transport() == Transport::FlareSolverr)
             .map(|a| a.search_type())
             .collect();
-        assert_eq!(solved, ["dmhy", "uindex"]);
+        assert_eq!(solved, ["btetree", "dmhy", "uindex"]);
+    }
+
+    #[test]
+    fn a_challenge_needs_both_the_status_and_the_markers() {
+        let interstitial = "<html><head><title>Just a moment...</title></head>";
+        assert!(is_cloudflare_challenge(403, interstitial));
+        assert!(is_cloudflare_challenge(503, interstitial));
+        // An ordinary rejection that no solver can help with.
+        assert!(!is_cloudflare_challenge(403, "<html>Forbidden</html>"));
+        assert!(!is_cloudflare_challenge(404, interstitial));
+        assert!(!is_cloudflare_challenge(500, interstitial));
+        // A page that merely mentions Cloudflare, served normally.
+        assert!(!is_cloudflare_challenge(200, interstitial));
     }
 }

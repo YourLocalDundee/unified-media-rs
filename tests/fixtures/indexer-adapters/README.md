@@ -8,7 +8,7 @@ ever stored anywhere in the TS app. A port had nothing to be checked against.
 This is that corpus. Every byte here came out of a real tracker, and every expected result is what
 the real TypeScript adapter parsed out of it.
 
-**23 search types, 46 cases, 10 MB.** Two queries per adapter — one anime-shaped (`one piece`), one
+**23 search types, 46 cases, 45 of them usable, 10 MB.** Two queries per adapter — one anime-shaped (`one piece`), one
 film-shaped (`the matrix`, with `imdbid=tt0133093` for the adapters that need one).
 
 ## Provenance
@@ -37,19 +37,23 @@ needs to replay the parse offline: no adapter reads bytes, headers beyond conten
 
 ## What captured, and what did not
 
-21 of 23 search types returned usable data. The two that did not are **not** capture bugs — they
-are adapters that are broken in production right now, which the capture is how we found out:
+All 23 search types return usable data. Getting there took two fixes rather than one capture run,
+and both were real breakage the capture is how we found:
 
 | Adapter | What happened |
 | --- | --- |
-| `btetree` | Consistent **HTTP 403** with a Cloudflare "Just a moment" interstitial. bt.etree.org has put itself behind Cloudflare, and this is a Tier B (plain fetch) adapter, so it can no longer succeed at all. It needs to move to the FlareSolverr path before it can work, in TypeScript or Rust. |
-| `solidtorrents` | **HTTP 520 and 500** on repeated attempts, hours apart. Their server is erroring, not ours. |
+| `btetree` | Answered every request with **HTTP 403** and a Cloudflare "Just a moment" interstitial. bt.etree.org had put itself behind Cloudflare some time after the adapter was written, and because a 403 is just another failed indexer in the fan-out, the adapter had been returning nothing at all — silently. FlareSolverr clears the challenge, so both implementations now take the Tier C path, and it returns ~45 results again. |
+| `solidtorrents` | **HTTP 500/520** on the first two passes, hours apart, then 200s. Their server is intermittently unwell; nothing to fix on our side. Captured on a good run. |
 
-Six more cases returned zero results with a clean HTTP 200, which is correct rather than broken:
-the Chinese and Japanese anime trackers (`acgrip`, `bangumimoe`, `dmhy`, `shanaproject`,
-`subsplease`) genuinely have nothing for "the matrix", and `eztv` is TV-only and is only queried
-when an `imdbid` is present. Those cases are worth keeping precisely because "parses to an empty
-list" is a behaviour a port has to reproduce.
+One case is still unusable: **`tokyotosho` / `the-matrix`** returns HTTP 500 repeatably, hours
+apart, while the same adapter answers `one piece` fine. That is the site's own behaviour for that
+query, not a transport problem, so it stays recorded as a failure.
+
+Six cases return zero results with a clean HTTP 200, which is correct rather than broken: the
+Chinese and Japanese anime trackers (`acgrip`, `bangumimoe`, `dmhy`, `shanaproject`, `subsplease`)
+genuinely have nothing for "the matrix", and `eztv` is TV-only and is only queried when an `imdbid`
+is present. Those cases are worth keeping precisely because "parses to an empty list" is a
+behaviour a port has to reproduce.
 
 ## The FlareSolverr gotcha
 
@@ -103,5 +107,5 @@ Two things the corpus cannot tell you, and which no offline corpus could:
 
 * **Whether a selector still matches tomorrow.** These sites change their markup without notice. The
   corpus pins the port against the TS implementation, not against the future.
-* **Anything about the two broken adapters.** `btetree` and `solidtorrents` have to be ported
-  without a reference, or left until their sites are reachable again.
+* **Whether a site is up.** `solidtorrents` and Tokyo Toshokan both 500'd during capture and both
+  work at other times. A case failing here is worth re-capturing before it is worth debugging.

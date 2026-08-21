@@ -50,9 +50,12 @@ pub const NATIVE_SEARCH_TYPES: &[&str] = &[
 ];
 
 /// Search types that go through FlareSolverr and must outlast its own ~35 s solve timeout, so the
-/// inner timeout is what fires rather than a race against this outer one. Only these two of the
-/// eight Cloudflare-gated candidates tested on the TS side (2026-07-12) actually solved.
-const CLOUDFLARE_GATED_TYPES: &[&str] = &["dmhy", "uindex"];
+/// inner timeout is what fires rather than a race against this outer one.
+///
+/// dmhy and uindex were the only two of eight Cloudflare-gated candidates that solved when they
+/// were tested on the TS side (2026-07-12). BT.etree joined them later, having put itself behind
+/// Cloudflare after its adapter was written; it solves too (verified 2026-08-20).
+const CLOUDFLARE_GATED_TYPES: &[&str] = &["btetree", "dmhy", "uindex"];
 
 /// Not gated, just slow: large unpaginated feeds whose own fetch timeout is above the default.
 const SLOW_TYPES: &[&str] = &["tokyotosho"];
