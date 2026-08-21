@@ -1,0 +1,417 @@
+//! TMDB client.
+//!
+//! Covers what the automation service needs: matching a title to a TMDB record, reading the details
+//! it enriches from, listing a season's episodes, and resolving story arcs. The endpoints that only
+//! the web UI uses — trending, discover, genres, the full detail pages — belong with Phase 4 and
+//! are not here.
+//!
+//! Authentication is a bearer token (`TMDB_ACCESS_TOKEN`), not the older API-key query parameter.
+
+pub mod arcs;
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+use tokio::sync::Mutex;
+use tracing::warn;
+
+pub use arcs::{flatten_arc_groups, select_arc_group, ArcEpisode, SeriesArc};
+
+const BASE: &str = "https://api.themoviedb.org/3";
+
+pub type Result<T> = std::result::Result<T, TmdbError>;
+
+#[derive(Debug, Error)]
+pub enum TmdbError {
+    /// Same text as the TS side, so a log grep survives the cutover.
+    #[error("TMDB {status}: {path}")]
+    Http { status: u16, path: String },
+
+    #[error("request failed: {0}")]
+    Transport(#[from] reqwest::Error),
+
+    #[error("could not decode the response: {0}")]
+    Decode(String),
+
+    #[error("TMDB_ACCESS_TOKEN not set")]
+    MissingToken,
+}
+
+/// A movie, as both `/search/movie` and `/movie/{id}` return it.
+///
+/// The two shapes differ, and the optional fields below come **only** from the detail endpoint.
+/// Reading `imdb_id`, `runtime` or `genres` off a search result silently wrote three nulls on the
+/// TS side before they were made optional; anything needing them has to go through
+/// [`TmdbClient::movie`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Movie {
+    pub id: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub original_title: String,
+    #[serde(default)]
+    pub overview: String,
+    #[serde(default)]
+    pub release_date: String,
+    #[serde(default)]
+    pub popularity: f64,
+    #[serde(default)]
+    pub vote_average: f64,
+    #[serde(default)]
+    pub vote_count: i64,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    /// Detail endpoint only.
+    #[serde(default)]
+    pub runtime: Option<i64>,
+    /// Detail endpoint only.
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    /// Detail endpoint only.
+    #[serde(default)]
+    pub genres: Option<Vec<Genre>>,
+}
+
+/// A TV show. Same split as [`Movie`]: `external_ids`, `genres` and `episode_run_time` come only
+/// from `/tv/{id}`, which [`TmdbClient::tv`] appends `external_ids` to.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TvShow {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub original_name: String,
+    #[serde(default)]
+    pub overview: String,
+    #[serde(default)]
+    pub first_air_date: String,
+    #[serde(default)]
+    pub popularity: f64,
+    #[serde(default)]
+    pub vote_average: f64,
+    #[serde(default)]
+    pub vote_count: i64,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default)]
+    pub episode_run_time: Option<Vec<i64>>,
+    #[serde(default)]
+    pub genres: Option<Vec<Genre>>,
+    #[serde(default)]
+    pub external_ids: Option<ExternalIds>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Genre {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ExternalIds {
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub tvdb_id: Option<i64>,
+}
+
+/// One episode of a season, as the season endpoint returns it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeasonEpisode {
+    pub episode_number: i64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub still_path: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchResponse<T> {
+    #[serde(default = "Vec::new")]
+    results: Vec<T>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SeasonResponse {
+    #[serde(default)]
+    episodes: Vec<SeasonEpisode>,
+}
+
+/// Which library a lookup is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    Movie,
+    Tv,
+}
+
+pub struct TmdbClient {
+    http: reqwest::Client,
+    token: String,
+    base: String,
+    /// Arc structure is static per series, so the two-step episode-group resolution runs once per
+    /// series per process. Failures are deliberately not cached, so a transient error retries.
+    arc_cache: Mutex<HashMap<i64, Vec<SeriesArc>>>,
+}
+
+impl TmdbClient {
+    pub fn new(token: impl Into<String>, http: reqwest::Client) -> Self {
+        Self {
+            http,
+            token: token.into(),
+            base: BASE.to_string(),
+            arc_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Build from `TMDB_ACCESS_TOKEN`, as the TS side reads it.
+    pub fn from_env(http: reqwest::Client) -> Result<Self> {
+        let token = std::env::var("TMDB_ACCESS_TOKEN")
+            .ok()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or(TmdbError::MissingToken)?;
+        Ok(Self::new(token, http))
+    }
+
+    /// Point the client at a different origin. For tests against a mock server.
+    pub fn with_base_url(mut self, base: impl Into<String>) -> Self {
+        self.base = base.into().trim_end_matches('/').to_string();
+        self
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let response = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .send()
+            .await?;
+
+        let status = response.status();
+        if !status.is_success() {
+            return Err(TmdbError::Http {
+                status: status.as_u16(),
+                path: path.to_string(),
+            });
+        }
+        let body = response.text().await?;
+        serde_json::from_str(&body).map_err(|e| TmdbError::Decode(e.to_string()))
+    }
+
+    /// Best match for a movie title, or `None` when there is none.
+    ///
+    /// A failed lookup is `None` rather than an error, matching the TS: the enricher treats "no
+    /// match" and "TMDB was unreachable" the same way, by leaving the item unenriched and trying
+    /// again later.
+    pub async fn search_movie(&self, title: &str, year: Option<i32>) -> Option<Movie> {
+        let mut query = format!(
+            "/search/movie?query={}&language=en-US&page=1",
+            urlencode(title)
+        );
+        if let Some(year) = year {
+            query.push_str(&format!("&year={year}"));
+        }
+        match self.get::<SearchResponse<Movie>>(&query).await {
+            Ok(response) => response.results.into_iter().next(),
+            Err(err) => {
+                warn!(error = %err, "tmdb searchMovie failed");
+                None
+            }
+        }
+    }
+
+    pub async fn search_tv(&self, title: &str, year: Option<i32>) -> Option<TvShow> {
+        let mut query = format!(
+            "/search/tv?query={}&language=en-US&page=1",
+            urlencode(title)
+        );
+        if let Some(year) = year {
+            query.push_str(&format!("&first_air_date_year={year}"));
+        }
+        match self.get::<SearchResponse<TvShow>>(&query).await {
+            Ok(response) => response.results.into_iter().next(),
+            Err(err) => {
+                warn!(error = %err, "tmdb searchTV failed");
+                None
+            }
+        }
+    }
+
+    /// Full movie details. Unlike the searches this propagates, because a caller asking for a known
+    /// id wants to know the call failed.
+    pub async fn movie(&self, tmdb_id: i64) -> Result<Movie> {
+        self.get(&format!("/movie/{tmdb_id}?language=en-US")).await
+    }
+
+    pub async fn tv(&self, tmdb_id: i64) -> Result<TvShow> {
+        self.get(&format!(
+            "/tv/{tmdb_id}?language=en-US&append_to_response=external_ids"
+        ))
+        .await
+    }
+
+    /// Episode numbers in a season, specials and malformed entries dropped.
+    pub async fn season_episode_numbers(&self, tmdb_id: i64, season: i64) -> Result<Vec<i64>> {
+        Ok(self
+            .season_episodes(tmdb_id, season)
+            .await?
+            .into_iter()
+            .map(|episode| episode.episode_number)
+            .collect())
+    }
+
+    /// Every episode of a season in one call — used to backfill stills, titles and overviews for a
+    /// whole season instead of one request per episode.
+    pub async fn season_episodes(&self, tmdb_id: i64, season: i64) -> Result<Vec<SeasonEpisode>> {
+        let response: SeasonResponse = self
+            .get(&format!("/tv/{tmdb_id}/season/{season}?language=en-US"))
+            .await?;
+        Ok(response
+            .episodes
+            .into_iter()
+            .filter(|episode| episode.episode_number > 0)
+            .collect())
+    }
+
+    /// Story arcs for a series, or an empty list when it has no type-5 grouping.
+    ///
+    /// Two calls: the groupings list, then the chosen group's detail. A failure of either is "no
+    /// arcs" rather than an error, so the caller falls back to plain seasons — and is not cached,
+    /// so a transient failure retries on the next call.
+    pub async fn arcs(&self, tmdb_id: i64) -> Vec<SeriesArc> {
+        if let Some(cached) = self.arc_cache.lock().await.get(&tmdb_id) {
+            return cached.clone();
+        }
+
+        let groups: Value = match self.get(&format!("/tv/{tmdb_id}/episode_groups")).await {
+            Ok(groups) => groups,
+            Err(err) => {
+                warn!(error = %err, tmdb_id, "tmdb episode_groups failed");
+                return Vec::new();
+            }
+        };
+
+        let Some(group_id) = select_arc_group(&groups) else {
+            // A series with no arc grouping genuinely has no arcs, so that answer is worth caching.
+            self.arc_cache.lock().await.insert(tmdb_id, Vec::new());
+            return Vec::new();
+        };
+
+        let detail: Value = match self.get(&format!("/tv/episode_group/{group_id}")).await {
+            Ok(detail) => detail,
+            Err(err) => {
+                warn!(error = %err, tmdb_id, "tmdb episode_group detail failed");
+                return Vec::new();
+            }
+        };
+
+        let arcs = flatten_arc_groups(&detail);
+        self.arc_cache.lock().await.insert(tmdb_id, arcs.clone());
+        arcs
+    }
+
+    /// Alternative titles, deduplicated and capped at 20. Empty on any failure.
+    ///
+    /// The two endpoints disagree on the key holding the list — movies use `titles`, TV uses
+    /// `results` — which is the only reason this takes a media kind.
+    pub async fn alternative_titles(&self, tmdb_id: i64, kind: MediaKind) -> Vec<String> {
+        let (path, key) = match kind {
+            MediaKind::Movie => (format!("/movie/{tmdb_id}/alternative_titles"), "titles"),
+            MediaKind::Tv => (format!("/tv/{tmdb_id}/alternative_titles"), "results"),
+        };
+        let payload: Value = match self.get(&path).await {
+            Ok(payload) => payload,
+            Err(_) => return Vec::new(),
+        };
+
+        let mut seen = Vec::new();
+        for entry in payload
+            .get(key)
+            .and_then(Value::as_array)
+            .unwrap_or(&vec![])
+        {
+            let Some(title) = entry.get("title").and_then(Value::as_str) else {
+                continue;
+            };
+            if title.is_empty() || seen.iter().any(|kept| kept == title) {
+                continue;
+            }
+            seen.push(title.to_string());
+            if seen.len() == 20 {
+                break;
+            }
+        }
+        seen
+    }
+}
+
+/// A TMDB image URL for a poster path, or `None` when there is no image.
+pub fn image_url(path: Option<&str>, size: ImageSize) -> Option<String> {
+    let path = path?;
+    Some(format!(
+        "https://image.tmdb.org/t/p/{}{path}",
+        size.as_str()
+    ))
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImageSize {
+    #[default]
+    W342,
+    W780,
+    Original,
+}
+
+impl ImageSize {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageSize::W342 => "w342",
+            ImageSize::W780 => "w780",
+            ImageSize::Original => "original",
+        }
+    }
+}
+
+/// Percent-encode a query-string value. TMDB titles carry spaces, ampersands and colons.
+fn urlencode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_urls_are_built_only_when_there_is_a_path() {
+        assert_eq!(
+            image_url(Some("/abc.jpg"), ImageSize::W342).as_deref(),
+            Some("https://image.tmdb.org/t/p/w342/abc.jpg")
+        );
+        assert_eq!(image_url(None, ImageSize::Original), None);
+    }
+
+    #[test]
+    fn query_values_are_encoded() {
+        assert_eq!(urlencode("one piece"), "one%20piece");
+        assert_eq!(urlencode("Fate/Zero"), "Fate%2FZero");
+        assert_eq!(urlencode("Ne Zha 2"), "Ne%20Zha%202");
+    }
+}

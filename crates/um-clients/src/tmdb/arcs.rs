@@ -1,14 +1,12 @@
-//! TMDB types and the pure transformations over its responses.
+//! Story arcs: the transformations either side of TMDB's two `episode_groups` calls.
 //!
-//! Phase 2.2 brings the HTTP client. What lands here first is the part with real logic and real
-//! parity risk: resolving a series' story arcs out of the two `episode_groups` payloads, ported
-//! from `getArcs` in `app/src/lib/media-server/tmdb.ts`.
+//! TMDB groups long-running anime into "seasons" that bundle several story arcs — One Piece season
+//! 13 is "Impel Down & Marineford", episodes 422 to 522. The episode-groups API exposes the real
+//! arc boundaries. Series without such a grouping, which is most non-anime, have no arcs and the
+//! caller falls back to plain season behaviour.
 //!
-//! `getArcs` is two fetches with a transformation on either side, so it arrives here as the two
-//! transformations — [`select_arc_group`] picks which grouping to fetch, [`flatten_arc_groups`]
-//! turns its detail payload into arcs. The client that joins them (and swallows a failed second
-//! fetch into "no arcs", so the caller falls back to plain seasons) lands with the rest of the
-//! TMDB client.
+//! [`select_arc_group`] picks which grouping to fetch and [`flatten_arc_groups`] turns its detail
+//! payload into arcs; [`super::TmdbClient::arcs`] is the pair joined by the two HTTP calls.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
