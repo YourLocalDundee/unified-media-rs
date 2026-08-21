@@ -2,10 +2,15 @@
 //!
 //! Phase 2 territory. [`decide`] is the decision chain — which release to grab for a monitored
 //! item, or why none was grabbed — built on the parse/rank port in `um-rank`. [`context`] is where
-//! its inputs are loaded from the database, so the chain itself stays a pure function.
+//! its inputs are loaded from the database, so the chain itself stays a pure function. [`jobs`] is
+//! the background runner the pipeline hangs off, and [`schedule`] says when each job fires.
 
 pub mod context;
 pub mod decide;
+pub mod jobs;
+pub mod schedule;
 
 pub use context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
+pub use jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
+pub use schedule::Schedule;

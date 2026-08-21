@@ -46,7 +46,8 @@ Phase 2 (automation) is under way. `um-clients::download` is the UMT (qBittorren
 torrent client and `um-clients::tmdb` the TMDB one, both verified against the live services
 read-only as well as against mocks. `um-automation::decide` is the grab decision chain — which
 release to grab for a monitored item, or why none was — over the parse/rank port, with its database
-inputs loaded in `um-automation::context`.
+inputs loaded in `um-automation::context`, and `um-automation::jobs` is the background runner the
+pipeline hangs off. The individual job bodies land as their dependencies do.
 
 The TS app remains the system of record.
 
