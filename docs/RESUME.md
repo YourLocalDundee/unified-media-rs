@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`3d567d7`.
+`b6a7d43` in the TypeScript repo and `da85410` here.
 
 ## State
 
@@ -37,8 +37,17 @@ Both need a deploy and real traffic, not more code:
 
 1. **Phase 1.5 cutover** — deploy `um-indexer`, run a week of shadow mode, then flip and delete the
    TS indexer layer. Runbook: [`um-indexer-cutover.md`](um-indexer-cutover.md).
-2. **Phase 2.6 cutover** — same shape: deploy `um-automation`, run a week of shadow mode, then flip
-   and delete the TS automation layer.
+2. **Phase 2.6 cutover** — deploy `um-automation` and work through its three stages. Runbook:
+   [`um-automation-cutover.md`](um-automation-cutover.md). Not the same shape as the indexer's,
+   despite the phase number suggesting it: there is no shadow mode, because a grab is a write to
+   the world and the two sides are on separate databases, so both schedulers running means both
+   grab the same titles. The TS scheduler stops and the Rust one starts.
+
+   Its one code prerequisite is done. `UM_AUTOMATION_MODE=rust` on the *app* container stands the
+   TypeScript pipeline jobs down, so the flip and the rollback are compose edits. It spares the
+   hourly maintenance tick — pruning `login_attempts`, `audit_log`, `sessions`,
+   `pending_registrations` and abandoned guest users is the app's own housekeeping, is not ported,
+   and would otherwise have stopped for good with nothing to notice but the tables growing.
 
 The only piece of the TS automation layer still unported is Web Push. It needs VAPID signing and
 the subscription table, and belongs with whichever phase takes the rest of the push stack. Discord

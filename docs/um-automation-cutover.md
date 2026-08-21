@@ -15,11 +15,16 @@ Rust one starts.
    over `UM_INDEXER_URL` (default `http://um-indexer:8081`). It does not need to be flipped to
    `primary` for the TS app first — that cutover and this one are independent — but the container
    has to be running and reachable, or every grab tick fails its search.
-2. **The TypeScript scheduler needs a kill switch, and does not have one yet.**
-   `src/instrumentation.ts` calls `initScheduler()` unconditionally, so today the only way to stop
-   the TS automation is to delete that call or stop the container. Add an environment check there
-   before starting this cutover, so the flip and the rollback are both a compose edit rather than a
-   code change.
+2. **The TypeScript scheduler has an off switch.** Setting `UM_AUTOMATION_MODE=rust` on the *app*
+   container stands its eight pipeline jobs down, so the flip and the rollback are both a compose
+   edit rather than a code change. Any other value keeps them running, including a typo and the
+   unset default.
+
+   It stands down the pipeline and nothing else. The TS hourly tick was doing two unrelated jobs:
+   auto-delete, which is ported, and pruning `login_attempts`, `audit_log`, `sessions`,
+   `pending_registrations` and abandoned guest users, which is not and will not be until a much
+   later phase. That prune keeps running hourly in both modes. Nothing in um-automation touches
+   those tables, so if it ever stops, the only symptom is tables that grow.
 
 ## Build
 
@@ -94,7 +99,13 @@ nothing is placed, nothing is deleted.
 ### Stage 2 — grabbing
 
 Add `UMT_URL` and its credentials. grab, import, upgrade-scan, reaper and availability register.
-The TS scheduler must already be off before this stage, or both sides grab the same titles.
+
+**Set `UM_AUTOMATION_MODE=rust` on the app container and recreate it first.** Both sides grab the
+same titles otherwise: they are on separate databases, so each has its own view of what is still
+`wanted`, and the `wanted`-to-`grabbing` claim that prevents a double grab is per database and
+cannot see across. Confirm the app logged `[automation] UM_AUTOMATION_MODE=rust` at startup
+before adding `UMT_URL` here — the two changes are separate container recreations, and doing them
+in one step leaves no moment to check.
 
 The importer refuses to place anything while `MEDIA_ROOTS` is unset — it logs and leaves the item
 at `grabbed` rather than inventing a path — so downloads accumulate in the client and are placed
@@ -133,11 +144,11 @@ docker exec um-automation /usr/local/bin/um-automation --health-check && echo se
 
 ## Rolling back
 
-Stopping um-automation and re-enabling the TS scheduler restores the old behaviour, but the two
-sides are on separate databases, so this is not symmetric. Grabs the Rust side made are recorded
-only in the Rust database. After a rollback the TS app still believes those items are `wanted` and
-will grab them again, while the torrents the Rust side added sit in the download client with no
-TS-side record.
+Stopping um-automation and unsetting `UM_AUTOMATION_MODE` on the app restores the old behaviour,
+but the two sides are on separate databases, so this is not symmetric. Grabs the Rust side made
+are recorded only in the Rust database. After a rollback the TS app still believes those items are
+`wanted` and will grab them again, while the torrents the Rust side added sit in the download
+client with no TS-side record.
 
 Before rolling back, check what the Rust side grabbed — `grab_history` in the Rust database — and
 either let those downloads finish and import by hand, or remove them from the client. The longer
@@ -152,6 +163,11 @@ the automation has run against it — `--force` overrides. That refusal is delib
 
 Once a week of quiet: remove `app/src/lib/automation/` and the scheduler call in
 `src/instrumentation.ts`. That is the Phase 2 exit criterion.
+
+Two things in that directory are not the pipeline and have to survive the deletion rather than go
+with it: `runMaintenance` and the two prune functions it calls, which are the app's own
+housekeeping, and `automationOwner`, which becomes dead once there is nothing left to switch off.
+Move the maintenance tick somewhere it still runs hourly before deleting anything around it.
 
 Web Push is the one piece of the TS automation layer that has not been ported. Whatever is doing
 the pushing has to survive that deletion, or move with it, before the layer goes.
