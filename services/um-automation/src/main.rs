@@ -186,6 +186,21 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
                 }
             }));
 
+            // Every six hours on the hour: look for a better release for the movies whose profile
+            // allows one. The replacement is grabbed here; the import job's completion pass swaps
+            // the files once it lands.
+            let (pool_, client_, indexer_) =
+                (pool.clone(), Arc::clone(client), Arc::clone(&indexer));
+            scheduler.register(Job::new(
+                "upgrade-scan",
+                Schedule::every_hours_at(6, 0),
+                move || {
+                    let (pool, client, indexer) =
+                        (pool_.clone(), Arc::clone(&client_), Arc::clone(&indexer_));
+                    async move { upgrade::scan(&pool, &indexer, client.as_ref(), now_ms()).await }
+                },
+            ));
+
             // Every ten minutes: remove downloads that stalled and put their items back in the
             // queue.
             let (pool_, client_) = (pool.clone(), Arc::clone(client));
@@ -211,7 +226,8 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
             ));
         }
         None => tracing::warn!(
-            "UMT_URL is not set; the grab, import, reaper and availability jobs are not registered"
+            "UMT_URL is not set; the grab, import, upgrade-scan, reaper and availability jobs are \
+             not registered"
         ),
     }
 
@@ -282,8 +298,5 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         ));
     }
 
-    // Not registered yet: the upgrade *scan*. Its decision is ported and tested
-    // (um_automation::upgrade::plan), and what it still needs is the commit half of the grab loop —
-    // the same search, then a pending_upgrades row alongside the grab.
     tracing::info!(jobs = ?scheduler.job_names(), "registered");
 }

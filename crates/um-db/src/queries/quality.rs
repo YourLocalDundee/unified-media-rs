@@ -133,3 +133,18 @@ pub async fn tiers(pool: &SqlitePool) -> Result<Vec<QualityTier>> {
     .await?;
     Ok(rows)
 }
+
+/// The weight of one tier, by id.
+///
+/// `quality_profiles.cutoff_quality_id` points at a tier row, and what the comparison needs is its
+/// weight. `None` for a cutoff pointing at a tier that no longer exists, which the caller reads as
+/// no cutoff rather than as the bottom of the ladder.
+pub async fn tier_weight(pool: &SqlitePool, tier_id: i64) -> Result<Option<i64>> {
+    let weight = sqlx::query_scalar!(
+        r#"SELECT weight AS "weight!: i64" FROM quality_tiers WHERE id = ?"#,
+        tier_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(weight)
+}

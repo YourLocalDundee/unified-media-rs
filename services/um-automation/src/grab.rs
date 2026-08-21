@@ -366,10 +366,13 @@ async fn record_results(
 
 /// The one place a release is committed: add it, count it, record it, then move the item.
 ///
+/// Shared with the upgrade scan, which grabs a replacement through exactly this path and then adds
+/// its own record of what is being replaced.
+///
 /// The order matters. The history row is written before the item's status changes, so a crash
 /// between them leaves a grabbed torrent with a record of what it is rather than an item at
 /// `grabbed` that nothing can be traced back to.
-async fn commit(
+pub(crate) async fn commit(
     pool: &SqlitePool,
     client: &dyn um_clients::download::DownloadClient,
     item: &um_models::MonitoredItem,

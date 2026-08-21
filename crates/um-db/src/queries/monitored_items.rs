@@ -128,6 +128,52 @@ pub async fn grabbed(pool: &SqlitePool) -> Result<Vec<MonitoredItem>> {
     Ok(rows)
 }
 
+/// Imported movies, least recently scanned first, for the upgrade scan.
+///
+/// `NULLS FIRST` puts items that have never been scanned ahead of stale ones, so a library larger
+/// than one tick's limit rotates through fairly instead of the same head of the list being scanned
+/// forever. Movies only, as on the TS side: replacing a single file is a clean swap, and a season
+/// pack overlaps what is already on disk in ways paths cannot resolve.
+pub async fn due_for_upgrade_scan(pool: &SqlitePool, limit: i64) -> Result<Vec<MonitoredItem>> {
+    let rows = sqlx::query_as!(
+        MonitoredItem,
+        r#"
+        SELECT
+            id                    AS "id!: i64",
+            tmdb_id,
+            tvdb_id,
+            type                  AS "type!: String",
+            title,
+            year,
+            quality_profile_id,
+            root_path,
+            monitored,
+            status,
+            created_at,
+            updated_at,
+            download_completed_at,
+            scope_type,
+            scope_seasons,
+            scope_episodes,
+            monitor_future,
+            language,
+            scope_label,
+            scope_key,
+            audio_mode,
+            last_upgrade_scan_at,
+            alternative_titles
+        FROM monitored_items
+        WHERE type = 'movie' AND status = 'imported' AND tmdb_id IS NOT NULL
+        ORDER BY last_upgrade_scan_at ASC NULLS FIRST
+        LIMIT ?
+        "#,
+        limit
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 /// One item by id.
 pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<Option<MonitoredItem>> {
     let row = sqlx::query_as!(

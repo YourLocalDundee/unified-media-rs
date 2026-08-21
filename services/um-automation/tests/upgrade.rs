@@ -399,3 +399,475 @@ async fn an_item_deleted_out_from_under_a_pending_upgrade_is_left_until_it_times
     assert_eq!(upgrade_status(&db, upgrade_id).await.0, "pending");
     assert!(PathBuf::from(&old).exists());
 }
+
+// ── the scan half ────────────────────────────────────────────────────────────
+
+use um_automation::upgrade::scan;
+use um_clients::download::{
+    AddTorrentPayload, DownloadClient, MaindataResult, Torrent, TorrentFilter, TransferInfo,
+};
+use um_clients::indexer::IndexerService;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// A download client that records what it was asked to add.
+#[derive(Default)]
+struct AddingClient {
+    added: Mutex<Vec<String>>,
+}
+
+impl AddingClient {
+    fn added(&self) -> Vec<String> {
+        self.added.lock().expect("added").clone()
+    }
+}
+
+#[async_trait]
+impl DownloadClient for AddingClient {
+    async fn torrents(&self, _f: &TorrentFilter) -> um_clients::download::Result<Vec<Torrent>> {
+        Ok(Vec::new())
+    }
+    async fn transfer_info(&self) -> um_clients::download::Result<TransferInfo> {
+        Ok(TransferInfo::default())
+    }
+    async fn poll_maindata(&self, _rid: i64) -> um_clients::download::Result<MaindataResult> {
+        Ok(MaindataResult::default())
+    }
+    async fn add_torrent(&self, payload: &AddTorrentPayload) -> um_clients::download::Result<()> {
+        self.added
+            .lock()
+            .expect("added")
+            .push(payload.urls.clone().unwrap_or_default());
+        Ok(())
+    }
+    async fn delete_torrents(&self, _h: &[String], _f: bool) -> um_clients::download::Result<()> {
+        Ok(())
+    }
+    async fn set_location(&self, _h: &[String], _l: &str) -> um_clients::download::Result<()> {
+        Ok(())
+    }
+    async fn pause_torrents(&self, _h: &[String]) -> um_clients::download::Result<()> {
+        Ok(())
+    }
+    async fn resume_torrents(&self, _h: &[String]) -> um_clients::download::Result<()> {
+        Ok(())
+    }
+}
+
+fn search_result(title: &str, hash: &str) -> String {
+    format!(
+        r#"{{"title":"{title}","infoHash":"{hash}","magnetUrl":"magnet:?xt=urn:btih:{hash}",
+             "downloadUrl":"","size":20000000000,"seeders":50,"leechers":2,
+             "indexerName":"nyaa","publishDate":"","categories":["2000"]}}"#
+    )
+}
+
+async fn indexer_serving(server: &MockServer, results: &[String]) -> IndexerService {
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .and(query_param("q", "Arrival"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"results":[{}],"count":{}}}"#,
+            results.join(","),
+            results.len()
+        )))
+        .mount(server)
+        .await;
+    IndexerService::new(server.uri(), reqwest::Client::new())
+}
+
+/// The ladder rows the scan compares against, as the seed migration writes them.
+async fn seed_tiers(db: &TestDb) {
+    for (id, name, weight) in [
+        (13, "WEBDL-1080p", 12),
+        (14, "Bluray-1080p", 13),
+        (18, "Bluray-2160p", 17),
+    ] {
+        sqlx::query(
+            "INSERT OR REPLACE INTO quality_tiers (id, name, label, weight) VALUES (?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(name)
+        .bind(weight)
+        .execute(db.pool())
+        .await
+        .expect("tier");
+    }
+}
+
+/// A profile that upgrades until the given cutoff tier.
+async fn seed_profile(db: &TestDb, upgrade_allowed: i64, cutoff_tier: Option<i64>) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO quality_profiles (name, conditions, upgrade_allowed, cutoff_quality_id)
+         VALUES ('Upgrader', '[]', ?, ?) RETURNING id",
+    )
+    .bind(upgrade_allowed)
+    .bind(cutoff_tier)
+    .fetch_one(db.pool())
+    .await
+    .expect("profile")
+}
+
+/// An imported movie with a recorded grab, ready to be scanned.
+async fn seed_imported(db: &TestDb, profile_id: i64, release: &str, grabbed_at: i64) -> i64 {
+    let item_id: i64 = sqlx::query_scalar(
+        "INSERT INTO monitored_items
+             (type, title, year, tmdb_id, quality_profile_id, status, scope_type, scope_key,
+              created_at, updated_at)
+         VALUES ('movie', 'Arrival', 2016, 329865, ?, 'imported', 'movie', 'movie', ?, ?)
+         RETURNING id",
+    )
+    .bind(profile_id)
+    .bind(NOW_MS - 30 * DAY_MS)
+    .bind(NOW_MS - 30 * DAY_MS)
+    .fetch_one(db.pool())
+    .await
+    .expect("item");
+
+    sqlx::query(
+        "INSERT INTO grab_history (item_id, indexer, release_title, info_hash, grabbed_at)
+         VALUES (?, 'nyaa', ?, 'old111', ?)",
+    )
+    .bind(item_id)
+    .bind(release)
+    .bind(grabbed_at)
+    .execute(db.pool())
+    .await
+    .expect("grab");
+    item_id
+}
+
+/// An item's status.
+async fn item_status(db: &TestDb, id: i64) -> String {
+    sqlx::query_scalar("SELECT status FROM monitored_items WHERE id = ?")
+        .bind(id)
+        .fetch_one(db.pool())
+        .await
+        .expect("status")
+}
+
+async fn pending_rows(db: &TestDb) -> Vec<(i64, String, String, String)> {
+    sqlx::query_as(
+        "SELECT item_id, old_info_hash, old_file_paths, new_release FROM pending_upgrades
+         ORDER BY id",
+    )
+    .fetch_all(db.pool())
+    .await
+    .expect("pending")
+}
+
+#[tokio::test]
+async fn a_below_cutoff_movie_is_upgraded_and_the_replacement_recorded() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(18)).await;
+    let item_id = seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.WEB-DL.x264",
+        NOW_MS - 60 * DAY_MS,
+    )
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let old = write_file(&dir, "arrival-1080p.mkv");
+    seed_library(&db, "lib-old", 329865, &old).await;
+
+    let server = MockServer::start().await;
+    let indexer = indexer_serving(
+        &server,
+        &[search_result("Arrival.2016.2160p.BluRay.x265", "new222")],
+    )
+    .await;
+    let client = AddingClient::default();
+
+    assert_eq!(
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan"),
+        1
+    );
+
+    assert_eq!(client.added(), ["magnet:?xt=urn:btih:new222"]);
+    // Grabbed, so the importer picks the replacement up.
+    assert_eq!(item_status(&db, item_id).await, "grabbed");
+
+    let pending = pending_rows(&db).await;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].0, item_id);
+    assert_eq!(pending[0].1, "old111");
+    assert_eq!(pending[0].3, "Arrival.2016.2160p.BluRay.x265");
+    // The paths on disk now, captured before the grab — the only record of what is being replaced.
+    assert!(pending[0].2.contains("arrival-1080p.mkv"));
+    // Nothing has been deleted: that is the completion pass's job, after the new file lands.
+    assert!(PathBuf::from(&old).exists());
+}
+
+#[tokio::test]
+async fn a_movie_at_its_cutoff_is_not_searched_for_at_all() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(14)).await;
+    seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.BluRay.x264",
+        NOW_MS - 60 * DAY_MS,
+    )
+    .await;
+
+    // No mocks: reaching the indexer would 404 and show up as an error rather than a skip.
+    let server = MockServer::start().await;
+    let indexer = IndexerService::new(server.uri(), reqwest::Client::new());
+    let client = AddingClient::default();
+
+    assert_eq!(
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan"),
+        0
+    );
+    assert!(server
+        .received_requests()
+        .await
+        .expect("requests")
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_profile_that_does_not_upgrade_is_skipped_but_still_rotated() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 0, Some(18)).await;
+    let item_id = seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.WEB-DL.x264",
+        NOW_MS - 60 * DAY_MS,
+    )
+    .await;
+
+    let server = MockServer::start().await;
+    let indexer = IndexerService::new(server.uri(), reqwest::Client::new());
+    assert_eq!(
+        scan(db.pool(), &indexer, &AddingClient::default(), NOW_MS)
+            .await
+            .expect("scan"),
+        0
+    );
+
+    // The cursor still moved, so the next scan looks at whatever is behind this rather than at
+    // this again.
+    let scanned: Option<i64> =
+        sqlx::query_scalar("SELECT last_upgrade_scan_at FROM monitored_items WHERE id = ?")
+            .bind(item_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("cursor");
+    assert_eq!(scanned, Some(NOW_MS));
+}
+
+#[tokio::test]
+async fn an_item_with_an_upgrade_already_downloading_is_left_alone() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(18)).await;
+    let item_id = seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.WEB-DL.x264",
+        NOW_MS - 60 * DAY_MS,
+    )
+    .await;
+    seed_pending(&db, item_id, 329865, Some("old111"), &[], NOW_MS - DAY_MS).await;
+
+    let server = MockServer::start().await;
+    let indexer = IndexerService::new(server.uri(), reqwest::Client::new());
+    let client = AddingClient::default();
+    assert_eq!(
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan"),
+        0
+    );
+    assert!(client.added().is_empty());
+    // Two upgrades in flight would leave two torrents and one usable record.
+    assert_eq!(pending_rows(&db).await.len(), 1);
+}
+
+#[tokio::test]
+async fn nothing_better_than_what_is_on_disk_grabs_nothing() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(18)).await;
+    let item_id = seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.BluRay.x264",
+        NOW_MS - 60 * DAY_MS,
+    )
+    .await;
+
+    let server = MockServer::start().await;
+    // A worse release and an equal one: neither is worth a download.
+    let indexer = indexer_serving(
+        &server,
+        &[
+            search_result("Arrival.2016.1080p.WEB-DL.x264", "worse1"),
+            search_result("Arrival.2016.1080p.BluRay.x264-OTHER", "equal1"),
+        ],
+    )
+    .await;
+    let client = AddingClient::default();
+
+    assert_eq!(
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan"),
+        0
+    );
+    assert!(client.added().is_empty());
+    assert_eq!(item_status(&db, item_id).await, "imported");
+}
+
+#[tokio::test]
+async fn a_blocklisted_upgrade_is_not_taken() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(18)).await;
+    seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.WEB-DL.x264",
+        NOW_MS - 60 * DAY_MS,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO grab_blocklist (info_hash, title, reason, blocked_at)
+         VALUES ('new222', 'Arrival', 'reaped: stalled download, no progress', ?)",
+    )
+    .bind(NOW_MS - DAY_MS)
+    .execute(db.pool())
+    .await
+    .expect("blocklist");
+
+    let server = MockServer::start().await;
+    let indexer = indexer_serving(
+        &server,
+        &[search_result("Arrival.2016.2160p.BluRay.x265", "new222")],
+    )
+    .await;
+    let client = AddingClient::default();
+
+    assert_eq!(
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan"),
+        0,
+        "the reaper already found this release does not download"
+    );
+    assert!(client.added().is_empty());
+}
+
+#[tokio::test]
+async fn an_imported_movie_with_no_grab_recorded_has_nothing_to_compare_against() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(18)).await;
+    // Imported by hand, or from before grabs were recorded.
+    sqlx::query(
+        "INSERT INTO monitored_items
+             (type, title, year, tmdb_id, quality_profile_id, status, scope_type, scope_key,
+              created_at, updated_at)
+         VALUES ('movie', 'Arrival', 2016, 329865, ?, 'imported', 'movie', 'movie', ?, ?)",
+    )
+    .bind(profile_id)
+    .bind(NOW_MS)
+    .bind(NOW_MS)
+    .execute(db.pool())
+    .await
+    .expect("item");
+
+    let server = MockServer::start().await;
+    let indexer = IndexerService::new(server.uri(), reqwest::Client::new());
+    assert_eq!(
+        scan(db.pool(), &indexer, &AddingClient::default(), NOW_MS)
+            .await
+            .expect("scan"),
+        0
+    );
+    assert!(server
+        .received_requests()
+        .await
+        .expect("requests")
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_show_is_never_upgraded() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(18)).await;
+    // A season pack overlaps what is on disk in ways paths cannot resolve, so TV is out of scope.
+    sqlx::query(
+        "INSERT INTO monitored_items
+             (type, title, year, tmdb_id, quality_profile_id, status, scope_type, scope_key,
+              created_at, updated_at)
+         VALUES ('tv', 'Some Show', 2011, 1399, ?, 'imported', 'full', 'full', ?, ?)",
+    )
+    .bind(profile_id)
+    .bind(NOW_MS)
+    .bind(NOW_MS)
+    .execute(db.pool())
+    .await
+    .expect("item");
+
+    let server = MockServer::start().await;
+    let indexer = IndexerService::new(server.uri(), reqwest::Client::new());
+    assert_eq!(
+        scan(db.pool(), &indexer, &AddingClient::default(), NOW_MS)
+            .await
+            .expect("scan"),
+        0
+    );
+    assert!(server
+        .received_requests()
+        .await
+        .expect("requests")
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_proper_replaces_an_at_cutoff_copy_that_is_still_inside_its_window() {
+    let db = TestDb::new().await.expect("db");
+    seed_tiers(&db).await;
+    let profile_id = seed_profile(&db, 1, Some(14)).await;
+    // At cutoff, but grabbed a day ago — a re-encode is still worth taking.
+    let item_id = seed_imported(
+        &db,
+        profile_id,
+        "Arrival.2016.1080p.BluRay.x264",
+        NOW_MS - DAY_MS,
+    )
+    .await;
+
+    let server = MockServer::start().await;
+    let indexer = indexer_serving(
+        &server,
+        &[search_result(
+            "Arrival.2016.PROPER.1080p.BluRay.x264",
+            "prop33",
+        )],
+    )
+    .await;
+    let client = AddingClient::default();
+
+    assert_eq!(
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan"),
+        1
+    );
+    assert_eq!(client.added(), ["magnet:?xt=urn:btih:prop33"]);
+    assert_eq!(item_status(&db, item_id).await, "grabbed");
+}

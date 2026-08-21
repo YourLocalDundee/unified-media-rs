@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE monitored_items SET last_upgrade_scan_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "51b07484becdb8b3cb6e3a0597baa4faa1a706dcf531d2e1750f32349c31474a"
+}

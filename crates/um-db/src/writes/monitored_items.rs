@@ -185,3 +185,18 @@ pub async fn release_stale_grab_claims(
     .await?;
     Ok(result.rows_affected())
 }
+
+/// Move the upgrade scan's rotation cursor for an item.
+///
+/// A direct column write, deliberately not touching `updated_at`: that column orders the admin
+/// queue, and a scan that looked at an item and did nothing should not push it to the top of it.
+pub async fn touch_upgrade_scan(pool: &SqlitePool, id: i64, scanned_at: i64) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE monitored_items SET last_upgrade_scan_at = ? WHERE id = ?",
+        scanned_at,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}

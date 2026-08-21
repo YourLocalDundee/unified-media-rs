@@ -23,11 +23,15 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use tracing::{info, warn};
+use um_clients::indexer::{IndexerService, SearchParams};
 use um_db::{queries, writes, SqlitePool};
 use um_rank::grabber::{parse_conditions, ProfileScoring};
+use um_rank::{evaluate_gates, filter_by_scope, ScopeItem};
 use um_rank::{find_best_release, revision_level, score_with_profile, Candidate, TierTable};
 
 use crate::client::TorrentPurger;
+use crate::context::{blocklist, gate_config, tier_table, ProfileContext};
+use crate::jobs::sanitize;
 
 /// A PROPER surfaces within days of the release it fixes. Past this, an at-cutoff copy stops being
 /// searched at all — otherwise every finished movie in the library would hit the indexers on every
@@ -35,6 +39,10 @@ use crate::client::TorrentPurger;
 const PROPER_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// An upgrade that has been "downloading" for this long is given up on, and the old copy kept.
 const PENDING_UPGRADE_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// How many items one scan looks at. A library of thousands must not put a search per title
+/// through the indexers in a single tick; the rest are picked up on the next one, and the rotation
+/// is fair because the least recently scanned go first.
+const DEFAULT_SCAN_LIMIT: i64 = 25;
 
 /// Where a release sits on the two axes an upgrade is judged on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -295,6 +303,197 @@ fn remove_file(path: &str) -> std::io::Result<()> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// Look for a better release for the movies whose profile allows one, grabbing what it finds.
+///
+/// Returns how many upgrades were grabbed. Each one leaves a `pending_upgrades` row; [`complete`]
+/// does the replacement once the new file lands, and nothing on disk is touched here.
+///
+/// Every item looked at has its scan cursor moved, including the ones nothing came of, so the
+/// rotation keeps turning instead of stalling on whichever title is unlucky.
+pub async fn scan(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    now_ms: i64,
+) -> anyhow::Result<u64> {
+    let items = queries::monitored_items::due_for_upgrade_scan(pool, DEFAULT_SCAN_LIMIT).await?;
+    if items.is_empty() {
+        return Ok(0);
+    }
+
+    let tiers = tier_table(pool).await?;
+    let blocked = blocklist(pool).await?;
+    let gates = gate_config(pool, um_rank::MediaType::Movie).await?;
+
+    let mut upgraded = 0;
+    for item in items {
+        writes::monitored_items::touch_upgrade_scan(pool, item.id, now_ms).await?;
+        match scan_one(
+            pool, indexer, client, &item, &tiers, &blocked, gates, now_ms,
+        )
+        .await
+        {
+            Ok(true) => upgraded += 1,
+            Ok(false) => {}
+            // Per item: one title whose search failed must not end the scan for the rest.
+            Err(err) => warn!(
+                item_id = item.id,
+                title = %sanitize(&item.title),
+                error = %err,
+                "upgrade scan failed for this item"
+            ),
+        }
+    }
+    Ok(upgraded)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn scan_one(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    item: &um_models::MonitoredItem,
+    tiers: &TierTable,
+    blocked: &HashSet<String>,
+    gates: um_rank::GateConfig,
+    now_ms: i64,
+) -> anyhow::Result<bool> {
+    // Two upgrades in flight for one movie means two torrents and two sets of recorded old paths,
+    // and whichever finishes second finds its record already closed.
+    if queries::pending_upgrades::is_in_flight(pool, item.id).await? {
+        return Ok(false);
+    }
+
+    let profile = queries::quality::profile_by_id(pool, item.quality_profile_id).await?;
+    let Some(profile) = profile.filter(|profile| profile.upgrade_allowed != 0) else {
+        return Ok(false);
+    };
+    // Imported with no grab recorded: there is nothing to compare a candidate against.
+    let Some(current) = queries::grab_history::latest_live_for_item(pool, item.id).await? else {
+        return Ok(false);
+    };
+    let Some(tmdb_id) = item.tmdb_id else {
+        return Ok(false);
+    };
+
+    let cutoff_weight = match profile.cutoff_quality_id {
+        Some(tier_id) => queries::quality::tier_weight(pool, tier_id)
+            .await?
+            .unwrap_or(0),
+        None => 0,
+    };
+    let context = ProfileContext::load(pool, item.quality_profile_id).await?;
+    let inputs = UpgradeInputs {
+        current_title: &current.release_title,
+        grabbed_at: current.grabbed_at,
+        now_ms,
+        upgrade_allowed: true,
+        cutoff: QualitySnapshot {
+            tier_weight: cutoff_weight,
+            format_score: profile.cutoff_format_score,
+        },
+        profile_conditions: &context.conditions,
+        formats: &context.formats,
+        tiers,
+        language: &item.language,
+        audio_mode: &item.audio_mode,
+    };
+
+    // Cheap checks first: an at-cutoff copy past its proper window needs no search at all, and this
+    // runs against every imported movie in the library.
+    if plan(&inputs, &[]).skip == Some(UpgradeSkip::GoodEnough) {
+        return Ok(false);
+    }
+
+    let scope = ScopeItem {
+        media_type: &item.r#type,
+        title: &item.title,
+        year: item.year.map(|year| year as i32),
+        scope_type: item.scope_type.as_deref(),
+        scope_seasons: item.scope_seasons.as_deref(),
+        scope_episodes: item.scope_episodes.as_deref(),
+    };
+    let (query, cats) = um_rank::grabber::build_search_params(&scope);
+    let results = indexer
+        .search(&SearchParams {
+            q: Some(query),
+            cats: Some(cats),
+            ..SearchParams::default()
+        })
+        .await?;
+    if results.is_empty() {
+        return Ok(false);
+    }
+
+    // The same two filters the grab loop applies before anything is ranked: this release has to be
+    // the film we are holding, and it has to pass the hard gates.
+    let candidates: Vec<um_rank::Candidate<'_>> = results
+        .iter()
+        .map(|result| um_rank::Candidate {
+            title: &result.title,
+            info_hash: &result.info_hash,
+            size: result.size,
+            seeders: result.seeders,
+        })
+        .collect();
+    let Some(in_scope) = filter_by_scope(&candidates, &scope) else {
+        return Ok(false);
+    };
+    let eligible: Vec<usize> = in_scope
+        .into_iter()
+        .filter(|&index| evaluate_gates(&candidates[index], gates, blocked).is_empty())
+        .collect();
+    let pool_view: Vec<um_rank::Candidate<'_>> =
+        eligible.iter().map(|&index| candidates[index]).collect();
+
+    let decision = plan(&inputs, &pool_view);
+    let Some(local) = decision.best else {
+        return Ok(false);
+    };
+    let release = &results[eligible[local]];
+
+    // Snapshot what is on disk *before* grabbing. After the replacement imports, the library rows
+    // this names are the only record of what it replaced.
+    let old_paths = queries::media::movie_file_paths(pool, tmdb_id).await?;
+
+    crate::grab::commit(pool, client, item, release, now_ms).await?;
+    let info_hash = um_clients::indexer::infohash::resolve_info_hash(
+        Some(&release.info_hash),
+        &release.magnet_url,
+        &release.guid,
+    );
+    writes::pending_upgrades::open(
+        pool,
+        item.id,
+        tmdb_id,
+        "movie",
+        Some(current.info_hash.as_str()).filter(|hash| !hash.is_empty()),
+        &serde_json::to_string(&old_paths)?,
+        packed_score(decision.current),
+        &info_hash,
+        &release.title,
+        now_ms,
+    )
+    .await?;
+
+    info!(
+        item_id = item.id,
+        title = %sanitize(&item.title),
+        replacing = old_paths.len(),
+        release = %sanitize(&release.title),
+        "grabbing an upgrade"
+    );
+    Ok(true)
+}
+
+/// The old copy's quality as one number, for the record only.
+///
+/// Nothing reads it back for a decision — the comparison is redone from the release name — so the
+/// packing only has to be stable and readable in a log.
+fn packed_score(snapshot: QualitySnapshot) -> i64 {
+    snapshot.tier_weight * 100_000 + snapshot.format_score
 }
 
 #[cfg(test)]
