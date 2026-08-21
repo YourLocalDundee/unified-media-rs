@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`b6a7d43` in the TypeScript repo and `da85410` here.
+`b6a7d43` in the TypeScript repo and `43657f0` here.
 
 ## State
 
@@ -54,6 +54,26 @@ the subscription table, and belongs with whichever phase takes the rest of the p
 and ntfy notifications are already done.
 
 After the two cutovers: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommission).
+
+## Phase 3 has started, on the half that needs nothing deployed
+
+**3.1 is done.** `services/um-media/src/transcode.rs` picks the tier and builds the ffmpeg argument
+vector; `codecs.rs` classifies what a browser can decode and picks the track it will actually play.
+Both are pure, so all 28 tests are tables of codec combinations rather than fixtures on disk.
+
+Two things to know before working on the rest of the phase:
+
+* **There are four tiers, not the three the plan names.** `full_software` (libx264) was added
+  after the plan was written, as the escape hatch for a missing render node or VAAPI artefacts.
+  Tier C fails loudly rather than falling back on its own, because a silent fallback turns a
+  misconfigured render node into a pegged CPU with nothing saying why.
+* **The two browser-safe audio sets are different sets and must not be merged.** Direct play is
+  the broader one; opus, flac and vorbis are in it and not in the HLS TS one. Merging them either
+  forces HLS onto files that direct-play fine, or remuxes something the browser cannot decode. A
+  test asserts on exactly those three codecs.
+
+Next in the phase is 3.2, the ffmpeg process management: sessions owning their child handles, with
+kill-on-drop so an orphaned transcode cannot outlive the session that started it.
 
 ## What the service reads
 
