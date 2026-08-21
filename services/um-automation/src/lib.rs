@@ -7,7 +7,7 @@
 //! The job bodies live beside them: [`reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
 //! than the profile asked for, and [`collections`] follows a franchise so its films arrive on
-//! their own. [`import`] gets a finished download into the library, and [`auto_delete`] gives back
+//! their own, as does [`import_lists`] for a list somebody else keeps. [`import`] gets a finished download into the library, and [`auto_delete`] gives back
 //! the slot a quick request borrowed. [`client`] and [`notify`] are the seams they
 //! reach the outside world through.
 
@@ -18,6 +18,7 @@ pub mod collections;
 pub mod context;
 pub mod decide;
 pub mod import;
+pub mod import_lists;
 pub mod jobs;
 pub mod notify;
 pub mod paths;
@@ -32,6 +33,7 @@ pub use collections::sync_all as sync_collections;
 pub use context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
 pub use import::Importer;
+pub use import_lists::sync_all as sync_import_lists;
 pub use jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
 pub use notify::NotifySink;
 pub use paths::{MediaKind, MediaRoots};

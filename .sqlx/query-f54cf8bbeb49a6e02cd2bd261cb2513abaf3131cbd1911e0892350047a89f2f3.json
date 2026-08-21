@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE import_lists SET last_sync_at = ?, last_error = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "f54cf8bbeb49a6e02cd2bd261cb2513abaf3131cbd1911e0892350047a89f2f3"
+}

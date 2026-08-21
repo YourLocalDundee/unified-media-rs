@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT tmdb_id AS \"tmdb_id!: i64\", media_type AS \"media_type!: String\"\n        FROM import_list_items\n        WHERE list_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "tmdb_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_type!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "3e276a517dfc90a75dbfc3e535e1b379b31bc9781d7ca0459658e8e6aa977311"
+}

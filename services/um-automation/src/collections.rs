@@ -56,7 +56,7 @@ pub async fn sync_one(
         }
     };
 
-    let known: HashSet<i64> = queries::collections::ledger(pool, collection.id)
+    let mut known: HashSet<i64> = queries::collections::ledger(pool, collection.id)
         .await?
         .into_iter()
         .collect();
@@ -85,6 +85,8 @@ pub async fn sync_one(
         // Ledgered whether or not this call was the one that inserted the item: the collection has
         // dealt with this film either way, and the alternative is reconsidering it every day.
         writes::collections::remember(pool, collection.id, part.id, now_ms).await?;
+        // Kept in step with the row, so a collection that lists the same film twice adds it once.
+        known.insert(part.id);
         added += 1;
     }
 
