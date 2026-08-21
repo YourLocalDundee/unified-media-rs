@@ -1,0 +1,580 @@
+//! Which of the four transcode tiers a file needs, and the ffmpeg command line each one implies.
+//!
+//! Ported from `app/src/lib/media-server/transcode.ts`. Both halves here are pure: [`choose_tier`]
+//! takes the two codec names ffprobe reported, and [`build_args`] turns a tier into an argument
+//! vector. Nothing spawns a process, touches the cache directory or reads the environment — the
+//! process management this feeds is Phase 3.2, and keeping the decision separate from it is what
+//! lets every codec combination be a table row rather than a fixture on disk.
+//!
+//! The conversion plan calls this "the three-tier decision logic". There are four: `full_software`
+//! was added after the plan was written, as the escape hatch for when the render node is missing
+//! or VAAPI is producing artefacts.
+//!
+//! ```text
+//! Tier A  remux            h264 video + aac/mp3 audio   copy both streams into TS/HLS
+//! Tier B  audio transcode  h264 video + other audio     copy video, re-encode audio to AAC
+//! Tier C  full VAAPI       non-h264 video               h264_vaapi + AAC
+//! Tier D  full software    non-h264 video, hwaccel off  libx264 + AAC
+//! ```
+//!
+//! Tier C needs `/dev/dri/renderD128` in the container and the process in the `render` group. It
+//! fails loudly when the device is absent rather than falling back to the CPU on its own, because
+//! a silent fallback turns a misconfigured render node into an N100 pegged at 100% with no
+//! indication why. Tier D is that fallback made deliberate, chosen per playback.
+
+use std::path::{Path, PathBuf};
+
+/// Video codecs valid in HLS MPEG-TS across every major browser.
+///
+/// H.264 alone. HEVC is Safari-only, and VP9 and AV1 are not valid in a TS container at all.
+const BROWSER_SAFE_VIDEO: [&str; 2] = ["h264", "avc"];
+
+/// Audio codecs valid in HLS MPEG-TS segments.
+///
+/// Narrower than [`crate::codecs::DIRECT_PLAY_SAFE_AUDIO`], and deliberately: Opus is fine for
+/// direct play in Chrome and Firefox but is not part of Apple's HLS, and AC3, EAC3, DTS, TrueHD
+/// and DTS-HD are not browser-safe in TS at all.
+const BROWSER_SAFE_AUDIO: [&str; 2] = ["aac", "mp3"];
+
+/// What has to happen to a file before a browser can play it over HLS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscodeTier {
+    /// Tier A: both streams already work; copy them into TS segments.
+    Remux,
+    /// Tier B: video already works; re-encode only the audio.
+    AudioTranscode,
+    /// Tier C: re-encode the video on the render node.
+    FullVaapi,
+    /// Tier D: re-encode the video on the CPU.
+    FullSoftware,
+}
+
+impl TranscodeTier {
+    /// The wire name, matching the TypeScript `TranscodeTier` union so a mid-migration client
+    /// reading either side sees the same string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Remux => "remux",
+            Self::AudioTranscode => "audio_transcode",
+            Self::FullVaapi => "full_vaapi",
+            Self::FullSoftware => "full_software",
+        }
+    }
+
+    /// Whether this tier re-encodes the video stream, which is the expensive part.
+    pub fn reencodes_video(self) -> bool {
+        matches!(self, Self::FullVaapi | Self::FullSoftware)
+    }
+}
+
+/// The playback preference "Hardware Acceleration".
+///
+/// It only changes tiers that re-encode video. Remux and audio-transcode copy the video stream and
+/// never reach an encoder either way, so this cannot rescue a file whose problem is its audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HwAccelMode {
+    /// Use the render node when a full re-encode is needed.
+    #[default]
+    Auto,
+    /// Force libx264 instead.
+    Software,
+}
+
+impl HwAccelMode {
+    /// Parse the stored preference. Anything unrecognised is `Auto`, which is the default the
+    /// preference has when it has never been set.
+    pub fn from_str_or_auto(raw: &str) -> Self {
+        match raw.trim() {
+            "software" => Self::Software,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// Pick the tier for a file from the codecs ffprobe reported.
+///
+/// `None` for either codec means the probe reported none, and is treated as unsafe rather than
+/// absent: a video stream that could not be identified is not one to assume is h264. That is the
+/// conservative direction — the cost of being wrong is a re-encode that was not needed, against
+/// silent playback failure the other way.
+pub fn choose_tier(
+    video_codec: Option<&str>,
+    audio_codec: Option<&str>,
+    hw_accel: HwAccelMode,
+) -> TranscodeTier {
+    let video_ok = video_codec
+        .map(|c| BROWSER_SAFE_VIDEO.contains(&c.to_ascii_lowercase().as_str()))
+        .unwrap_or(false);
+    let audio_ok = audio_codec
+        .map(|c| BROWSER_SAFE_AUDIO.contains(&c.to_ascii_lowercase().as_str()))
+        .unwrap_or(false);
+
+    match (video_ok, audio_ok) {
+        (true, true) => TranscodeTier::Remux,
+        (true, false) => TranscodeTier::AudioTranscode,
+        (false, _) if hw_accel == HwAccelMode::Software => TranscodeTier::FullSoftware,
+        (false, _) => TranscodeTier::FullVaapi,
+    }
+}
+
+/// The parts of the ffmpeg command line that come from configuration rather than from the file.
+///
+/// Passed in rather than read from the environment here so the argument builder stays pure and the
+/// whole command line is checkable in a test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FfmpegConfig {
+    /// The VAAPI render node, opened only by [`TranscodeTier::FullVaapi`].
+    pub vaapi_device: PathBuf,
+    /// Seconds per HLS segment.
+    pub hls_time: u32,
+}
+
+impl Default for FfmpegConfig {
+    fn default() -> Self {
+        Self {
+            vaapi_device: PathBuf::from("/dev/dri/renderD128"),
+            hls_time: 4,
+        }
+    }
+}
+
+/// What to transcode, and from where.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranscodeRequest<'a> {
+    pub input_path: &'a Path,
+    pub cache_dir: &'a Path,
+    pub tier: TranscodeTier,
+    /// The HLS segment number to start numbering from, so a restart continues the manifest.
+    pub start_num: u32,
+    /// The audio stream to map, as a position among audio streams — `-map 0:a:<n>`.
+    pub audio_idx: usize,
+    /// Where to seek to before encoding, for a restart from a non-zero position.
+    pub seek_sec: Option<f64>,
+}
+
+/// Build the ffmpeg argument vector for one transcode.
+///
+/// Two orderings here are load-order requirements of ffmpeg itself rather than style:
+/// `-vaapi_device` has to precede `-i` so the render node is opened while the decoder context is
+/// being built, and `-ss` before `-i` is the fast keyframe-aligned input seek rather than the slow
+/// output seek that decodes everything up to the target and throws it away.
+pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String> {
+    let seg_file = req.cache_dir.join("seg%05d.ts");
+    let manifest = req.cache_dir.join("master.m3u8");
+
+    let mut args: Vec<String> = vec!["-y".into()];
+
+    if req.tier == TranscodeTier::FullVaapi {
+        args.push("-vaapi_device".into());
+        args.push(cfg.vaapi_device.display().to_string());
+    }
+
+    if let Some(seek) = req.seek_sec {
+        if seek > 0.0 {
+            args.push("-ss".into());
+            args.push(format_seek(seek));
+        }
+    }
+
+    args.push("-i".into());
+    args.push(req.input_path.display().to_string());
+
+    // Exactly one video and one audio stream. The audio stream is the intended track chosen by
+    // `codecs::select_audio_track`, so the AAC that comes out is the track whose compatibility was
+    // checked — never a commentary or secondary-language one.
+    args.extend(["-map".into(), "0:v:0".into()]);
+    args.extend(["-map".into(), format!("0:a:{}", req.audio_idx)]);
+
+    match req.tier {
+        TranscodeTier::FullVaapi => {
+            // Upload decoded frames to the render node, then encode. `format=nv12` fixes the input
+            // pixel format before the upload, which hwupload will not do for you.
+            args.extend(["-vf".into(), "format=nv12,hwupload".into()]);
+            args.extend(["-c:v".into(), "h264_vaapi".into()]);
+        }
+        TranscodeTier::FullSoftware => {
+            // The same re-encode on the CPU. `veryfast` keeps an N100 near realtime at 1080p, and
+            // the HLS muxer emits segments as they are produced, so falling behind shows up as
+            // buffering rather than as a failure.
+            args.extend([
+                "-c:v".into(),
+                "libx264".into(),
+                "-preset".into(),
+                "veryfast".into(),
+                "-crf".into(),
+                "23".into(),
+                "-profile:v".into(),
+                "high".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+            ]);
+        }
+        TranscodeTier::Remux | TranscodeTier::AudioTranscode => {
+            args.extend(["-c:v".into(), "copy".into()]);
+        }
+    }
+
+    if req.tier == TranscodeTier::Remux {
+        args.extend(["-c:a".into(), "copy".into()]);
+    } else {
+        // `-ac 2` downmixes surround to stereo for maximum browser compatibility. Passing
+        // multi-channel AAC through is a later change, gated on the player confirming support.
+        args.extend([
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+            "-ac".into(),
+            "2".into(),
+        ]);
+    }
+
+    args.extend([
+        "-hls_time".into(),
+        cfg.hls_time.to_string(),
+        "-hls_list_size".into(),
+        "0".into(),
+        "-start_number".into(),
+        req.start_num.to_string(),
+        "-hls_segment_filename".into(),
+        seg_file.display().to_string(),
+        "-f".into(),
+        "hls".into(),
+        manifest.display().to_string(),
+    ]);
+
+    args
+}
+
+/// Render a seek position the way `String(n)` does in the TypeScript, so a whole number of seconds
+/// is `12` rather than `12.0` and the two sides produce byte-identical command lines.
+fn format_seek(seconds: f64) -> String {
+    if seconds.fract() == 0.0 && seconds.abs() < 1e15 {
+        format!("{}", seconds as i64)
+    } else {
+        format!("{seconds}")
+    }
+}
+
+/// The cache directory for one (media, audio track) pair.
+///
+/// Namespaced by audio track so switching audio produces an independent transcode with a different
+/// `-map 0:a:N` instead of overwriting the other track's segments under the same name.
+pub fn cache_dir(root: &Path, media_id: &str, audio_idx: usize) -> PathBuf {
+    root.join(media_id).join(format!("a{audio_idx}"))
+}
+
+/// The path one HLS segment is written to, inside its track's [`cache_dir`].
+pub fn segment_path(root: &Path, media_id: &str, audio_idx: usize, seg_name: &str) -> PathBuf {
+    cache_dir(root, media_id, audio_idx).join(seg_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every codec combination the TypeScript currently handles, as a table.
+    ///
+    /// The video column is what decides between copying and re-encoding, so it carries the codecs
+    /// that actually turn up in a library — h264 under both of its ffprobe spellings, plus the
+    /// ones that force a re-encode. The audio column carries the two that are safe in TS and the
+    /// five that are not, including the four that a browser fails silently on.
+    #[test]
+    fn tier_table() {
+        use HwAccelMode::{Auto, Software};
+        use TranscodeTier::*;
+
+        let cases: &[(Option<&str>, Option<&str>, HwAccelMode, TranscodeTier)] = &[
+            // Both streams already work: copy them.
+            (Some("h264"), Some("aac"), Auto, Remux),
+            (Some("h264"), Some("mp3"), Auto, Remux),
+            (Some("avc"), Some("aac"), Auto, Remux),
+            // Codec names are compared case-insensitively; ffprobe is not consistent about case
+            // across builds and a mismatch here would silently re-encode a file that did not need
+            // it.
+            (Some("H264"), Some("AAC"), Auto, Remux),
+            (Some("AVC"), Some("Mp3"), Auto, Remux),
+            // The hardware preference cannot change a tier that never reaches an encoder.
+            (Some("h264"), Some("aac"), Software, Remux),
+            // Video works, audio does not: keep the video, re-encode the audio.
+            (Some("h264"), Some("ac3"), Auto, AudioTranscode),
+            (Some("h264"), Some("eac3"), Auto, AudioTranscode),
+            (Some("h264"), Some("dts"), Auto, AudioTranscode),
+            (Some("h264"), Some("truehd"), Auto, AudioTranscode),
+            // Safe for direct play out of the source container, but not inside HLS TS. This is
+            // the pair the two audio sets exist to keep apart.
+            (Some("h264"), Some("opus"), Auto, AudioTranscode),
+            (Some("h264"), Some("flac"), Auto, AudioTranscode),
+            (Some("h264"), Some("vorbis"), Auto, AudioTranscode),
+            (Some("h264"), Some("aac"), Auto, Remux),
+            (Some("h264"), Some("ac3"), Software, AudioTranscode),
+            // Video does not work: re-encode it, wherever the preference says.
+            (Some("hevc"), Some("aac"), Auto, FullVaapi),
+            (Some("h265"), Some("aac"), Auto, FullVaapi),
+            (Some("vp9"), Some("opus"), Auto, FullVaapi),
+            (Some("av1"), Some("aac"), Auto, FullVaapi),
+            (Some("mpeg4"), Some("mp3"), Auto, FullVaapi),
+            (Some("mpeg2video"), Some("ac3"), Auto, FullVaapi),
+            (Some("vc1"), Some("dts"), Auto, FullVaapi),
+            (Some("hevc"), Some("aac"), Software, FullSoftware),
+            (Some("av1"), Some("ac3"), Software, FullSoftware),
+            // A probe that reported nothing is treated as unsafe, not as absent. Being wrong here
+            // costs a re-encode nobody needed; being wrong the other way is silent failure.
+            (None, Some("aac"), Auto, FullVaapi),
+            (None, None, Auto, FullVaapi),
+            (None, None, Software, FullSoftware),
+            (Some("h264"), None, Auto, AudioTranscode),
+        ];
+
+        for (video, audio, hw, want) in cases {
+            let got = choose_tier(*video, *audio, *hw);
+            assert_eq!(
+                got, *want,
+                "video={video:?} audio={audio:?} hw={hw:?}: expected {want:?}, got {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hw_accel_only_moves_the_video_re_encoding_tiers() {
+        for (video, audio) in [("h264", "aac"), ("h264", "ac3")] {
+            assert_eq!(
+                choose_tier(Some(video), Some(audio), HwAccelMode::Auto),
+                choose_tier(Some(video), Some(audio), HwAccelMode::Software),
+                "{video}/{audio} copies the video stream, so the preference must not matter"
+            );
+        }
+        assert_ne!(
+            choose_tier(Some("hevc"), Some("aac"), HwAccelMode::Auto),
+            choose_tier(Some("hevc"), Some("aac"), HwAccelMode::Software),
+        );
+    }
+
+    #[test]
+    fn only_the_full_tiers_re_encode_video() {
+        assert!(!TranscodeTier::Remux.reencodes_video());
+        assert!(!TranscodeTier::AudioTranscode.reencodes_video());
+        assert!(TranscodeTier::FullVaapi.reencodes_video());
+        assert!(TranscodeTier::FullSoftware.reencodes_video());
+    }
+
+    #[test]
+    fn tier_names_match_the_typescript_union() {
+        assert_eq!(TranscodeTier::Remux.as_str(), "remux");
+        assert_eq!(TranscodeTier::AudioTranscode.as_str(), "audio_transcode");
+        assert_eq!(TranscodeTier::FullVaapi.as_str(), "full_vaapi");
+        assert_eq!(TranscodeTier::FullSoftware.as_str(), "full_software");
+    }
+
+    #[test]
+    fn hw_accel_preference_defaults_to_auto_on_anything_unrecognised() {
+        assert_eq!(
+            HwAccelMode::from_str_or_auto("software"),
+            HwAccelMode::Software
+        );
+        assert_eq!(
+            HwAccelMode::from_str_or_auto(" software "),
+            HwAccelMode::Software
+        );
+        assert_eq!(HwAccelMode::from_str_or_auto("auto"), HwAccelMode::Auto);
+        assert_eq!(HwAccelMode::from_str_or_auto(""), HwAccelMode::Auto);
+        assert_eq!(HwAccelMode::from_str_or_auto("Software"), HwAccelMode::Auto);
+        assert_eq!(HwAccelMode::from_str_or_auto("gpu"), HwAccelMode::Auto);
+    }
+
+    fn req(tier: TranscodeTier) -> TranscodeRequest<'static> {
+        TranscodeRequest {
+            input_path: Path::new("/srv/media/movies/Film (2020)/Film.mkv"),
+            cache_dir: Path::new("/tmp/transcode/abc/a0"),
+            tier,
+            start_num: 0,
+            audio_idx: 0,
+            seek_sec: None,
+        }
+    }
+
+    /// Walk the argument vector and return what follows the first occurrence of `flag`.
+    fn value_after(args: &[String], flag: &str) -> Option<String> {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1).cloned())
+    }
+
+    #[test]
+    fn remux_copies_both_streams() {
+        let args = build_args(&req(TranscodeTier::Remux), &FfmpegConfig::default());
+        assert_eq!(value_after(&args, "-c:v").as_deref(), Some("copy"));
+        assert_eq!(value_after(&args, "-c:a").as_deref(), Some("copy"));
+        assert!(!args.iter().any(|a| a == "-vaapi_device"));
+    }
+
+    #[test]
+    fn audio_transcode_keeps_the_video_and_downmixes_to_stereo_aac() {
+        let args = build_args(
+            &req(TranscodeTier::AudioTranscode),
+            &FfmpegConfig::default(),
+        );
+        assert_eq!(value_after(&args, "-c:v").as_deref(), Some("copy"));
+        assert_eq!(value_after(&args, "-c:a").as_deref(), Some("aac"));
+        assert_eq!(value_after(&args, "-b:a").as_deref(), Some("192k"));
+        assert_eq!(value_after(&args, "-ac").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn vaapi_opens_the_render_node_before_the_input() {
+        let cfg = FfmpegConfig {
+            vaapi_device: PathBuf::from("/dev/dri/renderD129"),
+            ..FfmpegConfig::default()
+        };
+        let args = build_args(&req(TranscodeTier::FullVaapi), &cfg);
+
+        let device = args
+            .iter()
+            .position(|a| a == "-vaapi_device")
+            .expect("-vaapi_device");
+        let input = args.iter().position(|a| a == "-i").expect("-i");
+        // ffmpeg opens the render node while building the decoder context, so this is an ordering
+        // requirement rather than a preference: after -i, the device is never opened.
+        assert!(
+            device < input,
+            "-vaapi_device must precede -i, got {args:?}"
+        );
+
+        assert_eq!(
+            value_after(&args, "-vaapi_device").as_deref(),
+            Some("/dev/dri/renderD129")
+        );
+        assert_eq!(
+            value_after(&args, "-vf").as_deref(),
+            Some("format=nv12,hwupload")
+        );
+        assert_eq!(value_after(&args, "-c:v").as_deref(), Some("h264_vaapi"));
+        assert_eq!(value_after(&args, "-c:a").as_deref(), Some("aac"));
+    }
+
+    #[test]
+    fn software_re_encode_never_opens_the_render_node() {
+        let args = build_args(&req(TranscodeTier::FullSoftware), &FfmpegConfig::default());
+        assert!(!args.iter().any(|a| a == "-vaapi_device"));
+        assert!(!args.iter().any(|a| a == "-vf"));
+        assert_eq!(value_after(&args, "-c:v").as_deref(), Some("libx264"));
+        assert_eq!(value_after(&args, "-preset").as_deref(), Some("veryfast"));
+        assert_eq!(value_after(&args, "-crf").as_deref(), Some("23"));
+        assert_eq!(value_after(&args, "-profile:v").as_deref(), Some("high"));
+        assert_eq!(value_after(&args, "-pix_fmt").as_deref(), Some("yuv420p"));
+    }
+
+    #[test]
+    fn the_mapped_audio_track_is_the_one_asked_for() {
+        let mut r = req(TranscodeTier::Remux);
+        r.audio_idx = 3;
+        let args = build_args(&r, &FfmpegConfig::default());
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:0"));
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:3"));
+    }
+
+    #[test]
+    fn seeking_is_an_input_seek_and_only_when_there_is_somewhere_to_seek_to() {
+        let cfg = FfmpegConfig::default();
+
+        let mut r = req(TranscodeTier::Remux);
+        r.seek_sec = Some(90.0);
+        let args = build_args(&r, &cfg);
+        let ss = args.iter().position(|a| a == "-ss").expect("-ss");
+        let input = args.iter().position(|a| a == "-i").expect("-i");
+        // Before -i is the fast keyframe-aligned seek; after -i decodes everything up to the
+        // target and discards it, which on a 4K remux is the difference between instant and a
+        // minute of CPU.
+        assert!(ss < input, "-ss must precede -i, got {args:?}");
+        assert_eq!(value_after(&args, "-ss").as_deref(), Some("90"));
+
+        for none_of_these in [None, Some(0.0), Some(-5.0)] {
+            let mut r = req(TranscodeTier::Remux);
+            r.seek_sec = none_of_these;
+            let args = build_args(&r, &cfg);
+            assert!(
+                !args.iter().any(|a| a == "-ss"),
+                "seek {none_of_these:?} should add no -ss"
+            );
+        }
+
+        let mut r = req(TranscodeTier::Remux);
+        r.seek_sec = Some(12.5);
+        assert_eq!(
+            value_after(&build_args(&r, &cfg), "-ss").as_deref(),
+            Some("12.5"),
+            "a fractional position keeps its fraction"
+        );
+    }
+
+    #[test]
+    fn vaapi_device_comes_before_the_seek_as_well() {
+        let mut r = req(TranscodeTier::FullVaapi);
+        r.seek_sec = Some(30.0);
+        let args = build_args(&r, &FfmpegConfig::default());
+        let device = args.iter().position(|a| a == "-vaapi_device").unwrap();
+        let ss = args.iter().position(|a| a == "-ss").unwrap();
+        assert!(device < ss, "got {args:?}");
+    }
+
+    #[test]
+    fn the_hls_muxer_writes_the_manifest_and_segments_into_the_cache_directory() {
+        let cfg = FfmpegConfig {
+            hls_time: 6,
+            ..FfmpegConfig::default()
+        };
+        let mut r = req(TranscodeTier::Remux);
+        r.start_num = 42;
+        let args = build_args(&r, &cfg);
+
+        assert_eq!(value_after(&args, "-hls_time").as_deref(), Some("6"));
+        // An unbounded playlist: every segment produced stays listed, which is what lets a client
+        // seek backwards into a transcode that is still running.
+        assert_eq!(value_after(&args, "-hls_list_size").as_deref(), Some("0"));
+        assert_eq!(value_after(&args, "-start_number").as_deref(), Some("42"));
+        assert_eq!(
+            value_after(&args, "-hls_segment_filename").as_deref(),
+            Some("/tmp/transcode/abc/a0/seg%05d.ts")
+        );
+        assert_eq!(value_after(&args, "-f").as_deref(), Some("hls"));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("/tmp/transcode/abc/a0/master.m3u8")
+        );
+    }
+
+    #[test]
+    fn every_tier_maps_one_video_one_audio_and_ends_at_the_manifest() {
+        for tier in [
+            TranscodeTier::Remux,
+            TranscodeTier::AudioTranscode,
+            TranscodeTier::FullVaapi,
+            TranscodeTier::FullSoftware,
+        ] {
+            let args = build_args(&req(tier), &FfmpegConfig::default());
+            assert_eq!(args.first().map(String::as_str), Some("-y"), "{tier:?}");
+            assert_eq!(args.iter().filter(|a| *a == "-map").count(), 2, "{tier:?}");
+            assert_eq!(args.iter().filter(|a| *a == "-c:v").count(), 1, "{tier:?}");
+            assert_eq!(args.iter().filter(|a| *a == "-c:a").count(), 1, "{tier:?}");
+            assert!(args.last().unwrap().ends_with("master.m3u8"), "{tier:?}");
+        }
+    }
+
+    #[test]
+    fn each_audio_track_gets_its_own_cache_directory() {
+        let root = Path::new("/tmp/transcode");
+        assert_eq!(
+            cache_dir(root, "abc123", 0),
+            Path::new("/tmp/transcode/abc123/a0")
+        );
+        assert_eq!(
+            cache_dir(root, "abc123", 2),
+            Path::new("/tmp/transcode/abc123/a2")
+        );
+        assert_ne!(cache_dir(root, "abc123", 0), cache_dir(root, "abc123", 1));
+        assert_eq!(
+            segment_path(root, "abc123", 1, "seg00007.ts"),
+            Path::new("/tmp/transcode/abc123/a1/seg00007.ts")
+        );
+    }
+}
