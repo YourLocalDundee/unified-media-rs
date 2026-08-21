@@ -36,3 +36,17 @@ pub async fn mark_available(
     .await?;
     Ok(result.rows_affected())
 }
+
+/// Mark a request expired and clear its deletion time.
+///
+/// Clearing `auto_delete_at` matters: if the status is ever reset by hand, a stale timestamp in the
+/// past would make the next hourly pass delete the content again.
+pub async fn expire(pool: &SqlitePool, id: i64) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE media_requests SET status = 'expired', auto_delete_at = NULL WHERE id = ?",
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}

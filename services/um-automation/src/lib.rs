@@ -7,9 +7,10 @@
 //! The job bodies live beside them: [`reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
 //! than the profile asked for, and [`collections`] follows a franchise so its films arrive on
-//! their own. [`client`] and [`notify`] are the seams they
+//! their own. [`auto_delete`] gives back the slot a quick request borrowed. [`client`] and [`notify`] are the seams they
 //! reach the outside world through.
 
+pub mod auto_delete;
 pub mod availability;
 pub mod client;
 pub mod collections;
@@ -21,6 +22,7 @@ pub mod reap;
 pub mod schedule;
 pub mod upgrade;
 
+pub use auto_delete::MediaRoots;
 pub use availability::check_availability;
 pub use client::{TorrentLister, TorrentPurger, TorrentRemover};
 pub use collections::sync_all as sync_collections;

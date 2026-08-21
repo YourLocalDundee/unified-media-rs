@@ -161,3 +161,48 @@ pub async fn items_at_path(pool: &SqlitePool, file_path: &str) -> Result<Vec<Str
     .await?;
     Ok(rows)
 }
+
+/// A library row, with what auto-delete needs to decide whether it may take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryFile {
+    pub id: String,
+    pub file_path: Option<String>,
+    pub added_at: i64,
+}
+
+/// The library rows a request could be responsible for.
+///
+/// For TV this is the episodes *and* the series stub: the stub carries no `file_path` but is still a
+/// row that has to go, or the library keeps showing a show with nothing in it.
+pub async fn items_for_request(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<Vec<LibraryFile>> {
+    let rows = if media_type == "movie" {
+        sqlx::query_as!(
+            LibraryFile,
+            r#"
+            SELECT id AS "id!: String", file_path, added_at
+            FROM media_items
+            WHERE tmdb_id = ? AND type = 'movie'
+            "#,
+            tmdb_id
+        )
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as!(
+            LibraryFile,
+            r#"
+            SELECT id AS "id!: String", file_path, added_at
+            FROM media_items
+            WHERE tmdb_id = ? AND type IN ('episode', 'series')
+            "#,
+            tmdb_id
+        )
+        .fetch_all(pool)
+        .await?
+    };
+    Ok(rows)
+}

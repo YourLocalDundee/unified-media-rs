@@ -46,3 +46,69 @@ pub async fn awaiting_availability(
     .await?;
     Ok(rows)
 }
+
+/// A quick request whose window has run out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpiredRequest {
+    pub id: i64,
+    pub tmdb_id: i64,
+    pub media_type: String,
+    pub title: String,
+    pub created_at: i64,
+}
+
+/// Quick requests past their deletion time.
+///
+/// `auto_approved = 1` is the guard that keeps this to quick requests: it is the flag the quick path
+/// sets, and a long-term request that somehow acquired an `auto_delete_at` must not have its files
+/// taken away.
+pub async fn due_for_deletion(pool: &SqlitePool, now_ms: i64) -> Result<Vec<ExpiredRequest>> {
+    let rows = sqlx::query_as!(
+        ExpiredRequest,
+        r#"
+        SELECT
+            id          AS "id!: i64",
+            tmdb_id     AS "tmdb_id!: i64",
+            media_type  AS "media_type!: String",
+            title       AS "title!: String",
+            created_at  AS "created_at!: i64"
+        FROM media_requests
+        WHERE auto_approved = 1
+          AND status = 'available'
+          AND auto_delete_at IS NOT NULL
+          AND auto_delete_at <= ?
+        ORDER BY auto_delete_at
+        "#,
+        now_ms
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Whether anyone else still wants this title.
+///
+/// `expired` and `declined` are the terminal states; anything else — pending, approved, available —
+/// is a request that would lose its content if these files went. Without this check, one user's
+/// window closing takes the copy another user is still waiting on.
+pub async fn another_live_request(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+    excluding: i64,
+) -> Result<bool> {
+    let found = sqlx::query_scalar!(
+        r#"
+        SELECT 1 AS "one!: i64" FROM media_requests
+        WHERE tmdb_id = ? AND media_type = ? AND id <> ?
+          AND status NOT IN ('expired', 'declined')
+        LIMIT 1
+        "#,
+        tmdb_id,
+        media_type,
+        excluding
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
+}

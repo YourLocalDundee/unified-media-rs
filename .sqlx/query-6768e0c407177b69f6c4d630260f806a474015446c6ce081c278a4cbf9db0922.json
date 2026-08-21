@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_requests SET status = 'expired', auto_delete_at = NULL WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "6768e0c407177b69f6c4d630260f806a474015446c6ce081c278a4cbf9db0922"
+}
