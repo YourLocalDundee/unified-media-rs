@@ -228,6 +228,14 @@ impl Scheduler {
         Self::default()
     }
 
+    /// A scheduler whose runs are written through to the database as well as kept in memory.
+    pub fn with_history(history: JobHistory) -> Self {
+        Self {
+            jobs: Vec::new(),
+            history: Arc::new(history),
+        }
+    }
+
     pub fn register(&mut self, job: Job) -> &mut Self {
         self.jobs.push(job);
         self

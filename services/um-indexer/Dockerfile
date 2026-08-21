@@ -34,12 +34,13 @@ COPY services/um-api/Cargo.toml services/um-api/
 COPY frontend/um-web/Cargo.toml frontend/um-web/
 COPY frontend/um-native/Cargo.toml frontend/um-native/
 COPY tools/um-contract/Cargo.toml tools/um-contract/
+COPY tools/um-seed/Cargo.toml tools/um-seed/
 RUN set -eu; \
     for crate in crates/um-models crates/um-db crates/um-config crates/um-clients crates/um-rank; do \
       mkdir -p "$crate/src" && echo "" > "$crate/src/lib.rs"; \
     done; \
     for svc in services/um-indexer services/um-automation services/um-media services/um-api \
-               frontend/um-web frontend/um-native tools/um-contract; do \
+               frontend/um-web frontend/um-native tools/um-contract tools/um-seed; do \
       mkdir -p "$svc/src" && echo "fn main() {}" > "$svc/src/main.rs" && echo "" > "$svc/src/lib.rs"; \
     done; \
     cargo build --release -p um-indexer; \

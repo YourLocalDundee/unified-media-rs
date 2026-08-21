@@ -23,6 +23,44 @@ impl NotifySink for Notifier {
     }
 }
 
+/// The production sink: reads the channel settings on every send.
+///
+/// Reading per send rather than holding a configured client is what makes a webhook changed on the
+/// admin page take effect on the next notification instead of on the next restart. It also honours
+/// the master toggle, so turning notifications off stops them without unregistering anything.
+pub struct Configured {
+    pool: um_db::SqlitePool,
+    http: reqwest::Client,
+}
+
+impl Configured {
+    pub fn new(pool: um_db::SqlitePool, http: reqwest::Client) -> Self {
+        Self { pool, http }
+    }
+}
+
+#[async_trait]
+impl NotifySink for Configured {
+    async fn send_all(&self, payloads: &[MediaAvailable]) {
+        if payloads.is_empty() {
+            return;
+        }
+        match crate::config::notifications_enabled(&self.pool).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(err) => {
+                // A settings read that fails is not a reason to notify anyone unasked.
+                tracing::warn!(error = %err, "could not read the notification settings");
+                return;
+            }
+        }
+        match crate::config::notifier(&self.pool, self.http.clone()).await {
+            Ok(notifier) => notifier.send_all(payloads).await,
+            Err(err) => tracing::warn!(error = %err, "could not read the notification channels"),
+        }
+    }
+}
+
 /// Sends nothing. What an install with no channels configured gets.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Discard;

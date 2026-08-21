@@ -93,6 +93,11 @@ impl MediaRoots {
             .any(|root| dir != root.as_path() && dir.starts_with(root))
     }
 
+    /// Whether anything is configured at all.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The configured root the scanner indexes for this kind of media: the one whose last segment
     /// is `movies` or `tv`.
     ///
