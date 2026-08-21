@@ -1,0 +1,7 @@
+//! The writes the automation service makes.
+//!
+//! Everything in [`crate::queries`] is a read: the TS app owns every write until a phase cuts over.
+//! These are the exceptions Phase 2 needs, and each one is written so that losing a race is an
+//! ordinary answer rather than an error.
+
+pub mod grab_history;

@@ -527,3 +527,94 @@ async fn foreign_keys_are_enforced_on_a_fresh_database() {
         "unexpected error: {err}"
     );
 }
+
+#[tokio::test]
+async fn one_release_per_item_is_enforced_by_the_database_not_by_a_check() {
+    use crate::writes::grab_history::{already_grabbed, record, GrabRecord};
+
+    let db = TestDb::new().await.unwrap();
+    let item = insert_monitored_item(&db, "A Film", "wanted", "movie").await;
+    let hash = "aabbccddeeff00112233445566778899aabbccdd";
+
+    assert!(!already_grabbed(db.pool(), item, hash).await.unwrap());
+    let first = record(db.pool(), item, "YTS", "A.Film.2019.1080p", hash, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(first, GrabRecord::Recorded(_)));
+    assert!(already_grabbed(db.pool(), item, hash).await.unwrap());
+
+    // The second caller is told it lost rather than being handed an error, and no second row is
+    // written — this is the duplicate download that cost 14.6 GB when only application code
+    // guarded it.
+    let second = record(
+        db.pool(),
+        item,
+        "Knaben",
+        "A.Film.2019.1080p",
+        hash,
+        NOW + 1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(second, GrabRecord::AlreadyGrabbed);
+
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM grab_history WHERE item_id = ?")
+        .bind(item)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test]
+async fn a_different_release_for_the_same_item_is_still_allowed() {
+    use crate::writes::grab_history::{record, GrabRecord};
+
+    let db = TestDb::new().await.unwrap();
+    let item = insert_monitored_item(&db, "A Film", "imported", "movie").await;
+
+    // An upgrade deliberately has two releases in flight for one item, so the constraint must be
+    // per release and not per item.
+    let first = record(
+        db.pool(),
+        item,
+        "YTS",
+        "A.Film.1080p",
+        "a".repeat(40).as_str(),
+        NOW,
+    )
+    .await
+    .unwrap();
+    let second = record(
+        db.pool(),
+        item,
+        "YTS",
+        "A.Film.2160p",
+        "b".repeat(40).as_str(),
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(first, GrabRecord::Recorded(_)));
+    assert!(matches!(second, GrabRecord::Recorded(_)));
+}
+
+#[tokio::test]
+async fn hashless_releases_do_not_collide_with_each_other() {
+    use crate::writes::grab_history::{record, GrabRecord};
+
+    let db = TestDb::new().await.unwrap();
+    let item = insert_monitored_item(&db, "A Bootleg", "wanted", "movie").await;
+
+    // BT.etree and Shana Project serve plain .torrent files with no info hash anywhere, so their
+    // rows carry an empty one. A non-partial index would make the second of those a duplicate of
+    // the first.
+    let first = record(db.pool(), item, "BT.etree", "Show 1999-01-01", "", NOW)
+        .await
+        .unwrap();
+    let second = record(db.pool(), item, "Shana Project", "Show 1999-01-02", "", NOW)
+        .await
+        .unwrap();
+    assert!(matches!(first, GrabRecord::Recorded(_)));
+    assert!(matches!(second, GrabRecord::Recorded(_)));
+}

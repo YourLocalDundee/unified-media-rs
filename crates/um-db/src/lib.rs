@@ -21,6 +21,7 @@ pub mod error;
 pub mod migrate;
 pub mod pool;
 pub mod queries;
+pub mod writes;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

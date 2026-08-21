@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO grab_history (item_id, indexer, release_title, info_hash, grabbed_at)\n        VALUES (?, ?, ?, ?, ?)\n        ON CONFLICT DO NOTHING\n        RETURNING id AS \"id!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5762306d39172eb35be542ceb6aab4499ab482258ba5fa6161ac878762e527f8"
+}

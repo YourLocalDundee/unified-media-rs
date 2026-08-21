@@ -49,6 +49,10 @@ release to grab for a monitored item, or why none was — over the parse/rank po
 inputs loaded in `um-automation::context`, and `um-automation::jobs` is the background runner the
 pipeline hangs off. The individual job bodies land as their dependencies do.
 
+One migration is waiting rather than applied: `20260821000000_grab_history_unique_release.sql`
+makes a duplicate grab of the same release for the same item impossible in the database. The TS app
+owns the schema until Phase 2 cuts over, so it is applied at the phase boundary, not before.
+
 The TS app remains the system of record.
 
 ## Dev
