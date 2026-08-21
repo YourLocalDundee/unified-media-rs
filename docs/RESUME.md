@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`b6cc4c2`.
+`3d55cec`.
 
 ## State
 
@@ -10,9 +10,13 @@ the Torznab client and all twenty native adapters, so it covers the same 24 inde
 Release-name parsing and ranking are in `um-rank`; `/search?rank=quality` orders on them. The
 service containerises and the shadow-mode seam exists on both sides.
 
-**Phase 2 (automation) is ported through 2.5.** UMT and TMDB clients in `um-clients`, the grab
-decision chain in `um-automation::decide`, the job runner in `::jobs`, and a unique index closing
-the duplicate-grab race.
+**Phase 2 (automation) job bodies are ported and running.** Six jobs are registered on the TS
+schedules: import (every 2 minutes), reaper (10 minutes), availability (30 minutes), import-lists
+(every 6 hours at :20), collections (daily at 03:40), auto-delete (hourly). Registration is
+conditional — a job whose dependency is not configured is simply not registered, with one warning
+logged at startup, so a deployment that is missing a token still runs what it can: `UMT_URL` gates
+import, reaper and availability; `TMDB_ACCESS_TOKEN` gates import-lists and collections;
+`MEDIA_ROOTS` gates auto-delete.
 
 **The two sides run on separate databases now.** See [`two-databases.md`](two-databases.md). The TS
 app keeps its own and never goes down; `um-seed` builds the Rust one from it.
@@ -25,22 +29,32 @@ Both need a deploy and real traffic, not more code:
    TS indexer layer. Runbook: [`um-indexer-cutover.md`](um-indexer-cutover.md).
 2. **Phase 2.6 cutover** — same shape, for automation.
 
-## What is buildable right now
+## What is left in Phase 2
 
-The remaining Phase 2 job bodies, in rough order of value. Each is a TS module in
-`app/src/lib/automation/` with the Rust dependencies already in place:
+**Two jobs remain unregistered: the grab loop and the upgrade scan.** Both need to search the
+indexers, and um-automation has no transport to um-indexer — nothing else is missing. Their
+decisions are already ported and tested (`um_automation::decide` and
+`um_automation::upgrade::plan`); what is left is the HTTP call to um-indexer's `/search`. This is
+the single most valuable next piece of work: everything downstream of a grab (import, the reaper,
+availability, the upgrade completion pass) is already running and waiting for grabs to act on.
 
-| Job | TS source | Needs |
-| --- | --- | --- |
-| reaper | `reaper.ts` | UMT client ✓, blocklist writes |
-| importer | `importer.ts` | UMT client ✓, filesystem work |
-| availability | `availability.ts` | media queries ✓ |
-| upgrade scan | `upgrade.ts` | decision chain ✓ |
-| collections | `collections.ts` | TMDB client ✓ |
-| import lists | `import-lists.ts` | HTTP, Trakt/RSS |
-| auto-delete | `auto-delete.ts` | filesystem work |
+Also not ported: the duplicate-grab resolver (`dedupe.ts`) and Web Push notifications. Web Push
+needs VAPID signing and the subscription table, and belongs with whichever phase takes the rest of
+the push stack. The TS side already tolerates the dedupe guard failing — "carry on and import the
+latest grab" — which is what happens now in its absence.
 
-After those: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommission).
+After the grab loop and the upgrade scan: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7
+(decommission).
+
+## What the service reads
+
+The environment decides where things are: `DB_PATH`, `UMT_URL` / `UMT_USERNAME` / `UMT_PASSWORD`,
+`TMDB_ACCESS_TOKEN`, `MEDIA_ROOTS`, `DOWNLOADS_COMPLETE`, `UM_AUTOMATION_ADDR`. Two things come from
+elsewhere on purpose: the Trakt client id is read from the `trakt_client_id` row in `app_settings`,
+not the environment, because it is set from the admin page rather than a redeploy; and the
+notification channels (`notify_discord_webhook`, `notify_ntfy_url`, `notify_on_available`) are read
+fresh on every send, so flipping one in the admin page takes effect without restarting the
+container.
 
 ## How to work in this repo
 
@@ -58,12 +72,17 @@ After those: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommiss
 # TypeScript, in the other repo.
 docker run --rm -u $(id -u):$(id -g) -v /home/joe/unified-media/app:/app -w /app \
   node:24-slim node_modules/.bin/vitest run
+
+# Containers, built from the workspace root (each Dockerfile explains why).
+docker build -f services/um-indexer/Dockerfile -t um-indexer:1 .
+docker build -f services/um-automation/Dockerfile -t um-automation:1 .
 ```
 
 **Adding a sqlx query needs a database to check it against.** sqlx-cli is not in the image; the
 recipe is at the top of `crates/um-db/src/queries/mod.rs`. In short: migrate a scratch database,
 then build with `DATABASE_URL` and `SQLX_OFFLINE_DIR` set, and commit the new `.sqlx/*.json` files
-that appear.
+that appear. Porting the rest of Phase 2 added enough new queries that this recipe now runs often —
+worth keeping the scratch database around rather than rebuilding it each time.
 
 **Two live tests are `#[ignore]`d** and need credentials from
 `/home/joe/docker/unified-media/.env`: `um-clients/tests/umt_live.rs` (needs
@@ -83,6 +102,14 @@ that appear.
   Tokyo Toshokan returns 500 for "the matrix" while answering "one piece".
 * **A refresh replaces TS-owned tables.** Safe while the Rust side only reads. Before automation
   grabs for real, narrow that or stop refreshing — see `two-databases.md`.
+* **`MEDIA_ROOTS` and `DOWNLOADS_COMPLETE` have to be spelled exactly as the download client and the
+  scanner see them.** Nothing checks that the three agree, so a mismatch does not error — the files
+  land somewhere real but unwatched, and the item never leaves `grabbed`. The path contract is
+  documented at the top of `services/um-automation/src/paths.rs`.
+* **um-automation writes, unlike um-indexer.** The importer and auto-delete place and remove files
+  in the library, on top of writing their own database, so uid 1001 has to own both the database
+  directory and the library tree. A mismatch there does not fail at startup either — it fails the
+  first time a job tries to place or remove a file.
 
 ## Discipline that has paid off
 
@@ -90,4 +117,10 @@ Both risky ports are gated by corpora captured from the running TypeScript, repl
 network: `tests/fixtures/golden-parse-rank` (56,408 cases) and `tests/fixtures/indexer-adapters`
 (23 search types). Between them they caught a size parser reading a hex hash as a size, a malformed
 `..GB` that had to stay malformed, and a pragma call that was quietly reading the wrong schema.
-When something looks arbitrary in a parser, it is usually load-bearing — capture first, then port.
+When something looks arbitrary in a parser, capture first, then port.
+
+The same split carried through every Phase 2 job: a pure decision function plus a thin IO wrapper
+around it — `reap::plan`, `upgrade::plan`, the matching inside `import::run`, `auto_delete`'s
+`MediaRoots::is_prunable`. It is what let the conservative rules survive the port without a database
+or a client to check them against: never reap a torrent that is still making progress, never delete
+an old file before its replacement exists, never touch library the user already had.
