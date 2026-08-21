@@ -21,8 +21,8 @@ use um_automation::config::{Config, DEFAULT_ADDR};
 use um_automation::notify::Configured;
 use um_automation::scan::Deferred;
 use um_automation::{
-    auto_delete, availability, collections, grab, import, import_lists, reap, upgrade, Importer,
-    Job, JobHistory, Outcome, Schedule, Scheduler,
+    auto_delete, availability, collections, dedupe, grab, import, import_lists, reap, upgrade,
+    Importer, Job, JobHistory, Outcome, Schedule, Scheduler,
 };
 
 fn now_ms() -> i64 {
@@ -168,6 +168,15 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
                     http_.clone(),
                 );
                 async move {
+                    // Before anything is placed, never after: an item holding two finished
+                    // downloads has to be resolved to one, or the importer places whichever was
+                    // grabbed last. A failure here is logged and the import still runs, which is
+                    // the behaviour from before the guard existed.
+                    if let Err(err) =
+                        dedupe::resolve(&pool, client.as_ref(), &roots, now_ms()).await
+                    {
+                        tracing::warn!(error = %err, "duplicate guard failed; continuing");
+                    }
                     let sink = Configured::new(pool.clone(), http);
                     let imported = import::run(
                         &pool,

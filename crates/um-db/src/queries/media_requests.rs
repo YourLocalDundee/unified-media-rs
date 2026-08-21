@@ -112,3 +112,28 @@ pub async fn another_live_request(
     .await?;
     Ok(found.is_some())
 }
+
+/// The release a user picked by hand for this title, if any request carried one.
+///
+/// The `preferred_release` column verbatim; the caller parses it, since the shape belongs to the
+/// picker that wrote it. Newest first, because a later request supersedes an earlier one.
+pub async fn preferred_release(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<Option<String>> {
+    let raw = sqlx::query_scalar!(
+        r#"
+        SELECT preferred_release AS "preferred_release!: String"
+        FROM media_requests
+        WHERE tmdb_id = ? AND media_type = ? AND preferred_release IS NOT NULL
+        ORDER BY updated_at DESC
+        LIMIT 1
+        "#,
+        tmdb_id,
+        media_type
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(raw)
+}

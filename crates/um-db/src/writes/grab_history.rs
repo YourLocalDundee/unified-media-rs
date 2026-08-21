@@ -67,3 +67,26 @@ pub async fn already_grabbed(pool: &SqlitePool, item_id: i64, info_hash: &str) -
     .await?;
     Ok(found.is_some())
 }
+
+/// Mark every live grab of a release for an item as superseded.
+///
+/// Written *before* the losing torrent is deleted, so an item always has one unambiguous live grab
+/// even if the delete then fails. An orphaned torrent is a cleanup chore; an importer that cannot
+/// tell which of two releases to place is the bug this closes.
+pub async fn supersede(
+    pool: &SqlitePool,
+    item_id: i64,
+    info_hash: &str,
+    superseded_at: i64,
+) -> Result<u64> {
+    let result = sqlx::query!(
+        "UPDATE grab_history SET superseded_at = ?
+         WHERE item_id = ? AND lower(info_hash) = lower(?) AND superseded_at IS NULL",
+        superseded_at,
+        item_id,
+        info_hash
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}

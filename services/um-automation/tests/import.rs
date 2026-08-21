@@ -77,6 +77,7 @@ fn finished(hash: &str) -> DetailedTorrent {
         num_seeds: 5,
         num_leechs: 1,
         progress: 1.0,
+        ..DetailedTorrent::default()
     }
 }
 

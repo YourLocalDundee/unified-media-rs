@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT preferred_release AS \"preferred_release!: String\"\n        FROM media_requests\n        WHERE tmdb_id = ? AND media_type = ? AND preferred_release IS NOT NULL\n        ORDER BY updated_at DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "preferred_release!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0c0719f93c6ef08113ffcbc42e81dd99f19cfe20726e5bacfac4ed2b5801ff34"
+}

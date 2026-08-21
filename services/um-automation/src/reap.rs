@@ -283,6 +283,7 @@ mod tests {
             num_seeds: 0,
             num_leechs: 0,
             progress: 0.0,
+            ..DetailedTorrent::default()
         }
     }
 

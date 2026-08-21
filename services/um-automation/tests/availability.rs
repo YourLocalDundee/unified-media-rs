@@ -65,6 +65,7 @@ fn torrent(hash: &str, state: &str) -> DetailedTorrent {
         num_seeds: 3,
         num_leechs: 1,
         progress: 1.0,
+        ..DetailedTorrent::default()
     }
 }
 

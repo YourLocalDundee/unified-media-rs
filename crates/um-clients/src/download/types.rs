@@ -58,8 +58,15 @@ pub struct DetailedTorrent {
     pub added_on: i64,
     pub num_seeds: i64,
     pub num_leechs: i64,
+    /// Swarm seeds, which the client counts separately from the peers it is connected to.
+    pub num_complete: i64,
     /// 0.0 to 1.0.
     pub progress: f64,
+    pub size: i64,
+    /// Where the client is storing this torrent.
+    pub save_path: String,
+    /// The torrent's own file or directory under [`Self::save_path`], when the client reports one.
+    pub content_path: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

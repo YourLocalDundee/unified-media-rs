@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            gh.id            AS \"id!: i64\",\n            gh.item_id,\n            gh.indexer,\n            gh.release_title,\n            gh.info_hash,\n            gh.grabbed_at,\n            gh.import_status,\n            gh.superseded_at\n        FROM grab_history gh\n        JOIN monitored_items mi ON mi.id = gh.item_id\n        WHERE mi.status = 'grabbed' AND gh.superseded_at IS NULL AND gh.info_hash <> ''\n        ORDER BY gh.item_id, gh.grabbed_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "indexer",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "release_title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "info_hash",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "grabbed_at",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "import_status",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "superseded_at",
+        "ordinal": 7,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ab0cb8ea6d76dc28d1fe5d9a5321bf0d3eb33d99c4d119a481254282f0636c01"
+}

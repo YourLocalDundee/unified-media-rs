@@ -82,6 +82,7 @@ fn stalled(hash: &str, hours_ago: i64) -> DetailedTorrent {
         num_seeds: 0,
         num_leechs: 0,
         progress: 0.0,
+        ..DetailedTorrent::default()
     }
 }
 
@@ -354,6 +355,7 @@ async fn nothing_to_do_is_zero_reaped_and_no_writes() {
         num_seeds: 4,
         num_leechs: 2,
         progress: 0.31,
+        ..DetailedTorrent::default()
     };
 
     let client = FakeClient::holding(vec![healthy]);

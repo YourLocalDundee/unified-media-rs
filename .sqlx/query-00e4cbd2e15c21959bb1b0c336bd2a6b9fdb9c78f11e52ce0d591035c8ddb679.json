@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET superseded_at = ?\n         WHERE item_id = ? AND lower(info_hash) = lower(?) AND superseded_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "00e4cbd2e15c21959bb1b0c336bd2a6b9fdb9c78f11e52ce0d591035c8ddb679"
+}

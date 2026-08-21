@@ -135,3 +135,31 @@ pub async fn awaiting_completion(pool: &SqlitePool) -> Result<Vec<GrabbedLink>> 
     .await?;
     Ok(rows)
 }
+
+/// Every live grab, with a hash, for items the importer is about to act on.
+///
+/// Rows with an empty hash are excluded: they name no torrent, so they can neither be kept nor
+/// deleted, and counting them would make an item look contested when it is not.
+pub async fn live_for_grabbed_items(pool: &SqlitePool) -> Result<Vec<GrabHistory>> {
+    let rows = sqlx::query_as!(
+        GrabHistory,
+        r#"
+        SELECT
+            gh.id            AS "id!: i64",
+            gh.item_id,
+            gh.indexer,
+            gh.release_title,
+            gh.info_hash,
+            gh.grabbed_at,
+            gh.import_status,
+            gh.superseded_at
+        FROM grab_history gh
+        JOIN monitored_items mi ON mi.id = gh.item_id
+        WHERE mi.status = 'grabbed' AND gh.superseded_at IS NULL AND gh.info_hash <> ''
+        ORDER BY gh.item_id, gh.grabbed_at
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}

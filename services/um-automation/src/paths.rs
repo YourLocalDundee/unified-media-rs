@@ -93,6 +93,14 @@ impl MediaRoots {
             .any(|root| dir != root.as_path() && dir.starts_with(root))
     }
 
+    /// Whether a path is inside a configured root, or is one.
+    ///
+    /// Unlike [`Self::is_prunable`] this counts the root itself: a torrent saving straight into a
+    /// media root has its data in the library just as much as one in a subdirectory of it.
+    pub fn contains(&self, path: &Path) -> bool {
+        self.0.iter().any(|root| path.starts_with(root))
+    }
+
     /// Whether anything is configured at all.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

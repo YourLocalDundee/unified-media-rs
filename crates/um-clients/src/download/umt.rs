@@ -45,6 +45,8 @@ struct RawTorrent {
     added_on: Option<i64>,
     num_seeds: Option<i64>,
     num_leechs: Option<i64>,
+    num_complete: Option<i64>,
+    content_path: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -116,7 +118,11 @@ fn detailed_torrent(raw: RawTorrent) -> DetailedTorrent {
         added_on: raw.added_on.unwrap_or(0),
         num_seeds: raw.num_seeds.unwrap_or(0),
         num_leechs: raw.num_leechs.unwrap_or(0),
+        num_complete: raw.num_complete.unwrap_or(0),
         progress: raw.progress.unwrap_or(0.0),
+        size: raw.size.unwrap_or(0),
+        save_path: raw.save_path.unwrap_or_default(),
+        content_path: raw.content_path.unwrap_or_default(),
     }
 }
 
