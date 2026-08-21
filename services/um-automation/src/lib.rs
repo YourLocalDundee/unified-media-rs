@@ -6,11 +6,13 @@
 //! the background runner the pipeline hangs off, and [`schedule`] says when each job fires.
 //! The job bodies live beside them: [`reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
-//! than the profile asked for. [`client`] and [`notify`] are the seams they
+//! than the profile asked for, and [`collections`] follows a franchise so its films arrive on
+//! their own. [`client`] and [`notify`] are the seams they
 //! reach the outside world through.
 
 pub mod availability;
 pub mod client;
+pub mod collections;
 pub mod context;
 pub mod decide;
 pub mod jobs;
@@ -21,6 +23,7 @@ pub mod upgrade;
 
 pub use availability::check_availability;
 pub use client::{TorrentLister, TorrentPurger, TorrentRemover};
+pub use collections::sync_all as sync_collections;
 pub use context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
 pub use jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};

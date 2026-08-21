@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO collection_items (collection_id, tmdb_id, added_at)\n         VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b2643eecb76f15e80941e228db1ba47d90b32e1584c627fbf48c291fb62f6c7d"
+}

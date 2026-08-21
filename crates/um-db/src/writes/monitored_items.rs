@@ -46,3 +46,90 @@ pub async fn mark_download_completed(
     .await?;
     Ok(result.rows_affected() > 0)
 }
+
+/// The profile a new item gets when the caller names none. The 1080p profile, not `Any` — the same
+/// constant the TS calls `DEFAULT_QUALITY_PROFILE_ID`.
+pub const DEFAULT_QUALITY_PROFILE_ID: i64 = 2;
+
+/// What a caller wants monitored. Only the fields the automation's own callers set; the admin
+/// paths that fill in the rest are Phase 4's problem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewItem<'a> {
+    /// `movie` or `tv`.
+    pub media_type: &'a str,
+    pub title: &'a str,
+    pub tmdb_id: Option<i64>,
+    pub year: Option<i64>,
+    pub quality_profile_id: i64,
+    /// Precomputed by the caller with `um_rank::compute_scope_key`, which owns that shape.
+    pub scope_type: &'a str,
+    pub scope_key: &'a str,
+}
+
+/// Whether a create found the item or made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Created {
+    /// This call inserted the row.
+    New(i64),
+    /// A row for this `(tmdb_id, type, scope_key)` already existed; here it is.
+    Existing(i64),
+}
+
+impl Created {
+    pub fn id(self) -> i64 {
+        match self {
+            Created::New(id) | Created::Existing(id) => id,
+        }
+    }
+
+    pub fn is_new(self) -> bool {
+        matches!(self, Created::New(_))
+    }
+}
+
+/// Fetch-or-create, resolved by the database rather than by looking first.
+///
+/// `UNIQUE(tmdb_id, type, scope_key)` turns a duplicate into a no-op, and the existing row is
+/// returned, so every caller that wants the same thing monitored ends up pointing at one item.
+/// Checking first and inserting after is the version of this that spawns duplicate rows under
+/// concurrency, and then splits an item's status transitions and grab results across them.
+///
+/// A new item always starts `monitored = 1, status = 'wanted'`, which is what makes the next grab
+/// tick pick it up.
+pub async fn create(pool: &SqlitePool, item: &NewItem<'_>, now: i64) -> Result<Created> {
+    let inserted = sqlx::query_scalar!(
+        r#"
+        INSERT INTO monitored_items
+            (type, title, tmdb_id, year, quality_profile_id, root_path, monitored, status,
+             scope_type, scope_key, language, audio_mode, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, '', 1, 'wanted', ?, ?, 'any', 'any', ?, ?)
+        ON CONFLICT(tmdb_id, type, scope_key) DO NOTHING
+        RETURNING id AS "id!: i64"
+        "#,
+        item.media_type,
+        item.title,
+        item.tmdb_id,
+        item.year,
+        item.quality_profile_id,
+        item.scope_type,
+        item.scope_key,
+        now,
+        now
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(id) = inserted {
+        return Ok(Created::New(id));
+    }
+
+    let existing = sqlx::query_scalar!(
+        r#"SELECT id AS "id!: i64" FROM monitored_items WHERE tmdb_id = ? AND type = ? AND scope_key = ?"#,
+        item.tmdb_id,
+        item.media_type,
+        item.scope_key
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(Created::Existing(existing))
+}

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\" FROM monitored_items WHERE tmdb_id = ? AND type = ? AND scope_key = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "befc6a3ffe9df4b01bd6fd06fc8785b0e5a139756dfd954a838f9e32e20d8479"
+}

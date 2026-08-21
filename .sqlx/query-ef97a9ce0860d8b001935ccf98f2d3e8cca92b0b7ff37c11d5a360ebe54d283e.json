@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE monitored_collections\n         SET last_sync_at = ?, last_error = NULL, added_count = added_count + ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ef97a9ce0860d8b001935ccf98f2d3e8cca92b0b7ff37c11d5a360ebe54d283e"
+}

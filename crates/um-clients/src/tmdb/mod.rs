@@ -108,6 +108,28 @@ pub struct TvShow {
     pub external_ids: Option<ExternalIds>,
 }
 
+/// One film in a collection, as `/collection/{id}` lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollectionPart {
+    pub id: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+}
+
+/// A TMDB collection — a franchise, and the films in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Collection {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub parts: Vec<CollectionPart>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Genre {
     pub id: i64,
@@ -258,6 +280,16 @@ impl TmdbClient {
             "/tv/{tmdb_id}?language=en-US&append_to_response=external_ids"
         ))
         .await
+    }
+
+    /// Every film in a collection.
+    ///
+    /// An error rather than `None` on failure, unlike the TS wrapper: the caller records the reason
+    /// on the collection row, and "TMDB was down" and "this collection was deleted" call for
+    /// different things being written there.
+    pub async fn collection(&self, collection_id: i64) -> Result<Collection> {
+        self.get(&format!("/collection/{collection_id}?language=en-US"))
+            .await
     }
 
     /// Episode numbers in a season, specials and malformed entries dropped.

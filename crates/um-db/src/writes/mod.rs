@@ -4,6 +4,7 @@
 //! These are the exceptions Phase 2 needs, and each one is written so that losing a race is an
 //! ordinary answer rather than an error.
 
+pub mod collections;
 pub mod grab_blocklist;
 pub mod grab_history;
 pub mod job_runs;

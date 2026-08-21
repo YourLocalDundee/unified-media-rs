@@ -23,4 +23,6 @@ async-trait.workspace = true
 [dev-dependencies]
 sqlx.workspace = true
 tempfile.workspace = true
+wiremock.workspace = true
+reqwest.workspace = true
 um-db = { workspace = true, features = ["testing"] }
