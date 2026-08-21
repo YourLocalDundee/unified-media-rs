@@ -28,6 +28,7 @@ pub mod infohash;
 pub mod rank;
 pub mod registry;
 pub mod seam;
+pub mod service;
 pub mod torznab;
 pub mod types;
 
@@ -37,6 +38,7 @@ pub use error::{IndexerError, Result};
 pub use rank::QualityRanker;
 pub use registry::{timeout_for_search_type, ClientRegistry};
 pub use seam::{ReleaseRanker, SeederRanker};
+pub use service::{IndexerService, Ranking, ServiceError};
 pub use torznab::TorznabClient;
 pub use types::{
     blank_indexer, HealthStatus, IndexerCategory, IndexerHealth, SearchParams, SearchResult,

@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use um_clients::download::UmtClient;
+use um_clients::indexer::IndexerService;
 use um_clients::notify::{Notifier, NotifyChannels};
 use um_clients::tmdb::TmdbClient;
 use um_clients::trakt::TraktClient;
@@ -24,6 +25,9 @@ pub const DEFAULT_ADDR: &str = "0.0.0.0:8082";
 
 /// Where the download client leaves finished content, as this container sees it.
 const DEFAULT_DOWNLOADS_COMPLETE: &str = "/srv/media/downloads/complete";
+
+/// The um-indexer service inside the compose network.
+const DEFAULT_INDEXER_URL: &str = "http://um-indexer:8081";
 
 fn env(key: &str) -> Option<String> {
     std::env::var(key)
@@ -38,6 +42,10 @@ pub struct Config {
     pub roots: MediaRoots,
     pub downloads_complete: std::path::PathBuf,
     pub http: reqwest::Client,
+    /// Where searches go. Always present: an unset `UM_INDEXER_URL` means the compose default,
+    /// not "no searching" — a grab loop with nowhere to search is a deployment mistake worth
+    /// seeing in the logs as failed searches rather than as a silently missing job.
+    pub indexer: IndexerService,
     /// `None` when no download client is configured, which leaves every job that needs one
     /// unregistered.
     pub umt: Option<UmtClient>,
@@ -65,6 +73,11 @@ impl Config {
             .filter(|id| !id.is_empty())
             .map(|id| TraktClient::new(id, http.clone()));
 
+        let indexer = IndexerService::new(
+            env("UM_INDEXER_URL").unwrap_or_else(|| DEFAULT_INDEXER_URL.to_string()),
+            http.clone(),
+        );
+
         Ok(Self {
             addr: env("UM_AUTOMATION_ADDR").unwrap_or_else(|| DEFAULT_ADDR.to_string()),
             roots: MediaRoots::from_env(),
@@ -72,6 +85,7 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_DOWNLOADS_COMPLETE.to_string())
                 .into(),
             http,
+            indexer,
             umt,
             tmdb,
             trakt,

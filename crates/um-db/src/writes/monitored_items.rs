@@ -133,3 +133,55 @@ pub async fn create(pool: &SqlitePool, item: &NewItem<'_>, now: i64) -> Result<C
     .await?;
     Ok(Created::Existing(existing))
 }
+
+/// Claim an item for grabbing, atomically.
+///
+/// The claim is the whole double-grab guard: the row moves from `wanted` to `grabbing` in one
+/// statement, so of two callers that both saw it wanted, exactly one gets `true` and the other
+/// stops. Checking the status and then updating it is the version of this that grabs twice.
+pub async fn claim_for_grab(pool: &SqlitePool, id: i64, now: i64) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE monitored_items SET status = 'grabbing', updated_at = ? WHERE id = ? AND status = 'wanted'",
+        now,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Hand a claim back, so the next tick tries the item again.
+///
+/// Guarded on the row still being `grabbing`: an item that has moved on since — grabbed by the
+/// caller, or edited by an admin — must not be dragged back to `wanted` by a late release.
+pub async fn release_grab_claim(pool: &SqlitePool, id: i64, now: i64) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE monitored_items SET status = 'wanted', updated_at = ? WHERE id = ? AND status = 'grabbing'",
+        now,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Return every claim older than `max_age_ms` to `wanted`, and say how many there were.
+///
+/// A claim is held across a search and a download-client add — seconds. Anything still holding one
+/// after fifteen minutes belongs to a process that died mid-grab, and without this it would sit at
+/// `grabbing` forever: the grab loop only looks at `wanted`, so nothing would ever retry it.
+pub async fn release_stale_grab_claims(
+    pool: &SqlitePool,
+    now: i64,
+    max_age_ms: i64,
+) -> Result<u64> {
+    let cutoff = now - max_age_ms;
+    let result = sqlx::query!(
+        "UPDATE monitored_items SET status = 'wanted', updated_at = ? WHERE status = 'grabbing' AND updated_at < ?",
+        now,
+        cutoff
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}

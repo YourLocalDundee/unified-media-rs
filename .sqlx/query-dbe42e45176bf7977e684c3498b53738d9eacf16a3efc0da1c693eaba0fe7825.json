@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE monitored_items SET status = 'wanted', updated_at = ? WHERE status = 'grabbing' AND updated_at < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "dbe42e45176bf7977e684c3498b53738d9eacf16a3efc0da1c693eaba0fe7825"
+}

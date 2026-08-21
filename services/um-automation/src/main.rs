@@ -21,8 +21,8 @@ use um_automation::config::{Config, DEFAULT_ADDR};
 use um_automation::notify::Configured;
 use um_automation::scan::Deferred;
 use um_automation::{
-    auto_delete, availability, collections, import, import_lists, reap, upgrade, Importer, Job,
-    JobHistory, Outcome, Schedule, Scheduler,
+    auto_delete, availability, collections, grab, import, import_lists, reap, upgrade, Importer,
+    Job, JobHistory, Outcome, Schedule, Scheduler,
 };
 
 fn now_ms() -> i64 {
@@ -123,6 +123,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         roots,
         downloads_complete,
         http,
+        indexer,
         umt,
         tmdb,
         trakt,
@@ -130,6 +131,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
     } = config;
 
     let umt = umt.map(Arc::new);
+    let indexer = Arc::new(indexer);
     let tmdb = tmdb.map(Arc::new);
     let trakt = trakt.map(Arc::new);
     let roots = Arc::new(roots);
@@ -137,6 +139,16 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
 
     match &umt {
         Some(client) => {
+            // Every five minutes: find a release for everything that wants one. First in the list
+            // because everything else in the pipeline is downstream of a grab.
+            let (pool_, client_, indexer_) =
+                (pool.clone(), Arc::clone(client), Arc::clone(&indexer));
+            scheduler.register(Job::new("grab", Schedule::every_minutes(5), move || {
+                let (pool, client, indexer) =
+                    (pool_.clone(), Arc::clone(&client_), Arc::clone(&indexer_));
+                async move { grab::run(&pool, &indexer, client.as_ref(), now_ms()).await }
+            }));
+
             // Every two minutes: move what has finished into the library, then close out any
             // upgrade whose replacement has landed. In that order, because the second is what
             // notices the first.
@@ -199,7 +211,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
             ));
         }
         None => tracing::warn!(
-            "UMT_URL is not set; the import, reaper and availability jobs are not registered"
+            "UMT_URL is not set; the grab, import, reaper and availability jobs are not registered"
         ),
     }
 
@@ -270,8 +282,8 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         ));
     }
 
-    // Not registered yet: the grab loop and the upgrade *scan*. Both need to search the indexers,
-    // and this service has no transport to um-indexer. Their decisions are ported and tested —
-    // um_automation::decide and um_automation::upgrade::plan — and what is missing is the call.
+    // Not registered yet: the upgrade *scan*. Its decision is ported and tested
+    // (um_automation::upgrade::plan), and what it still needs is the commit half of the grab loop —
+    // the same search, then a pending_upgrades row alongside the grab.
     tracing::info!(jobs = ?scheduler.job_names(), "registered");
 }

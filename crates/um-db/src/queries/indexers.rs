@@ -93,3 +93,75 @@ pub async fn count_enabled(pool: &SqlitePool) -> Result<i64> {
             .await?;
     Ok(n)
 }
+
+/// An indexer's daily grab allowance and how much of it is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GrabAllowance {
+    pub limit_per_day: i64,
+    pub used_today: i64,
+}
+
+impl GrabAllowance {
+    /// A limit of 0 means no limit, which is the default and the common case.
+    pub fn has_room(&self) -> bool {
+        self.limit_per_day == 0 || self.used_today < self.limit_per_day
+    }
+}
+
+/// Every indexer's name, id and daily grab allowance, for deciding which results are grabbable.
+///
+/// Read in one query rather than per candidate: a search returns hundreds of results across a
+/// couple of dozen indexers, and the alternative is a query per result.
+pub async fn grab_allowances(pool: &SqlitePool) -> Result<Vec<(i64, String, GrabAllowance)>> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT
+            id                         AS "id!: i64",
+            name                       AS "name!: String",
+            rate_limit_grabs_per_day   AS "limit_per_day!: i64",
+            daily_grab_count           AS "used_today!: i64"
+        FROM indexers
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.id,
+                row.name,
+                GrabAllowance {
+                    limit_per_day: row.limit_per_day,
+                    used_today: row.used_today,
+                },
+            )
+        })
+        .collect())
+}
+
+/// Which indexers have a stale daily-stats date and need their counters rolled over.
+pub async fn stale_daily_stats(pool: &SqlitePool, today: &str) -> Result<Vec<i64>> {
+    let rows = sqlx::query_scalar!(
+        r#"SELECT id AS "id!: i64" FROM indexers WHERE daily_stats_date <> ?"#,
+        today
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// An indexer's id from the name a search result carries.
+///
+/// Results identify their source by name because that is what the Torznab contract exposes; the
+/// counters are keyed by id. `None` for an indexer that has been renamed or deleted since the
+/// search, which costs one uncounted grab rather than a failure.
+pub async fn id_by_name(pool: &SqlitePool, name: &str) -> Result<Option<i64>> {
+    let id = sqlx::query_scalar!(
+        r#"SELECT id AS "id!: i64" FROM indexers WHERE name = ?"#,
+        name
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(id)
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT release_guid AS \"release_guid!: String\", first_seen_at AS \"first_seen_at!: i64\"\n        FROM release_seen_timestamps\n        WHERE monitored_item_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "release_guid!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "first_seen_at!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "2a2b935a0d55dcebd7601cbfa94c60e63fbaf23705f7677569bc2863a0524b4f"
+}

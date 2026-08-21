@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id                         AS \"id!: i64\",\n            name                       AS \"name!: String\",\n            rate_limit_grabs_per_day   AS \"limit_per_day!: i64\",\n            daily_grab_count           AS \"used_today!: i64\"\n        FROM indexers\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "limit_per_day!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "used_today!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3a7ff8c40d8d9835a51d3d975531109a0f935f6a2f8a4148b908bcb4b0ffe7f3"
+}

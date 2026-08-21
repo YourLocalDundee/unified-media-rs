@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE indexers SET daily_grab_count = daily_grab_count + 1 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c18d9f1892fbc748de5943c56b99a8551ab72656e22f26894750ab09bff1339a"
+}

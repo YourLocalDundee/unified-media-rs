@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO release_seen_timestamps (monitored_item_id, release_guid, first_seen_at)\n             VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "8df6764b944255ce028ded48d269d66623279cdf320dc7653647a0ecc525b490"
+}
