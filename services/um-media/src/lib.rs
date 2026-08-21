@@ -6,16 +6,22 @@
 //! [`transcode`] turns that into one of four tiers and the ffmpeg command line the tier implies.
 //!
 //! Both are pure, which is the same split the automation phase used: a decision that can be
-//! checked as a table of codec combinations, and process management wrapped around it. The
-//! process management is Phase 3.2 and is not here yet.
+//! checked as a table of codec combinations, and the process management wrapped around it.
+//! [`session`] is that wrapper — Phase 3.2 — and it owns the ffmpeg children, the cap on how many
+//! run at once, and the segment cache they write into.
 
 pub mod codecs;
+pub mod session;
 pub mod transcode;
 
 pub use codecs::{
     is_audio_direct_playable, is_image_subtitle_codec, language_matches, normalize_lang,
     select_audio_track, select_preferred_audio_rel, select_preferred_subtitle_index,
     AudioTrackInfo, ProbeStream, SubTrackInfo,
+};
+pub use session::{
+    evict_lru, plan_eviction, CacheEntry, SessionKey, TranscodeConfig, TranscodeError,
+    TranscodeRegistry,
 };
 pub use transcode::{
     build_args, cache_dir, choose_tier, segment_path, FfmpegConfig, HwAccelMode, TranscodeRequest,

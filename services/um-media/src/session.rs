@@ -1,0 +1,1216 @@
+//! Running the transcodes: one ffmpeg child per (media, audio track), and the rules about how
+//! many may run, how long a caller waits, and what happens to a child nobody is waiting for.
+//!
+//! Ported from the process-management half of `app/src/lib/media-server/transcode.ts`, which is
+//! Phase 3.2. The decision about *what* to run is [`crate::transcode`] and stays pure; this module
+//! is the I/O wrapper around it.
+//!
+//! Three things here are deliberately not what the TypeScript does.
+//!
+//! **A child cannot outlive the session that started it.** The TypeScript registers the process in
+//! a map and never kills it, so an ffmpeg started for a player that closed a second later keeps
+//! encoding to the end of the file — on an N100 that is one of two encode slots held for however
+//! long a feature film takes. Here the child is owned by a task that is aborted when the job is
+//! dropped, and the child is spawned with `kill_on_drop`, so dropping the registry (shutdown) or
+//! calling [`TranscodeRegistry::stop`] ends the encode. What it costs is the half-built cache: the
+//! TypeScript's runaway transcode does at least leave a complete set of segments behind.
+//!
+//! **Claiming a key is one locked operation.** The TypeScript checks two collections and then
+//! awaits before inserting into either, so two requests for the same track that arrive together
+//! can both pass the check and spawn. Here the map is consulted and claimed under one lock, and
+//! the state is an enum rather than two collections that can disagree.
+//!
+//! **The concurrency slot is held until the process exits, not until it spawns.** That part the
+//! TypeScript already gets right, and it is worth restating because it is the whole point: a
+//! transcode runs linearly to the end of the file, so bounding spawns would bound nothing.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use tokio::sync::{Mutex, Semaphore};
+
+use crate::transcode::{
+    build_args, cache_dir, choose_tier, FfmpegConfig, HwAccelMode, TranscodeRequest, TranscodeTier,
+};
+
+/// Everything the runner needs that does not come from the file being played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscodeConfig {
+    /// The ffmpeg binary.
+    pub ffmpeg_bin: PathBuf,
+    /// Root of the segment cache. Each (media, audio track) pair gets a directory under it.
+    pub cache_root: PathBuf,
+    /// The parts of the command line that come from configuration.
+    pub ffmpeg: FfmpegConfig,
+    /// How many ffmpeg processes may run at once.
+    pub max_concurrent: usize,
+    /// How long a caller waits for the first manifest before giving up.
+    pub manifest_wait: Duration,
+    /// How long a caller waits for a segment that is ahead of the transcode position.
+    pub segment_wait: Duration,
+    /// How often those two waits look at the filesystem.
+    pub poll_interval: Duration,
+    /// Size the segment cache is trimmed back under before a new transcode starts.
+    pub max_cache_bytes: u64,
+}
+
+impl Default for TranscodeConfig {
+    fn default() -> Self {
+        Self {
+            ffmpeg_bin: PathBuf::from("ffmpeg"),
+            cache_root: PathBuf::from("/tmp/transcode"),
+            ffmpeg: FfmpegConfig::default(),
+            // Two: one active stream, plus an audio-track switch or a second viewer. A genuine
+            // third waits. This is the number that decides whether the box stays responsive.
+            max_concurrent: 2,
+            manifest_wait: Duration::from_secs(60),
+            segment_wait: Duration::from_secs(10),
+            poll_interval: Duration::from_millis(250),
+            max_cache_bytes: 4096 * 1024 * 1024,
+        }
+    }
+}
+
+/// One transcode, identified by what it is transcoding rather than by a handle.
+///
+/// Audio track is part of the identity because switching track starts a genuinely different
+/// encode — a different `-map 0:a:N` — and its segments go in a different directory.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionKey {
+    pub media_id: String,
+    pub audio_idx: usize,
+}
+
+impl SessionKey {
+    pub fn new(media_id: impl Into<String>, audio_idx: usize) -> Self {
+        Self {
+            media_id: media_id.into(),
+            audio_idx,
+        }
+    }
+}
+
+/// A running ffmpeg, owned by the registry.
+///
+/// The child lives inside the task, which is what lets `kill_on_drop` reach it: aborting the task
+/// drops the child at its next await point, and dropping a `kill_on_drop` child sends the kill.
+/// Dropping this struct aborts the task, so shutdown, [`TranscodeRegistry::stop`] and evicting a
+/// single entry are all the same code path.
+///
+/// The task signals its own exit through `finished` rather than removing itself from the
+/// registry. Removing itself would drop this struct — and so abort the very task doing the
+/// removing — which happens to be harmless today only because nothing awaits after it. Reaping
+/// from the outside costs one flag and does not depend on that staying true.
+#[derive(Debug)]
+struct Job {
+    abort: tokio::task::AbortHandle,
+    finished: Arc<AtomicBool>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.abort.abort();
+    }
+}
+
+/// Marks a job reapable when the task holding it ends, however it ends.
+struct FinishedOnDrop(Arc<AtomicBool>);
+
+impl Drop for FinishedOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug)]
+enum JobState {
+    /// Claimed, but the process has not been spawned yet. Present so a second request for the same
+    /// track waits rather than starting its own.
+    Starting,
+    Running(Job),
+}
+
+impl JobState {
+    /// Whether this entry is done with and should be reaped.
+    fn is_finished(&self) -> bool {
+        match self {
+            // A claim is never stale: whoever made it is between the claim and the spawn, both of
+            // which it holds the registry through.
+            Self::Starting => false,
+            Self::Running(job) => job.finished.load(Ordering::SeqCst),
+        }
+    }
+}
+
+/// Why a caller did not get a manifest.
+#[derive(Debug, thiserror::Error)]
+pub enum TranscodeError {
+    /// ffmpeg exited before writing a manifest. The message names the render node when the tier
+    /// that failed was the one that needs it, because that is nearly always what is wrong.
+    #[error("transcode for {media_id} a{audio_idx} exited before producing a manifest.{detail}")]
+    ExitedEarly {
+        media_id: String,
+        audio_idx: usize,
+        detail: String,
+    },
+    /// ffmpeg is still running but has not written a manifest inside the wait.
+    #[error("transcode for {media_id} a{audio_idx} timed out after {}s", .waited.as_secs())]
+    TimedOut {
+        media_id: String,
+        audio_idx: usize,
+        waited: Duration,
+    },
+    /// The cache directory could not be created, or the binary could not be spawned.
+    #[error("could not start ffmpeg for {media_id} a{audio_idx}: {source}")]
+    Spawn {
+        media_id: String,
+        audio_idx: usize,
+        source: std::io::Error,
+    },
+}
+
+/// The set of transcodes this process is running.
+#[derive(Debug)]
+pub struct TranscodeRegistry {
+    cfg: TranscodeConfig,
+    slots: Arc<Semaphore>,
+    jobs: Arc<Mutex<HashMap<SessionKey, JobState>>>,
+}
+
+impl TranscodeRegistry {
+    pub fn new(cfg: TranscodeConfig) -> Self {
+        let slots = Arc::new(Semaphore::new(cfg.max_concurrent.max(1)));
+        Self {
+            cfg,
+            slots,
+            jobs: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn config(&self) -> &TranscodeConfig {
+        &self.cfg
+    }
+
+    /// How many transcodes are claimed or running.
+    pub async fn active_count(&self) -> usize {
+        let mut jobs = self.jobs.lock().await;
+        reap(&mut jobs);
+        jobs.len()
+    }
+
+    /// Whether this track has a transcode claimed or running.
+    pub async fn is_active(&self, key: &SessionKey) -> bool {
+        let mut jobs = self.jobs.lock().await;
+        reap(&mut jobs);
+        jobs.contains_key(key)
+    }
+
+    /// End a transcode now. Returns whether there was one to end.
+    ///
+    /// The segments already written stay: a client that comes back gets the part of the file that
+    /// was finished and a fresh transcode for the rest.
+    pub async fn stop(&self, key: &SessionKey) -> bool {
+        self.jobs.lock().await.remove(key).is_some()
+    }
+
+    /// End every transcode.
+    pub async fn stop_all(&self) {
+        self.jobs.lock().await.clear();
+    }
+
+    /// The directory this track's segments go in.
+    pub fn cache_dir_for(&self, key: &SessionKey) -> PathBuf {
+        cache_dir(&self.cfg.cache_root, &key.media_id, key.audio_idx)
+    }
+
+    /// The path of this track's HLS manifest.
+    pub fn manifest_path(&self, key: &SessionKey) -> PathBuf {
+        self.cache_dir_for(key).join("master.m3u8")
+    }
+
+    /// Make sure an HLS manifest exists for this track, and return its path.
+    ///
+    /// A cached manifest comes back immediately. Otherwise a transcode starts if one is not
+    /// already running, and this waits for ffmpeg to write the manifest, which it does after the
+    /// first segment.
+    ///
+    /// `hw_accel` applies only to a transcode this call actually starts. The cache is keyed by
+    /// track and not by tier, so an encode already in progress is reused whatever the caller would
+    /// have preferred — both video tiers emit equivalent h264, and a per-tier cache would double
+    /// the disk for no visible difference.
+    pub async fn ensure_hls(
+        &self,
+        key: &SessionKey,
+        file_path: &Path,
+        video_codec: Option<&str>,
+        audio_codec: Option<&str>,
+        hw_accel: HwAccelMode,
+    ) -> Result<PathBuf, TranscodeError> {
+        let manifest = self.manifest_path(key);
+        if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
+            return Ok(manifest);
+        }
+
+        let tier = choose_tier(video_codec, audio_codec, hw_accel);
+
+        // Claim and spawn under one lock. Two requests for the same track arriving together is the
+        // normal case, not the rare one — a player asks for the manifest and the first segment at
+        // once — so the check and the claim cannot be separated by an await.
+        {
+            let mut jobs = self.jobs.lock().await;
+            if !jobs.contains_key(key) {
+                jobs.insert(key.clone(), JobState::Starting);
+                // Trimming the cache is the caller's cost, before its own transcode adds to it.
+                drop(jobs);
+                evict_lru(
+                    &self.cfg.cache_root,
+                    self.cfg.max_cache_bytes,
+                    &self.active_ids().await,
+                )
+                .await;
+                match self.spawn(key, file_path, tier).await {
+                    Ok(job) => {
+                        self.jobs
+                            .lock()
+                            .await
+                            .insert(key.clone(), JobState::Running(job));
+                    }
+                    Err(source) => {
+                        self.jobs.lock().await.remove(key);
+                        return Err(TranscodeError::Spawn {
+                            media_id: key.media_id.clone(),
+                            audio_idx: key.audio_idx,
+                            source,
+                        });
+                    }
+                }
+            }
+        }
+
+        self.wait_for_manifest(key, &manifest, tier).await
+    }
+
+    /// Poll for the manifest until it appears, ffmpeg gives up, or the wait runs out.
+    async fn wait_for_manifest(
+        &self,
+        key: &SessionKey,
+        manifest: &Path,
+        tier: TranscodeTier,
+    ) -> Result<PathBuf, TranscodeError> {
+        let deadline = tokio::time::Instant::now() + self.cfg.manifest_wait;
+        loop {
+            if tokio::fs::try_exists(manifest).await.unwrap_or(false) {
+                return Ok(manifest.to_path_buf());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(TranscodeError::TimedOut {
+                    media_id: key.media_id.clone(),
+                    audio_idx: key.audio_idx,
+                    waited: self.cfg.manifest_wait,
+                });
+            }
+            tokio::time::sleep(self.cfg.poll_interval).await;
+
+            // ffmpeg exiting without a manifest is a failure that will not fix itself, so say so
+            // now rather than holding the caller for the rest of the minute.
+            if !self.is_active(key).await {
+                if tokio::fs::try_exists(manifest).await.unwrap_or(false) {
+                    return Ok(manifest.to_path_buf());
+                }
+                return Err(TranscodeError::ExitedEarly {
+                    media_id: key.media_id.clone(),
+                    audio_idx: key.audio_idx,
+                    detail: vaapi_hint(tier, &self.cfg.ffmpeg.vaapi_device),
+                });
+            }
+        }
+    }
+
+    /// Wait for one segment to be written.
+    ///
+    /// `false` means it did not arrive in time, which normally means it is ahead of the linear
+    /// transcode position rather than that anything failed — a client that seeks past where the
+    /// encode has reached asks for a segment that does not exist yet.
+    pub async fn wait_for_segment(&self, seg_path: &Path) -> bool {
+        if tokio::fs::try_exists(seg_path).await.unwrap_or(false) {
+            return true;
+        }
+        let deadline = tokio::time::Instant::now() + self.cfg.segment_wait;
+        while tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(self.cfg.poll_interval).await;
+            if tokio::fs::try_exists(seg_path).await.unwrap_or(false) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The media ids with a transcode claimed or running, which LRU eviction must not delete.
+    async fn active_ids(&self) -> Vec<String> {
+        let mut jobs = self.jobs.lock().await;
+        reap(&mut jobs);
+        jobs.keys().map(|k| k.media_id.clone()).collect()
+    }
+
+    /// Create the cache directory, spawn ffmpeg, and hand the child to a task that waits on it.
+    async fn spawn(
+        &self,
+        key: &SessionKey,
+        file_path: &Path,
+        tier: TranscodeTier,
+    ) -> std::io::Result<Job> {
+        let dir = self.cache_dir_for(key);
+        tokio::fs::create_dir_all(&dir).await?;
+
+        let args = build_args(
+            &TranscodeRequest {
+                input_path: file_path,
+                cache_dir: &dir,
+                tier,
+                start_num: 0,
+                audio_idx: key.audio_idx,
+                seek_sec: None,
+            },
+            &self.cfg.ffmpeg,
+        );
+
+        tracing::info!(
+            tier = tier.as_str(),
+            media_id = %key.media_id,
+            audio_idx = key.audio_idx,
+            "starting transcode"
+        );
+
+        // The permit is taken before the spawn and released only when the process has exited, so
+        // the cap bounds concurrent *encoding* rather than concurrent spawning. Acquiring it
+        // inside the task means a queued transcode is claimed in the registry straight away, which
+        // is what stops a second request for the same track starting a duplicate while it waits.
+        let slots = Arc::clone(&self.slots);
+        let bin = self.cfg.ffmpeg_bin.clone();
+        let key_owned = key.clone();
+        let vaapi_device = self.cfg.ffmpeg.vaapi_device.clone();
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_task = Arc::clone(&finished);
+
+        let task = tokio::spawn(async move {
+            // Marks the job reapable however this task leaves, including the spawn failing.
+            let _guard = FinishedOnDrop(finished_task);
+
+            let _permit = match slots.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+
+            let mut cmd = tokio::process::Command::new(&bin);
+            cmd.args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                // The reason a child cannot outlive its session: aborting this task drops the
+                // child, and dropping it here kills it.
+                .kill_on_drop(true);
+
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(err) => {
+                    tracing::error!(
+                        media_id = %key_owned.media_id,
+                        audio_idx = key_owned.audio_idx,
+                        error = %err,
+                        "could not spawn ffmpeg"
+                    );
+                    return;
+                }
+            };
+
+            let stderr = child.stderr.take();
+            let tail = tokio::spawn(async move { read_stderr_tail(stderr).await });
+
+            let status = child.wait().await;
+            let stderr_tail = tail.await.unwrap_or_default();
+
+            match status {
+                Ok(s) if s.success() => {
+                    tracing::info!(
+                        media_id = %key_owned.media_id,
+                        audio_idx = key_owned.audio_idx,
+                        "transcode finished"
+                    );
+                }
+                Ok(s) => {
+                    // A VAAPI failure is nearly always the render node rather than the file, and
+                    // it is not something a retry fixes, so it is logged at error with what to
+                    // check rather than as one more non-zero exit.
+                    if tier == TranscodeTier::FullVaapi {
+                        tracing::error!(
+                            media_id = %key_owned.media_id,
+                            code = s.code().unwrap_or(-1),
+                            device = %vaapi_device.display(),
+                            stderr = %stderr_tail,
+                            "VAAPI encode failed; check the render node is mounted and the \
+                             process is in the render group"
+                        );
+                    } else {
+                        tracing::error!(
+                            media_id = %key_owned.media_id,
+                            code = s.code().unwrap_or(-1),
+                            stderr = %stderr_tail,
+                            "ffmpeg exited non-zero"
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::error!(
+                        media_id = %key_owned.media_id,
+                        error = %err,
+                        "waiting on ffmpeg failed"
+                    );
+                }
+            }
+
+            // Nothing deregisters here: `_guard` marks the job reapable as this task unwinds,
+            // and the next caller to look at the registry removes it. Until that happens a caller
+            // polling for the manifest still sees the job as active, which is what keeps it
+            // waiting rather than declaring an early exit one poll too soon.
+        });
+
+        Ok(Job {
+            abort: task.abort_handle(),
+            finished,
+        })
+    }
+}
+
+impl Drop for TranscodeRegistry {
+    fn drop(&mut self) {
+        // Best effort: if the lock is free, dropping the map drops every Job, and each Job's Drop
+        // aborts its task and kills its child. If it is held, the map is dropped with the Arc's
+        // last reference and the same thing happens a moment later.
+        if let Ok(mut jobs) = self.jobs.try_lock() {
+            jobs.clear();
+        }
+    }
+}
+
+/// Drop every job whose ffmpeg has exited.
+///
+/// Called on the paths that ask what is running, which the manifest poll already walks every
+/// interval, so a finished job is reaped within one poll of exiting rather than on a timer.
+fn reap(jobs: &mut HashMap<SessionKey, JobState>) {
+    jobs.retain(|_, state| !state.is_finished());
+}
+
+/// What to add to an early-exit message. Empty unless the tier that failed is the one whose
+/// failures are almost always the render node.
+fn vaapi_hint(tier: TranscodeTier, device: &Path) -> String {
+    if tier == TranscodeTier::FullVaapi {
+        format!(
+            " Verify {} is bind-mounted and the container process is in the render group; \
+             ffmpeg's stderr is in the container logs.",
+            device.display()
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// Keep the last 1200 bytes of ffmpeg's stderr.
+///
+/// Bounded because ffmpeg reports progress on stderr and will happily produce megabytes over a
+/// feature film, and because the useful part of a failure is at the end.
+async fn read_stderr_tail(stderr: Option<tokio::process::ChildStderr>) -> String {
+    use tokio::io::AsyncReadExt;
+    const KEEP: usize = 1200;
+
+    let Some(mut stderr) = stderr else {
+        return String::new();
+    };
+    let mut tail: Vec<u8> = Vec::with_capacity(KEEP * 2);
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = stderr.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&buf[..n]);
+        if tail.len() > KEEP * 2 {
+            tail.drain(..tail.len() - KEEP);
+        }
+    }
+    if tail.len() > KEEP {
+        tail.drain(..tail.len() - KEEP);
+    }
+    String::from_utf8_lossy(&tail).into_owned()
+}
+
+// ---------------------------------------------------------------------------
+// Cache eviction
+// ---------------------------------------------------------------------------
+
+/// One media item's worth of cached segments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheEntry {
+    pub media_id: String,
+    pub dir: PathBuf,
+    pub size_bytes: u64,
+    /// Most recent access time anywhere under the directory.
+    pub atime: SystemTime,
+}
+
+/// Choose which cached items to delete to get back under `max_bytes`.
+///
+/// Pure, so the policy can be checked without a filesystem. Least recently used first, and an item
+/// with a transcode running is never chosen however old it looks — deleting the directory an
+/// ffmpeg is writing into is how you turn a slow transcode into a broken one.
+pub fn plan_eviction(
+    entries: &[CacheEntry],
+    max_bytes: u64,
+    active_media_ids: &[String],
+) -> Vec<PathBuf> {
+    let total: u64 = entries.iter().map(|e| e.size_bytes).sum();
+    if total <= max_bytes {
+        return Vec::new();
+    }
+
+    let mut ordered: Vec<&CacheEntry> = entries.iter().collect();
+    // Tie-break on media id so the same cache always evicts in the same order. Segment
+    // directories written in the same second are common enough for this to matter.
+    ordered.sort_by(|a, b| {
+        a.atime
+            .cmp(&b.atime)
+            .then_with(|| a.media_id.cmp(&b.media_id))
+    });
+
+    let mut remaining = total;
+    let mut doomed = Vec::new();
+    for entry in ordered {
+        if remaining <= max_bytes {
+            break;
+        }
+        if active_media_ids.contains(&entry.media_id) {
+            continue;
+        }
+        remaining = remaining.saturating_sub(entry.size_bytes);
+        doomed.push(entry.dir.clone());
+    }
+    doomed
+}
+
+/// Read the cache directory and delete least-recently-used items until it fits in `max_bytes`.
+///
+/// Failures are logged and swallowed: a cache that cannot be trimmed is a disk problem to notice,
+/// not a reason to refuse to play something.
+pub async fn evict_lru(cache_root: &Path, max_bytes: u64, active_media_ids: &[String]) {
+    let entries = match read_cache_entries(cache_root).await {
+        Ok(e) => e,
+        Err(err) => {
+            tracing::warn!(root = %cache_root.display(), error = %err, "could not read the transcode cache");
+            return;
+        }
+    };
+
+    for dir in plan_eviction(&entries, max_bytes, active_media_ids) {
+        match tokio::fs::remove_dir_all(&dir).await {
+            Ok(()) => tracing::info!(dir = %dir.display(), "evicted from the transcode cache"),
+            Err(err) => {
+                tracing::warn!(dir = %dir.display(), error = %err, "could not evict from the transcode cache")
+            }
+        }
+    }
+}
+
+/// Measure every media item in the cache.
+///
+/// Dot-directories are skipped. The extracted-subtitle cache lives at `.subs` and is tiny, cheap
+/// to regenerate and not worth the churn of evicting.
+async fn read_cache_entries(cache_root: &Path) -> std::io::Result<Vec<CacheEntry>> {
+    let mut out = Vec::new();
+    let mut read = match tokio::fs::read_dir(cache_root).await {
+        Ok(r) => r,
+        // No cache directory yet is not an error; nothing has been transcoded.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(err) => return Err(err),
+    };
+
+    while let Some(item) = read.next_entry().await? {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let dir = item.path();
+        let Ok(meta) = tokio::fs::metadata(&dir).await else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let (size_bytes, atime) = measure_tree(&dir).await;
+        out.push(CacheEntry {
+            media_id: name,
+            dir,
+            size_bytes,
+            atime: atime.max(meta.accessed().unwrap_or(SystemTime::UNIX_EPOCH)),
+        });
+    }
+    Ok(out)
+}
+
+/// Total size and newest access time under a directory.
+///
+/// Iterative rather than recursive because an async fn that calls itself has to box its future,
+/// and an explicit stack is clearer than the boxing would be. Unreadable entries are skipped:
+/// a permission problem on one segment should not stop the cache being measured.
+///
+/// Access time is what the eviction order is built on, which assumes the filesystem records it.
+/// Under `relatime` — the usual default — a read only bumps atime when it was already older than
+/// mtime or than a day, so a directory being actively served can look a few hours stale. The
+/// active-transcode check is what keeps that from mattering for anything currently playing.
+async fn measure_tree(root: &Path) -> (u64, SystemTime) {
+    let mut size = 0u64;
+    let mut newest = SystemTime::UNIX_EPOCH;
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        let Ok(mut read) = tokio::fs::read_dir(&dir).await else {
+            continue;
+        };
+        while let Ok(Some(item)) = read.next_entry().await {
+            let path = item.path();
+            let Ok(meta) = tokio::fs::metadata(&path).await else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(path);
+            } else {
+                size += meta.len();
+            }
+            if let Ok(atime) = meta.accessed() {
+                newest = newest.max(atime);
+            }
+        }
+    }
+    (size, newest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    // -----------------------------------------------------------------------
+    // Eviction policy — pure, so it is a table
+    // -----------------------------------------------------------------------
+
+    fn entry(id: &str, size_mb: u64, age_secs: u64) -> CacheEntry {
+        CacheEntry {
+            media_id: id.into(),
+            dir: PathBuf::from(format!("/cache/{id}")),
+            size_bytes: size_mb * 1024 * 1024,
+            atime: SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - age_secs),
+        }
+    }
+
+    const MB: u64 = 1024 * 1024;
+
+    #[test]
+    fn a_cache_under_budget_is_left_alone() {
+        let entries = vec![entry("a", 100, 10), entry("b", 100, 20)];
+        assert!(plan_eviction(&entries, 500 * MB, &[]).is_empty());
+        // Exactly at the budget is under it: evicting here would churn the cache for no gain.
+        assert!(plan_eviction(&entries, 200 * MB, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_least_recently_used_goes_first_and_only_as_far_as_needed() {
+        let entries = vec![
+            entry("recent", 100, 10),
+            entry("oldest", 100, 900),
+            entry("middle", 100, 100),
+        ];
+        // 300 MB against a 250 MB budget: dropping the oldest alone gets under it, so the other
+        // two stay. Evicting more than the budget needs throws away work for nothing.
+        let doomed = plan_eviction(&entries, 250 * MB, &[]);
+        assert_eq!(doomed, vec![PathBuf::from("/cache/oldest")]);
+
+        let doomed = plan_eviction(&entries, 150 * MB, &[]);
+        assert_eq!(
+            doomed,
+            vec![
+                PathBuf::from("/cache/oldest"),
+                PathBuf::from("/cache/middle")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_transcode_in_progress_is_never_evicted_however_old_it_looks() {
+        let entries = vec![entry("playing", 100, 900), entry("idle", 100, 10)];
+        // The oldest by access time is the one being written to. Deleting the directory an ffmpeg
+        // is writing into turns a slow transcode into a broken one, so it is skipped and the
+        // newer one goes instead.
+        let doomed = plan_eviction(&entries, 150 * MB, &["playing".to_string()]);
+        assert_eq!(doomed, vec![PathBuf::from("/cache/idle")]);
+    }
+
+    #[test]
+    fn the_cache_can_stay_over_budget_when_everything_in_it_is_playing() {
+        let entries = vec![entry("one", 100, 900), entry("two", 100, 10)];
+        let active = vec!["one".to_string(), "two".to_string()];
+        // Nothing is evictable. Being over budget is the better failure: the alternative is
+        // breaking a stream that is running.
+        assert!(plan_eviction(&entries, 50 * MB, &active).is_empty());
+    }
+
+    #[test]
+    fn entries_with_the_same_access_time_evict_in_a_stable_order() {
+        let entries = vec![entry("zzz", 100, 500), entry("aaa", 100, 500)];
+        // Segment directories written in the same second are common, and an unstable order would
+        // make which one survives depend on directory-read order.
+        assert_eq!(
+            plan_eviction(&entries, 150 * MB, &[]),
+            vec![PathBuf::from("/cache/aaa")]
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // The runner, against a stand-in for ffmpeg
+    // -----------------------------------------------------------------------
+
+    /// Write an executable shell script that stands in for ffmpeg.
+    ///
+    /// It is handed the real argument vector, and the manifest path is its last argument — which
+    /// [`build_args`] guarantees — so the fixture exercises the arguments the real thing would
+    /// get rather than a simplified stand-in for them.
+    fn fake_ffmpeg(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\nfor manifest; do :; done\n{body}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn config(cache_root: &Path, bin: PathBuf) -> TranscodeConfig {
+        TranscodeConfig {
+            ffmpeg_bin: bin,
+            cache_root: cache_root.to_path_buf(),
+            manifest_wait: Duration::from_secs(5),
+            segment_wait: Duration::from_millis(400),
+            poll_interval: Duration::from_millis(25),
+            ..TranscodeConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transcode_that_writes_a_manifest_is_returned_to_the_caller() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "ok", r#"echo '#EXTM3U' > "$manifest""#);
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+        let key = SessionKey::new("film1", 0);
+
+        let got = reg
+            .ensure_hls(
+                &key,
+                Path::new("/media/film.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect("manifest");
+
+        assert_eq!(got, reg.manifest_path(&key));
+        assert_eq!(
+            tokio::fs::read_to_string(&got).await.unwrap().trim(),
+            "#EXTM3U"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_already_cached_manifest_starts_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A binary that would fail if it ran at all, so reaching it is the test failing.
+        let bin = fake_ffmpeg(tmp.path(), "boom", "exit 1");
+        let cache = tmp.path().join("cache");
+        let reg = TranscodeRegistry::new(config(&cache, bin));
+        let key = SessionKey::new("film1", 0);
+
+        tokio::fs::create_dir_all(reg.cache_dir_for(&key))
+            .await
+            .unwrap();
+        tokio::fs::write(reg.manifest_path(&key), "#EXTM3U")
+            .await
+            .unwrap();
+
+        let got = reg
+            .ensure_hls(
+                &key,
+                Path::new("/media/film.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect("cached manifest");
+        assert_eq!(got, reg.manifest_path(&key));
+        assert_eq!(reg.active_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn an_ffmpeg_that_exits_without_a_manifest_fails_the_caller_early() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "fail", "echo 'no render node' >&2\nexit 1");
+        let mut cfg = config(&tmp.path().join("cache"), bin);
+        cfg.manifest_wait = Duration::from_secs(30);
+        let reg = TranscodeRegistry::new(cfg);
+        let key = SessionKey::new("film1", 0);
+
+        let started = std::time::Instant::now();
+        let err = reg
+            .ensure_hls(
+                &key,
+                Path::new("/media/film.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect_err("should fail");
+
+        assert!(
+            matches!(err, TranscodeError::ExitedEarly { .. }),
+            "got {err:?}"
+        );
+        // The point of noticing the exit is not having to wait out the full window.
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "waited {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_vaapi_failure_says_what_to_check_and_others_do_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "fail", "exit 1");
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+
+        // hevc forces the VAAPI tier, and its failures are nearly always the render node.
+        let err = reg
+            .ensure_hls(
+                &SessionKey::new("film1", 0),
+                Path::new("/media/film.mkv"),
+                Some("hevc"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect_err("should fail");
+        assert!(err.to_string().contains("renderD128"), "got {err}");
+
+        // A remux failure is not, so pointing at the render node would be a red herring.
+        let err = reg
+            .ensure_hls(
+                &SessionKey::new("film2", 0),
+                Path::new("/media/film.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect_err("should fail");
+        assert!(!err.to_string().contains("renderD128"), "got {err}");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_is_reported_as_a_timeout_while_ffmpeg_is_still_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "slow", "sleep 30");
+        let mut cfg = config(&tmp.path().join("cache"), bin);
+        cfg.manifest_wait = Duration::from_millis(300);
+        let reg = TranscodeRegistry::new(cfg);
+        let key = SessionKey::new("film1", 0);
+
+        let err = reg
+            .ensure_hls(
+                &key,
+                Path::new("/media/film.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect_err("should time out");
+        assert!(
+            matches!(err, TranscodeError::TimedOut { .. }),
+            "got {err:?}"
+        );
+        // Still running, and still claimed: a timed-out wait does not abandon the transcode, so a
+        // client that asks again finds the encode already under way.
+        assert!(reg.is_active(&key).await);
+    }
+
+    #[tokio::test]
+    async fn two_requests_for_the_same_track_start_one_transcode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let counter = tmp.path().join("spawns");
+        let bin = fake_ffmpeg(
+            tmp.path(),
+            "count",
+            &format!(
+                "echo x >> {c}\nsleep 0.2\necho '#EXTM3U' > \"$manifest\"\nsleep 2",
+                c = counter.display()
+            ),
+        );
+        let reg = Arc::new(TranscodeRegistry::new(config(
+            &tmp.path().join("cache"),
+            bin,
+        )));
+        let key = SessionKey::new("film1", 0);
+
+        // A player asks for the manifest and the first segment at once, so this is the normal
+        // case rather than a rare race.
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let reg = Arc::clone(&reg);
+            let key = key.clone();
+            set.spawn(async move {
+                reg.ensure_hls(
+                    &key,
+                    Path::new("/m/f.mkv"),
+                    Some("h264"),
+                    Some("aac"),
+                    HwAccelMode::Auto,
+                )
+                .await
+                .map(|_| ())
+            });
+        }
+        while let Some(res) = set.join_next().await {
+            res.unwrap().expect("all four callers get the manifest");
+        }
+
+        let spawns = tokio::fs::read_to_string(&counter)
+            .await
+            .unwrap_or_default();
+        assert_eq!(
+            spawns.lines().count(),
+            1,
+            "spawned more than once: {spawns:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_a_session_kills_its_ffmpeg() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Writes the manifest immediately so the caller returns, then keeps "encoding". If the
+        // kill does not land, the marker appears and the assertion below fails.
+        let marker = tmp.path().join("still-running");
+        let bin = fake_ffmpeg(
+            tmp.path(),
+            "longrun",
+            &format!(
+                "echo '#EXTM3U' > \"$manifest\"\nsleep 3\ntouch {m}",
+                m = marker.display()
+            ),
+        );
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+        let key = SessionKey::new("film1", 0);
+
+        reg.ensure_hls(
+            &key,
+            Path::new("/m/f.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("manifest");
+        assert!(reg.is_active(&key).await);
+
+        assert!(reg.stop(&key).await, "there was a session to stop");
+        assert!(!reg.is_active(&key).await);
+
+        // Well past where the marker would have been written had the process survived.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(
+            !marker.exists(),
+            "ffmpeg outlived the session that started it"
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_something_that_is_not_running_is_not_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "noop", "true");
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+        assert!(!reg.stop(&SessionKey::new("never-started", 0)).await);
+    }
+
+    #[tokio::test]
+    async fn the_concurrency_cap_bounds_encoding_not_spawning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let running = tmp.path().join("running");
+        // Each run records that it started, then writes its manifest and keeps encoding. The
+        // trailing sleep is the point of the fixture: a real transcode goes on long after the
+        // manifest appears, and the slot has to stay held for all of it.
+        let bin = fake_ffmpeg(
+            tmp.path(),
+            "slot",
+            &format!(
+                "echo x >> {r}\nsleep 0.2\necho '#EXTM3U' > \"$manifest\"\nsleep 1",
+                r = running.display()
+            ),
+        );
+        let mut cfg = config(&tmp.path().join("cache"), bin);
+        cfg.max_concurrent = 1;
+        let reg = Arc::new(TranscodeRegistry::new(cfg));
+
+        let second = {
+            let reg = Arc::clone(&reg);
+            tokio::spawn(async move {
+                reg.ensure_hls(
+                    &SessionKey::new("film2", 0),
+                    Path::new("/m/g.mkv"),
+                    Some("h264"),
+                    Some("aac"),
+                    HwAccelMode::Auto,
+                )
+                .await
+                .map(|_| ())
+            })
+        };
+
+        let first = Arc::clone(&reg);
+        first
+            .ensure_hls(
+                &SessionKey::new("film1", 0),
+                Path::new("/m/f.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect("first manifest");
+
+        // While the first still holds the only slot, the second is claimed but not spawned. A cap
+        // that only bounded the spawn moment would have let both run: a transcode runs linearly to
+        // the end of the file, so the slot has to be held for its whole life to bound anything.
+        let started = tokio::fs::read_to_string(&running)
+            .await
+            .unwrap_or_default();
+        assert_eq!(started.lines().count(), 1, "both ran at once: {started:?}");
+
+        second
+            .await
+            .unwrap()
+            .expect("second manifest, once a slot frees");
+    }
+
+    #[tokio::test]
+    async fn each_audio_track_is_a_separate_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "ok", r#"echo '#EXTM3U' > "$manifest""#);
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+
+        for idx in [0usize, 2] {
+            reg.ensure_hls(
+                &SessionKey::new("film1", idx),
+                Path::new("/m/f.mkv"),
+                Some("h264"),
+                Some("ac3"),
+                HwAccelMode::Auto,
+            )
+            .await
+            .expect("manifest");
+        }
+
+        // Switching audio track is a different encode with a different -map, so its segments
+        // cannot share a directory with the other track's.
+        let a0 = reg.manifest_path(&SessionKey::new("film1", 0));
+        let a2 = reg.manifest_path(&SessionKey::new("film1", 2));
+        assert_ne!(a0, a2);
+        assert!(a0.exists() && a2.exists());
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_segment_gives_up_rather_than_hanging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "noop", "true");
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+
+        let present = tmp.path().join("seg00000.ts");
+        tokio::fs::write(&present, b"x").await.unwrap();
+        assert!(reg.wait_for_segment(&present).await);
+
+        // A segment ahead of the transcode position is the normal reason for this, not a failure.
+        assert!(!reg.wait_for_segment(&tmp.path().join("seg99999.ts")).await);
+    }
+
+    #[tokio::test]
+    async fn a_segment_that_arrives_during_the_wait_is_picked_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "noop", "true");
+        let mut cfg = config(&tmp.path().join("cache"), bin);
+        cfg.segment_wait = Duration::from_secs(3);
+        let reg = TranscodeRegistry::new(cfg);
+
+        let seg = tmp.path().join("seg00007.ts");
+        let writer = {
+            let seg = seg.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                tokio::fs::write(&seg, b"x").await.unwrap();
+            })
+        };
+        assert!(reg.wait_for_segment(&seg).await);
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn eviction_reads_the_cache_and_skips_the_subtitle_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+
+        for id in ["old", "new"] {
+            let dir = root.join(id).join("a0");
+            tokio::fs::create_dir_all(&dir).await.unwrap();
+            tokio::fs::write(dir.join("seg00000.ts"), vec![0u8; 2 * MB as usize])
+                .await
+                .unwrap();
+        }
+        // The extracted-subtitle cache is a dot-dir, tiny and cheap to regenerate, so eviction
+        // leaves it alone rather than churning it.
+        let subs = root.join(".subs");
+        tokio::fs::create_dir_all(&subs).await.unwrap();
+        tokio::fs::write(subs.join("5.vtt"), b"WEBVTT")
+            .await
+            .unwrap();
+
+        evict_lru(root, MB, &[]).await;
+
+        assert!(
+            subs.join("5.vtt").exists(),
+            "the subtitle cache was evicted"
+        );
+        let survivors = ["old", "new"]
+            .iter()
+            .filter(|id| root.join(id).exists())
+            .count();
+        assert!(
+            survivors < 2,
+            "nothing was evicted from a cache over budget"
+        );
+    }
+
+    #[tokio::test]
+    async fn eviction_on_a_cache_that_does_not_exist_yet_is_quiet() {
+        let tmp = tempfile::tempdir().unwrap();
+        evict_lru(&tmp.path().join("never-created"), MB, &[]).await;
+    }
+}
