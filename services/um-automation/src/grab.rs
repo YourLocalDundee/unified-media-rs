@@ -1,7 +1,7 @@
 //! The grab loop: finding a release for everything that wants one.
 //!
 //! Ported from `grabItem` and `searchAndScoreItem` in `app/src/lib/automation/grabber.ts`. The
-//! decision itself is [`crate::decide`], which is pure and was ported first; this is the loop
+//! decision itself is [`mod@crate::decide`], which is pure and was ported first; this is the loop
 //! around it — the claim, the search, the writes, and the one place a torrent is handed to the
 //! download client.
 //!

@@ -8,7 +8,7 @@
 //!
 //! A dead release is ungrabbable, so it has to sink below every live release whatever its quality.
 //! Live releases rank by [`score_release_soft`] (profile conditions, resolution and source
-//! bonuses, with [`REQUIRED_MISS_PENALTY`] for a missed requirement) plus custom formats, a
+//! bonuses, with [`crate::parser::REQUIRED_MISS_PENALTY`] for a missed requirement) plus custom formats, a
 //! language and audio-mode preference penalty, and a seed bonus capped so seeds never out-weigh
 //! quality among live releases.
 //!

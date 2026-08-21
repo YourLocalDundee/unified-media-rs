@@ -1,11 +1,11 @@
 //! um-automation: the grab pipeline, TV arc handling and the background jobs around them.
 //!
-//! Phase 2 territory. [`decide`] is the decision chain — which release to grab for a monitored
+//! Phase 2 territory. [`mod@decide`] is the decision chain — which release to grab for a monitored
 //! item, or why none was grabbed — built on the parse/rank port in `um-rank`. [`context`] is where
 //! its inputs are loaded from the database, so the chain itself stays a pure function. [`jobs`] is
 //! the background runner the pipeline hangs off, and [`schedule`] says when each job fires.
 //! The job bodies live beside them: [`grab`] is the loop that finds a release for everything that
-//! wants one, [`reap`] clears out downloads that stalled, and
+//! wants one, [`mod@reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
 //! than the profile asked for, and [`collections`] follows a franchise so its films arrive on
 //! their own, as does [`import_lists`] for a list somebody else keeps. [`import`] gets a finished download into the library, and [`auto_delete`] gives back

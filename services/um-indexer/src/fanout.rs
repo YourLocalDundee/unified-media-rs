@@ -7,7 +7,7 @@
 //! * Concurrency is bounded by `buffer_unordered`, so a scan opens at most
 //!   [`FanOut::concurrency`] sockets at a time (3 by default, matching `createLimit(3)`).
 //! * Every client is wrapped in `tokio::time::timeout` at its own
-//!   [`IndexerClient::timeout`], so one hung tracker cannot stall the scan even if the client's
+//!   [`um_clients::indexer::IndexerClient::timeout`], so one hung tracker cannot stall the scan even if the client's
 //!   internal timeout fails to fire.
 //! * Failures feed a per-indexer circuit breaker; an open breaker skips the indexer entirely, with
 //!   no socket opened and no wait incurred.

@@ -1,4 +1,4 @@
-//! Loading everything [`crate::decide`] needs out of the database.
+//! Loading everything [`mod@crate::decide`] needs out of the database.
 //!
 //! The decision chain takes its inputs rather than querying for them, so this is where the queries
 //! live: one place, run once per item, instead of a query per candidate buried in the chain.

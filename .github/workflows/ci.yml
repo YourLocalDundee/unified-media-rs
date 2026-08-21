@@ -23,6 +23,14 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      # Intra-doc links are how the module docs cross-reference each other, and a renamed item
+      # turns one into dead text that still looks like a link in the source. Denied here so a
+      # rename has to fix its references.
+      - name: docs
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
       # The 56k-case parse/rank corpus is behind a feature so a plain `cargo test` stays quick;
       # CI always runs it, because it is the only thing standing between a subtle regex difference
       # and a silently different grab decision.
@@ -123,6 +131,8 @@ jobs:
             - Because of that, the authenticated half of the suite has never run against the TS
               app in CI. Its expectations come from reading the route handlers, so treat the first
               real run as a calibration pass, not a regression check.
-            - um-api, um-media and um-automation have no routes yet, so nothing outside the
-              indexer cases can be compared between implementations.
+            - um-api and um-media have no routes yet, and um-automation serves only /health, so
+              nothing outside the indexer cases can be compared between implementations. The
+              automation's own behaviour is covered by its test suite rather than by this one,
+              because a grab is a write to the world and cannot be replayed against two targets.
           EOF
