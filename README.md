@@ -14,7 +14,7 @@ crates/
   um-models      shared types, serde derives, DB row structs
   um-db          sqlx pool, queries, migrations
   um-config      env/config loading
-  um-clients     qBittorrent, TMDB, OpenSubtitles, indexer HTTP clients
+  um-clients     indexer, UMT download, TMDB and OpenSubtitles HTTP clients
   um-rank        release-name parsing, quality scoring, the grab decision chain
 services/
   um-indexer     Phase 1 — indexer aggregation
@@ -41,6 +41,10 @@ shadow-mode seam exists on both sides — see
 
 What is left in Phase 1.5 is the part that cannot be written: deploying the container and watching
 a week of real shadow traffic before flipping and deleting the TypeScript indexer layer.
+
+Phase 2 (automation) has started at the client layer: `um-clients::download` is the UMT
+(qBittorrent-compatible) torrent client, verified against the live client read-only as well as
+against mocks.
 
 The TS app remains the system of record.
 
