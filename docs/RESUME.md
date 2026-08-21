@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`3d55cec`.
+`3d567d7`.
 
 ## State
 
@@ -10,13 +10,23 @@ the Torznab client and all twenty native adapters, so it covers the same 24 inde
 Release-name parsing and ranking are in `um-rank`; `/search?rank=quality` orders on them. The
 service containerises and the shadow-mode seam exists on both sides.
 
-**Phase 2 (automation) job bodies are ported and running.** Six jobs are registered on the TS
-schedules: import (every 2 minutes), reaper (10 minutes), availability (30 minutes), import-lists
-(every 6 hours at :20), collections (daily at 03:40), auto-delete (hourly). Registration is
-conditional — a job whose dependency is not configured is simply not registered, with one warning
-logged at startup, so a deployment that is missing a token still runs what it can: `UMT_URL` gates
-import, reaper and availability; `TMDB_ACCESS_TOKEN` gates import-lists and collections;
+**Phase 2 (automation) is code-complete.** All eight jobs the TypeScript scheduler runs are
+registered and running: grab (every 5 minutes), import (every 2 minutes), upgrade-scan (every 6
+hours on the hour), reaper (10 minutes), availability (30 minutes), import-lists (every 6 hours at
+:20), collections (daily at 03:40), auto-delete (hourly). Registration is conditional — a job whose
+dependency is not configured is simply not registered, with one warning logged at startup, so a
+deployment that is missing a token still runs what it can: `UMT_URL` gates grab, import,
+upgrade-scan, reaper and availability; `TMDB_ACCESS_TOKEN` gates import-lists and collections;
 `MEDIA_ROOTS` gates auto-delete.
+
+Grab and upgrade-scan search through um-indexer's `/search` via `IndexerService`, a small HTTP
+client in `crates/um-clients/src/indexer/service.rs`. Searching stays in um-indexer rather than
+being duplicated in um-automation, because um-indexer owns the fan-out across adapters, the
+per-indexer timeouts, the circuit breaker and the rate limits. The client defaults to seeder order
+and sends no `rank` parameter, so the Phase 1.5 shadow diff still compares like with like.
+Upgrade-scan (`upgrade.rs`) reuses the grab loop's commit path, so there is one place a release is
+handed to the download client. The duplicate-grab guard (`dedupe.rs`) runs at the top of the import
+job, before anything is placed.
 
 **The two sides run on separate databases now.** See [`two-databases.md`](two-databases.md). The TS
 app keeps its own and never goes down; `um-seed` builds the Rust one from it.
@@ -27,30 +37,21 @@ Both need a deploy and real traffic, not more code:
 
 1. **Phase 1.5 cutover** — deploy `um-indexer`, run a week of shadow mode, then flip and delete the
    TS indexer layer. Runbook: [`um-indexer-cutover.md`](um-indexer-cutover.md).
-2. **Phase 2.6 cutover** — same shape, for automation.
+2. **Phase 2.6 cutover** — same shape: deploy `um-automation`, run a week of shadow mode, then flip
+   and delete the TS automation layer.
 
-## What is left in Phase 2
+The only piece of the TS automation layer still unported is Web Push. It needs VAPID signing and
+the subscription table, and belongs with whichever phase takes the rest of the push stack. Discord
+and ntfy notifications are already done.
 
-**Two jobs remain unregistered: the grab loop and the upgrade scan.** Both need to search the
-indexers, and um-automation has no transport to um-indexer — nothing else is missing. Their
-decisions are already ported and tested (`um_automation::decide` and
-`um_automation::upgrade::plan`); what is left is the HTTP call to um-indexer's `/search`. This is
-the single most valuable next piece of work: everything downstream of a grab (import, the reaper,
-availability, the upgrade completion pass) is already running and waiting for grabs to act on.
-
-Also not ported: the duplicate-grab resolver (`dedupe.ts`) and Web Push notifications. Web Push
-needs VAPID signing and the subscription table, and belongs with whichever phase takes the rest of
-the push stack. The TS side already tolerates the dedupe guard failing — "carry on and import the
-latest grab" — which is what happens now in its absence.
-
-After the grab loop and the upgrade scan: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7
-(decommission).
+After the two cutovers: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommission).
 
 ## What the service reads
 
 The environment decides where things are: `DB_PATH`, `UMT_URL` / `UMT_USERNAME` / `UMT_PASSWORD`,
-`TMDB_ACCESS_TOKEN`, `MEDIA_ROOTS`, `DOWNLOADS_COMPLETE`, `UM_AUTOMATION_ADDR`. Two things come from
-elsewhere on purpose: the Trakt client id is read from the `trakt_client_id` row in `app_settings`,
+`TMDB_ACCESS_TOKEN`, `MEDIA_ROOTS`, `DOWNLOADS_COMPLETE`, `UM_AUTOMATION_ADDR`, `UM_INDEXER_URL`
+(defaults to `http://um-indexer:8081`). Two things come from elsewhere on purpose: the Trakt client
+id is read from the `trakt_client_id` row in `app_settings`,
 not the environment, because it is set from the admin page rather than a redeploy; and the
 notification channels (`notify_discord_webhook`, `notify_ntfy_url`, `notify_on_available`) are read
 fresh on every send, so flipping one in the admin page takes effect without restarting the
@@ -100,12 +101,18 @@ worth keeping the scratch database around rather than rebuilding it each time.
   `unified-media_unified-db` volume.
 * **Two adapters are broken at source, not by the port.** `solidtorrents` 5xxs intermittently, and
   Tokyo Toshokan returns 500 for "the matrix" while answering "one piece".
-* **A refresh replaces TS-owned tables.** Safe while the Rust side only reads. Before automation
-  grabs for real, narrow that or stop refreshing — see `two-databases.md`.
+* **A refresh replaces TS-owned tables.** The automation now writes to several of them, so
+  `um-seed` refuses to refresh a database it has already run against — `--force` overrides. See
+  `two-databases.md`.
 * **`MEDIA_ROOTS` and `DOWNLOADS_COMPLETE` have to be spelled exactly as the download client and the
   scanner see them.** Nothing checks that the three agree, so a mismatch does not error — the files
   land somewhere real but unwatched, and the item never leaves `grabbed`. The path contract is
   documented at the top of `services/um-automation/src/paths.rs`.
+* **The duplicate guard and the importer both depend on `MEDIA_ROOTS`, in opposite directions.** The
+  importer places files into it; the guard refuses to delete any torrent whose data is already
+  inside it, because the importer's primary path moves the torrent into the library, so once placed
+  the torrent's data *is* the library file. With `MEDIA_ROOTS` unset the guard resolves nothing at
+  all rather than risk deleting something it cannot verify.
 * **um-automation writes, unlike um-indexer.** The importer and auto-delete place and remove files
   in the library, on top of writing their own database, so uid 1001 has to own both the database
   directory and the library tree. A mismatch there does not fail at startup either — it fails the
@@ -121,6 +128,8 @@ When something looks arbitrary in a parser, capture first, then port.
 
 The same split carried through every Phase 2 job: a pure decision function plus a thin IO wrapper
 around it — `reap::plan`, `upgrade::plan`, the matching inside `import::run`, `auto_delete`'s
-`MediaRoots::is_prunable`. It is what let the conservative rules survive the port without a database
-or a client to check them against: never reap a torrent that is still making progress, never delete
-an old file before its replacement exists, never touch library the user already had.
+`MediaRoots::is_prunable`, `dedupe::pick_winner` (its ranking is pure and unit-tested, including the
+tie-break that makes the same input always resolve the same way). It is what let the conservative
+rules survive the port without a database or a client to check them against: never reap a torrent
+that is still making progress, never delete an old file before its replacement exists, never touch
+library the user already had.

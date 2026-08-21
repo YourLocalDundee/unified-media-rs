@@ -49,13 +49,17 @@ migrations run once, so the copy would win permanently.
 ## Refreshing, and what it costs
 
 A refresh **replaces** the TS-owned tables: the source is the truth for what it owns, and merging
-would keep rows it had deleted. That is safe while the Rust side only reads, which is the whole of
+would keep rows it had deleted. That was safe while the Rust side only read, which was the whole of
 shadow mode.
 
-It stops being safe the moment the Rust side writes to a TS-owned table — a grab it recorded in
-`grab_history` would be discarded by the next refresh. Before automation starts grabbing for real,
-either stop refreshing or narrow what a refresh replaces. Nothing enforces that yet; it is the
-thing to get right at the Phase 2 cutover.
+um-automation now writes to several TS-owned tables, so a refresh has something real to lose:
+grabs in flight would be re-grabbed, the reaper's blocklist would go and let the same dead release
+be picked again, and the collection and import-list ledgers would go and bring back titles someone
+deliberately deleted. `um-seed` guards against doing this by accident — `has_rust_writes` checks
+`job_runs`, a Rust-owned table every job tick appends to, so a non-empty one means the automation
+has run against this database. The CLI refuses to refresh such a database unless `--force` is
+passed. A deliberate rebuild is still a real thing to want, so the guard lives in the CLI, not in
+`seed` itself.
 
 ## What is not solved
 

@@ -209,3 +209,28 @@ async fn a_column_the_source_lacks_is_reported_and_left_at_its_default() {
     assert_eq!(row.get::<String, _>(1), "yts");
     assert_eq!(row.get::<i64, _>(2), 1);
 }
+
+#[tokio::test]
+async fn a_database_the_automation_has_never_touched_is_free_to_refresh() {
+    let dir = tempfile::tempdir().expect("dir");
+    let target = target_db(&dir).await;
+
+    assert!(!um_seed::has_rust_writes(&target).await.expect("check"));
+}
+
+#[tokio::test]
+async fn a_database_the_automation_has_run_against_is_flagged() {
+    let dir = tempfile::tempdir().expect("dir");
+    let target = target_db(&dir).await;
+
+    // One recorded job run is enough: every tick of every job appends one, so the table is empty
+    // only on a database the service has never started against.
+    um_db::writes::job_runs::record(&target, "reaper", 1_787_400_000_000, 12, "ok", 0, None)
+        .await
+        .expect("record");
+
+    assert!(
+        um_seed::has_rust_writes(&target).await.expect("check"),
+        "a refresh here would discard grabs, the blocklist and the ledgers"
+    );
+}

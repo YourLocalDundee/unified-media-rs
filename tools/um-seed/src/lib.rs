@@ -81,10 +81,31 @@ async fn column_names(
     Ok(rows.iter().map(|row| row.get::<String, _>(0)).collect())
 }
 
+/// Whether the automation service has already written to this database.
+///
+/// `job_runs` is Rust-owned and is appended to by every tick of every job, so a non-empty table
+/// means this database is live rather than a fresh copy. It is a proxy, and a deliberately cheap
+/// one: the tables that would actually be lost are TS-owned, so their contents cannot distinguish a
+/// Rust write from a copied row.
+pub async fn has_rust_writes(target: &SqlitePool) -> Result<bool> {
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM job_runs")
+        .fetch_one(target)
+        .await
+        .context("checking whether the automation has run against this database")?;
+    Ok(runs > 0)
+}
+
 /// Copy every TS-owned table from `source_path` into `target`, replacing what is there.
 ///
 /// The target must already be migrated. Runs inside one transaction, so a failure part-way leaves
 /// the target as it was rather than half-copied.
+///
+/// **A refresh replaces TS-owned tables wholesale**, and the automation now writes to several of
+/// them — grabs, blocklist entries, item statuses, the collection and import-list ledgers. Once
+/// this service has run, a refresh discards all of that: re-grabbing what was already downloading,
+/// re-adding titles a ledger had marked done, and losing the blocklist that keeps the reaper from
+/// picking the same dead release again. [`has_rust_writes`] is how a caller checks before asking
+/// for one; `seed` itself does not refuse, because rebuilding deliberately is a real thing to want.
 pub async fn seed(target: &SqlitePool, source_path: &Path) -> Result<SeedReport> {
     let source = source_path
         .canonicalize()
