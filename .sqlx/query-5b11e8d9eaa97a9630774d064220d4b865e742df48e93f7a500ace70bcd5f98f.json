@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            gh.item_id    AS \"item_id!: i64\",\n            gh.info_hash  AS \"info_hash!: String\",\n            gh.grabbed_at AS \"grabbed_at!: i64\"\n        FROM grab_history gh\n        INNER JOIN (\n            SELECT item_id, MAX(grabbed_at) AS latest\n            FROM grab_history\n            WHERE superseded_at IS NULL\n            GROUP BY item_id\n        ) last ON gh.item_id = last.item_id AND gh.grabbed_at = last.latest\n        INNER JOIN monitored_items mi ON mi.id = gh.item_id\n        WHERE gh.superseded_at IS NULL AND mi.status = 'grabbed'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "info_hash!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "grabbed_at!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5b11e8d9eaa97a9630774d064220d4b865e742df48e93f7a500ace70bcd5f98f"
+}

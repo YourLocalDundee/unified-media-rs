@@ -3,6 +3,15 @@ use um_models::GrabHistory;
 
 use crate::error::Result;
 
+/// The live grab behind an item that is still sitting at `grabbed`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrabbedLink {
+    pub item_id: i64,
+    pub info_hash: String,
+    /// Unix milliseconds, as the app writes them.
+    pub grabbed_at: i64,
+}
+
 /// The live grab for an item: newest row that the duplicate resolver has not superseded.
 ///
 /// The `superseded_at IS NULL` filter is not optional. A superseded row can still hold the highest
@@ -57,4 +66,48 @@ pub async fn all_for_item(pool: &SqlitePool, item_id: i64) -> Result<Vec<GrabHis
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+/// Every item still at `grabbed`, with the release it is waiting on.
+///
+/// One row per item: the newest grab that has not been superseded. The reaper works backwards from
+/// a torrent to the item it belongs to, so an item that already imported must not appear here —
+/// otherwise a finished torrent that is merely seeding would look like a stalled download and the
+/// importer's fallbacks would be reaped out from under it.
+pub async fn grabbed_links(pool: &SqlitePool) -> Result<Vec<GrabbedLink>> {
+    let rows = sqlx::query_as!(
+        GrabbedLink,
+        r#"
+        SELECT
+            gh.item_id    AS "item_id!: i64",
+            gh.info_hash  AS "info_hash!: String",
+            gh.grabbed_at AS "grabbed_at!: i64"
+        FROM grab_history gh
+        INNER JOIN (
+            SELECT item_id, MAX(grabbed_at) AS latest
+            FROM grab_history
+            WHERE superseded_at IS NULL
+            GROUP BY item_id
+        ) last ON gh.item_id = last.item_id AND gh.grabbed_at = last.latest
+        INNER JOIN monitored_items mi ON mi.id = gh.item_id
+        WHERE gh.superseded_at IS NULL AND mi.status = 'grabbed'
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// How many distinct releases have been grabbed for an item.
+///
+/// Superseded rows count: an upgrade that replaced a release still consumed an attempt, and the
+/// retry ceiling is about how many times this title has been tried, not how many are live.
+pub async fn attempts_for_item(pool: &SqlitePool, item_id: i64) -> Result<i64> {
+    let count = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!: i64" FROM grab_history WHERE item_id = ?"#,
+        item_id
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(count)
 }

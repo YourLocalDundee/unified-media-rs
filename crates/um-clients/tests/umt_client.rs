@@ -8,8 +8,8 @@
 //! by what they *send*, since running them against the live client would move real torrents around.
 
 use um_clients::download::{
-    AddTorrentPayload, DownloadClient, DownloadError, TorrentFilter, TorrentState, TorrentStatus,
-    UmtClient,
+    AddTorrentPayload, DownloadClient, DownloadError, TorrentDetail, TorrentFilter, TorrentState,
+    TorrentStatus, UmtClient,
 };
 use wiremock::matchers::{body_string_contains, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -304,4 +304,50 @@ async fn a_filter_is_passed_through_to_the_client() {
         .await
         .expect("listing");
     assert!(torrents.is_empty());
+}
+
+#[tokio::test]
+async fn the_detailed_listing_keeps_the_peer_counts_and_the_raw_state() {
+    let server = MockServer::start().await;
+    login_ok(&server, V5_COOKIE).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"hash":"AA","name":"Stuck","state":"metaDL","progress":0.0,"added_on":1755000000,
+                 "num_seeds":0,"num_leechs":0},
+                {"hash":"bb","name":"Fine","state":"downloading","progress":0.4,
+                 "added_on":1755000100,"num_seeds":12,"num_leechs":3}]"#,
+        ))
+        .mount(&server)
+        .await;
+
+    let torrents = client(&server).detailed_torrents().await.expect("listing");
+    assert_eq!(torrents.len(), 2);
+    // metaDL and downloading both normalise to Downloading; here they stay distinguishable.
+    assert_eq!(torrents[0].state, "metaDL");
+    assert_eq!(torrents[0].num_seeds, 0);
+    assert_eq!(torrents[0].num_leechs, 0);
+    assert_eq!(torrents[1].state, "downloading");
+    assert_eq!(torrents[1].num_seeds, 12);
+    // Case is left exactly as the client reported it; matching is the caller's job.
+    assert_eq!(torrents[0].hash, "AA");
+}
+
+#[tokio::test]
+async fn a_client_that_omits_the_peer_counts_reads_as_zero_not_as_a_failure() {
+    let server = MockServer::start().await;
+    login_ok(&server, V5_COOKIE).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/torrents/info"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"[{"hash":"cc","name":"Sparse","state":"stalledDL"}]"#),
+        )
+        .mount(&server)
+        .await;
+
+    let torrents = client(&server).detailed_torrents().await.expect("listing");
+    assert_eq!(torrents[0].num_seeds, 0);
+    assert_eq!(torrents[0].added_on, 0);
+    assert_eq!(torrents[0].progress, 0.0);
 }

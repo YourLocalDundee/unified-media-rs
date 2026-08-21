@@ -156,7 +156,7 @@ fn now_secs() -> u64 {
 }
 
 /// Strip CR/LF so a title or an error message from the database cannot forge extra log lines.
-fn sanitize(text: &str) -> String {
+pub(crate) fn sanitize(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
 }
 

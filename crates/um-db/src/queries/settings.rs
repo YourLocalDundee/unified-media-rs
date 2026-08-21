@@ -28,6 +28,20 @@ pub async fn int(pool: &SqlitePool, key: &str, default: i64) -> Result<i64> {
         .unwrap_or(default))
 }
 
+/// An integer setting that has to be greater than zero, falling back to `default`.
+///
+/// Distinct from [`int`] on purpose: for a threshold in minutes or a retry ceiling, 0 is not a
+/// meaningful value the way it is for a size cap, and letting it through would make the reaper
+/// treat every torrent as older than its threshold. Matches `positiveIntSetting` on the TS side.
+pub async fn positive_int(pool: &SqlitePool, key: &str, default: i64) -> Result<i64> {
+    let Some(raw) = get(pool, key).await? else {
+        return Ok(default);
+    };
+    Ok(js_parse_int(raw.trim())
+        .filter(|n| *n > 0)
+        .unwrap_or(default))
+}
+
 /// `parseInt(value, 10)`: leading digits win, anything else is `None`.
 fn js_parse_int(raw: &str) -> Option<i64> {
     let trimmed = raw.trim_start();

@@ -10,8 +10,8 @@ pub mod umt;
 
 pub use error::{DownloadError, Result};
 pub use types::{
-    AddTorrentPayload, MaindataResult, Torrent, TorrentDelta, TorrentFilter, TorrentState,
-    TorrentStatus, TransferDelta, TransferInfo,
+    AddTorrentPayload, DetailedTorrent, MaindataResult, Torrent, TorrentDelta, TorrentFilter,
+    TorrentState, TorrentStatus, TransferDelta, TransferInfo,
 };
 pub use umt::UmtClient;
 
@@ -34,4 +34,19 @@ pub trait DownloadClient: Send + Sync {
     async fn delete_torrents(&self, hashes: &[String], delete_files: bool) -> Result<()>;
     async fn pause_torrents(&self, hashes: &[String]) -> Result<()>;
     async fn resume_torrents(&self, hashes: &[String]) -> Result<()>;
+}
+
+/// The unflattened listing, for callers that have to reason about *why* a torrent is where it is.
+///
+/// Separate from [`DownloadClient`] because it is not client-agnostic: [`DetailedTorrent::state`]
+/// is the client's own vocabulary, and a client that names its states differently implements this
+/// by translating into qBittorrent's rather than by inventing a third set. Extending
+/// [`DownloadClient`] instead would have put those strings in front of the UI, which is the coupling
+/// the normalised shape exists to prevent.
+///
+/// It has [`DownloadClient`] as a supertrait so the reaper can list and delete through one handle.
+#[async_trait]
+pub trait TorrentDetail: DownloadClient {
+    /// Every torrent, with peer counts and raw states intact.
+    async fn detailed_torrents(&self) -> Result<Vec<DetailedTorrent>>;
 }

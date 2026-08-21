@@ -42,6 +42,26 @@ pub struct Torrent {
     pub added_on: i64,
 }
 
+/// A torrent as the client itself reported it, before [`Torrent`] normalisation flattens it.
+///
+/// The reaper needs three things the shared shape deliberately drops: the two peer counts, and the
+/// client's own state string. `metaDL` normalises to `Downloading` and `stalledDL` to `Stalled`
+/// alongside `stalledUP`, so a healthy torrent and a dead one land in the same bucket — which is
+/// fine for a listing and useless for deciding what to delete.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DetailedTorrent {
+    pub hash: String,
+    pub name: String,
+    /// The client's own state string: `metaDL`, `stalledDL`, `missingFiles` and the rest.
+    pub state: String,
+    /// Unix seconds. 0 when the client did not report one.
+    pub added_on: i64,
+    pub num_seeds: i64,
+    pub num_leechs: i64,
+    /// 0.0 to 1.0.
+    pub progress: f64,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferInfo {

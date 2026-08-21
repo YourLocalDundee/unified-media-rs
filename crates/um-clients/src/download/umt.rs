@@ -18,7 +18,7 @@ use tokio::sync::Mutex;
 
 use super::error::{DownloadError, Result};
 use super::types::*;
-use super::DownloadClient;
+use super::{DownloadClient, TorrentDetail};
 
 /// How long a session is reused before re-authenticating. The server's own timeout is longer; this
 /// is deliberately short of it so a request is never sent with a SID that expires mid-flight.
@@ -43,6 +43,8 @@ struct RawTorrent {
     category: Option<String>,
     save_path: Option<String>,
     added_on: Option<i64>,
+    num_seeds: Option<i64>,
+    num_leechs: Option<i64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -101,6 +103,20 @@ fn normalise_torrent(raw: RawTorrent) -> Torrent {
         category: raw.category.unwrap_or_default(),
         save_path: raw.save_path.unwrap_or_default(),
         added_on: raw.added_on.unwrap_or(0),
+    }
+}
+
+/// Keep a raw listing raw. The only work here is filling in what the server left out, because the
+/// point of this shape is that nothing is collapsed.
+fn detailed_torrent(raw: RawTorrent) -> DetailedTorrent {
+    DetailedTorrent {
+        hash: raw.hash.unwrap_or_default(),
+        name: raw.name.unwrap_or_default(),
+        state: raw.state.unwrap_or_default(),
+        added_on: raw.added_on.unwrap_or(0),
+        num_seeds: raw.num_seeds.unwrap_or(0),
+        num_leechs: raw.num_leechs.unwrap_or(0),
+        progress: raw.progress.unwrap_or(0.0),
     }
 }
 
@@ -411,5 +427,16 @@ impl DownloadClient for UmtClient {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl TorrentDetail for UmtClient {
+    async fn detailed_torrents(&self) -> Result<Vec<DetailedTorrent>> {
+        // No `filter=` on purpose: the reaper needs the whole list, including the states a
+        // filtered listing would drop.
+        let body = self.api("GET", "/api/v2/torrents/info", None).await?;
+        let raw: Vec<RawTorrent> = Self::decode(&body)?;
+        Ok(raw.into_iter().map(detailed_torrent).collect())
     }
 }

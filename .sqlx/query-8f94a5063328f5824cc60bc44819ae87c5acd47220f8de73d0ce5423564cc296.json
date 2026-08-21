@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO grab_blocklist (info_hash, title, reason, blocked_at)\n         VALUES (?, ?, ?, ?)\n         ON CONFLICT(info_hash) DO UPDATE SET\n             title = excluded.title,\n             reason = excluded.reason,\n             blocked_at = excluded.blocked_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "8f94a5063328f5824cc60bc44819ae87c5acd47220f8de73d0ce5423564cc296"
+}
