@@ -132,3 +132,32 @@ pub fn library_type(monitored_type: &str) -> &'static str {
         "series"
     }
 }
+
+/// Every file path the library holds for a movie.
+///
+/// The upgrade completion compares this against the paths it recorded before the grab: anything new
+/// is the replacement having landed, and only then is the old one safe to remove.
+pub async fn movie_file_paths(pool: &SqlitePool, tmdb_id: i64) -> Result<Vec<String>> {
+    let rows = sqlx::query_scalar!(
+        r#"
+        SELECT file_path AS "file_path!: String"
+        FROM media_items
+        WHERE tmdb_id = ? AND type = 'movie' AND file_path IS NOT NULL
+        "#,
+        tmdb_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// The ids of any library rows pointing at a path — normally one, occasionally none.
+pub async fn items_at_path(pool: &SqlitePool, file_path: &str) -> Result<Vec<String>> {
+    let rows = sqlx::query_scalar!(
+        r#"SELECT id AS "id!: String" FROM media_items WHERE file_path = ?"#,
+        file_path
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}

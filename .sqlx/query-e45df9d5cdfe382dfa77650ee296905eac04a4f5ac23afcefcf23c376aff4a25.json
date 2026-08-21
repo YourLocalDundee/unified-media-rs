@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id             AS \"id!: i64\",\n            item_id,\n            tmdb_id,\n            media_type,\n            old_info_hash,\n            old_file_paths,\n            old_score,\n            new_info_hash,\n            new_release,\n            status,\n            created_at,\n            completed_at\n        FROM pending_upgrades\n        WHERE status = 'pending'\n        ORDER BY created_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tmdb_id",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_type",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "old_info_hash",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "old_file_paths",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "old_score",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "new_info_hash",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "new_release",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "status",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "completed_at",
+        "ordinal": 11,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "e45df9d5cdfe382dfa77650ee296905eac04a4f5ac23afcefcf23c376aff4a25"
+}

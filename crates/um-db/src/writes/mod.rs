@@ -7,5 +7,7 @@
 pub mod grab_blocklist;
 pub mod grab_history;
 pub mod job_runs;
+pub mod media;
 pub mod media_requests;
 pub mod monitored_items;
+pub mod pending_upgrades;

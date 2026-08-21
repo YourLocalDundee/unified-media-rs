@@ -23,7 +23,7 @@ pub mod quality;
 pub mod scope_key;
 
 pub use fake_upscale::{detect_suspicious_upscale, UpscaleCheck};
-pub use flags::{matching_flags, FLAG_KEYS};
+pub use flags::{matching_flags, revision_level, FLAG_KEYS};
 pub use gates::{evaluate_gates, gate_key, GateConfig, GateReason};
 pub use grabber::{
     auto_pick_score, build_search_params, filter_by_scope, find_best_release,

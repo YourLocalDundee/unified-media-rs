@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO pending_upgrades\n            (item_id, tmdb_id, media_type, old_info_hash, old_file_paths, old_score,\n             new_info_hash, new_release, status, created_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)\n        RETURNING id AS \"id!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "69cfdd173124115131aebebaa19f1b9905dd7e67a8afd4d6e687c530edda41e3"
+}

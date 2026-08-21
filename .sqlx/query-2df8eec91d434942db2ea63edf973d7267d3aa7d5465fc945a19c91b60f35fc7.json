@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE pending_upgrades SET status = ?, completed_at = ? WHERE id = ? AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "2df8eec91d434942db2ea63edf973d7267d3aa7d5465fc945a19c91b60f35fc7"
+}
