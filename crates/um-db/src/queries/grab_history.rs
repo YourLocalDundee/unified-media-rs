@@ -111,3 +111,27 @@ pub async fn attempts_for_item(pool: &SqlitePool, item_id: i64) -> Result<i64> {
     .await?;
     Ok(count)
 }
+
+/// The grabs behind items that are downloading and have not been seen to finish yet.
+///
+/// Deliberately *not* one row per item: an item can hold several live grabs — a season split across
+/// packs is the usual case — and any one of them turning up complete is worth recording. The
+/// completion write is guarded on the column still being NULL, so several rows for one item settle
+/// on the first arrival rather than the last.
+pub async fn awaiting_completion(pool: &SqlitePool) -> Result<Vec<GrabbedLink>> {
+    let rows = sqlx::query_as!(
+        GrabbedLink,
+        r#"
+        SELECT
+            gh.item_id    AS "item_id!: i64",
+            gh.info_hash  AS "info_hash!: String",
+            gh.grabbed_at AS "grabbed_at!: i64"
+        FROM grab_history gh
+        JOIN monitored_items mi ON mi.id = gh.item_id
+        WHERE mi.status = 'grabbed' AND mi.download_completed_at IS NULL
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}

@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            mr.user_id                                  AS \"user_id?: String\",\n            mr.title                                    AS \"title!: String\",\n            mr.year                                     AS \"year?: i64\",\n            mr.poster_path                              AS \"poster_path?: String\",\n            COALESCE(u.display_name, u.username)        AS \"requested_by?: String\"\n        FROM media_requests mr\n        LEFT JOIN users u ON u.id = mr.user_id\n        WHERE mr.tmdb_id = ? AND mr.media_type = ? AND mr.status = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id?: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "year?: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "poster_path?: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "requested_by?: String",
+        "ordinal": 4,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "d0b5f9220d701ec1814247b6491d3c3c358992a043b905528725107dceb18ac4"
+}

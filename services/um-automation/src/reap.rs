@@ -24,12 +24,12 @@
 
 use std::collections::HashMap;
 
-use async_trait::async_trait;
 use tracing::{info, warn};
-use um_clients::download::{DetailedTorrent, TorrentDetail};
+use um_clients::download::DetailedTorrent;
 use um_db::queries::grab_history::GrabbedLink;
 use um_db::{queries, writes, SqlitePool};
 
+use crate::client::TorrentRemover;
 use crate::jobs::sanitize;
 
 /// `metaDL`/`forcedMetaDL` zero-peer age threshold, in minutes.
@@ -170,38 +170,15 @@ pub fn plan(
     targets
 }
 
-/// The two client calls the reaper makes.
-///
-/// Narrower than [`TorrentDetail`] on purpose: this is the whole surface the job touches, so what
-/// it can do to a download client is readable from one declaration, and a test stands in for it
-/// without implementing a client. Any [`TorrentDetail`] is one of these.
-#[async_trait]
-pub trait ReapClient: Send + Sync {
-    /// Every torrent the client holds, peer counts and raw states intact.
-    async fn list_torrents(&self) -> um_clients::download::Result<Vec<DetailedTorrent>>;
-    /// Remove one torrent, keeping whatever it wrote to disk. There is no variant that deletes
-    /// files: what is on disk here is partial or absent, and a reaper that could delete files
-    /// would be one wrong hash away from deleting a library.
-    async fn delete_torrent(&self, hash: &str) -> um_clients::download::Result<()>;
-}
-
-#[async_trait]
-impl<T: TorrentDetail + ?Sized> ReapClient for T {
-    async fn list_torrents(&self) -> um_clients::download::Result<Vec<DetailedTorrent>> {
-        self.detailed_torrents().await
-    }
-
-    async fn delete_torrent(&self, hash: &str) -> um_clients::download::Result<()> {
-        let hashes = [hash.to_string()];
-        self.delete_torrents(&hashes, false).await
-    }
-}
-
 /// Run one reaping pass, returning how many torrents were removed.
 ///
 /// A download client that cannot be reached is 0 reaped, not a failure: the job runs every ten
 /// minutes, and a client that is restarting should not fill the run history with errors.
-pub async fn reap(pool: &SqlitePool, client: &dyn ReapClient, now_ms: i64) -> anyhow::Result<u64> {
+pub async fn reap(
+    pool: &SqlitePool,
+    client: &dyn TorrentRemover,
+    now_ms: i64,
+) -> anyhow::Result<u64> {
     let config = ReapConfig::load(pool).await?;
 
     let torrents = match client.list_torrents().await {
@@ -241,7 +218,7 @@ pub async fn reap(pool: &SqlitePool, client: &dyn ReapClient, now_ms: i64) -> an
 
 async fn reap_one(
     pool: &SqlitePool,
-    client: &dyn ReapClient,
+    client: &dyn TorrentRemover,
     target: &ReapTarget,
     config: ReapConfig,
     now_ms: i64,

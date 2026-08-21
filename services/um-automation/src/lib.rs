@@ -4,16 +4,24 @@
 //! item, or why none was grabbed — built on the parse/rank port in `um-rank`. [`context`] is where
 //! its inputs are loaded from the database, so the chain itself stays a pure function. [`jobs`] is
 //! the background runner the pipeline hangs off, and [`schedule`] says when each job fires.
-//! [`reap`] is the first of the job bodies: the one that clears out downloads that stalled.
+//! The job bodies live beside them: [`reap`] clears out downloads that stalled, and
+//! [`availability`] notices the ones that landed. [`client`] and [`notify`] are the seams they
+//! reach the outside world through.
 
+pub mod availability;
+pub mod client;
 pub mod context;
 pub mod decide;
 pub mod jobs;
+pub mod notify;
 pub mod reap;
 pub mod schedule;
 
+pub use availability::check_availability;
+pub use client::{TorrentLister, TorrentRemover};
 pub use context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
 pub use jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
-pub use reap::{reap, ReapClient, ReapConfig, ReapTarget};
+pub use notify::NotifySink;
+pub use reap::{reap, ReapConfig, ReapTarget};
 pub use schedule::Schedule;

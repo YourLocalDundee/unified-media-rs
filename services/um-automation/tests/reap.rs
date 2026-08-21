@@ -8,7 +8,8 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use um_automation::reap::{reap, ReapClient, ReapConfig};
+use um_automation::client::{TorrentLister, TorrentRemover};
+use um_automation::reap::{reap, ReapConfig};
 use um_clients::download::{DetailedTorrent, DownloadError};
 use um_db::testing::TestDb;
 
@@ -48,14 +49,17 @@ impl FakeClient {
 }
 
 #[async_trait]
-impl ReapClient for FakeClient {
+impl TorrentLister for FakeClient {
     async fn list_torrents(&self) -> um_clients::download::Result<Vec<DetailedTorrent>> {
         if self.listing_fails {
             return Err(DownloadError::Login("invalid credentials".to_string()));
         }
         Ok(self.torrents.clone())
     }
+}
 
+#[async_trait]
+impl TorrentRemover for FakeClient {
     async fn delete_torrent(&self, hash: &str) -> um_clients::download::Result<()> {
         if self.delete_fails {
             return Err(DownloadError::Http {

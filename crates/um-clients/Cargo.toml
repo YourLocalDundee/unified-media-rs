@@ -18,6 +18,7 @@ quick-xml.workspace = true
 um-rank.workspace = true
 url.workspace = true
 scraper.workspace = true
+futures.workspace = true
 
 [features]
 # Runs the full 56k-case parse/rank corpus in tests/golden_parse_rank.rs. Off by default so a

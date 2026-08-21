@@ -1,0 +1,38 @@
+//! Marking a request available.
+//!
+//! The only place the automation writes to `media_requests`. Several paths can reach it — the
+//! availability sweep and each of the importer's routes — so the write is guarded on the previous
+//! status: whichever path arrives first changes the row, and the rest match nothing and notify
+//! nobody. That guard is what stops one arrival notifying a user twice.
+
+use sqlx::SqlitePool;
+
+use crate::error::Result;
+
+/// Flip every `approved` request for this title to `available`, returning how many moved.
+///
+/// `auto_delete_at` lands only on quick requests; a long-term request keeps its copy and gets NULL.
+/// It is measured from when the download finished, not from when the library scan noticed, so a
+/// scan that runs hours late does not hand the user a shorter window than they asked for.
+pub async fn mark_available(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+    available_at: i64,
+    auto_delete_at: i64,
+) -> Result<u64> {
+    let result = sqlx::query!(
+        "UPDATE media_requests
+         SET status = 'available',
+             available_at = ?,
+             auto_delete_at = CASE WHEN request_type = 'quick' THEN ? ELSE NULL END
+         WHERE tmdb_id = ? AND media_type = ? AND status = 'approved'",
+        available_at,
+        auto_delete_at,
+        tmdb_id,
+        media_type
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}

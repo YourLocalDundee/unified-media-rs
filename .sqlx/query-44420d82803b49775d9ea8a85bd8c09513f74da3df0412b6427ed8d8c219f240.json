@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            gh.item_id    AS \"item_id!: i64\",\n            gh.info_hash  AS \"info_hash!: String\",\n            gh.grabbed_at AS \"grabbed_at!: i64\"\n        FROM grab_history gh\n        JOIN monitored_items mi ON mi.id = gh.item_id\n        WHERE mi.status = 'grabbed' AND mi.download_completed_at IS NULL\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "info_hash!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "grabbed_at!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "44420d82803b49775d9ea8a85bd8c09513f74da3df0412b6427ed8d8c219f240"
+}

@@ -23,3 +23,26 @@ pub async fn set_status(pool: &SqlitePool, id: i64, status: &str, updated_at: i6
     .await?;
     Ok(result.rows_affected() > 0)
 }
+
+/// Stamp when the download finished, if it has not been stamped already.
+///
+/// The `IS NULL` guard is the point: this is the clock the auto-delete window is measured from, and
+/// a torrent that is still seeding shows up as complete on every sweep. Without the guard the
+/// window would restart every thirty minutes and nothing would ever expire.
+///
+/// Returns whether this call was the one that set it.
+pub async fn mark_download_completed(
+    pool: &SqlitePool,
+    id: i64,
+    completed_at: i64,
+) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE monitored_items SET download_completed_at = ?
+         WHERE id = ? AND download_completed_at IS NULL",
+        completed_at,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}

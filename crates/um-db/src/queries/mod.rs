@@ -30,6 +30,7 @@ pub mod grab_blocklist;
 pub mod grab_history;
 pub mod indexers;
 pub mod media;
+pub mod media_requests;
 pub mod monitored_items;
 pub mod quality;
 pub mod settings;

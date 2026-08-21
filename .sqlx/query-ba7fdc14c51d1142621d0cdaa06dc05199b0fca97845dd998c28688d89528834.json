@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE monitored_items SET download_completed_at = ?\n         WHERE id = ? AND download_completed_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ba7fdc14c51d1142621d0cdaa06dc05199b0fca97845dd998c28688d89528834"
+}

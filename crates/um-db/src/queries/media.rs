@@ -103,3 +103,32 @@ pub async fn owned_tmdb_ids(pool: &SqlitePool, media_type: &str) -> Result<Vec<i
     .await?;
     Ok(rows)
 }
+
+/// Whether one specific title is in the library.
+///
+/// `media_type` is the `media_items` vocabulary, not the automation's: a series is `series` there
+/// and `tv` in `monitored_items`. [`crate::queries::media::library_type`] does that translation, and
+/// getting it wrong means every TV item stays stuck at `grabbed` forever.
+pub async fn is_owned(pool: &SqlitePool, tmdb_id: i64, media_type: &str) -> Result<bool> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT 1 AS "one!: i64" FROM media_items WHERE tmdb_id = ? AND type = ? LIMIT 1"#,
+        tmdb_id,
+        media_type
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// Translate a `monitored_items.type` into the `media_items.type` the scanner writes.
+///
+/// Only `movie` survives the trip unchanged. Everything else is a series, which matches the TS
+/// `item.type === 'movie' ? 'movie' : 'series'` rather than being stricter than it: an unexpected
+/// type must not silently stop matching.
+pub fn library_type(monitored_type: &str) -> &'static str {
+    if monitored_type == "movie" {
+        "movie"
+    } else {
+        "series"
+    }
+}

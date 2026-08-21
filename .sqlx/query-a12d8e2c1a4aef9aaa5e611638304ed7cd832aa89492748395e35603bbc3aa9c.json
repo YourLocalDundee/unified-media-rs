@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_requests\n         SET status = 'available',\n             available_at = ?,\n             auto_delete_at = CASE WHEN request_type = 'quick' THEN ? ELSE NULL END\n         WHERE tmdb_id = ? AND media_type = ? AND status = 'approved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a12d8e2c1a4aef9aaa5e611638304ed7cd832aa89492748395e35603bbc3aa9c"
+}
