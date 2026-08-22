@@ -1,13 +1,13 @@
 //! HTTP surface.
 //!
 //! `/search` reproduces the TS route `app/src/app/api/torznab/search/route.ts` exactly, down to
-//! the `{ results, count }` envelope and the 400 message, because the cutover happens behind the
+//! the `{ results, count }` envelope and the 400 message, because parity is judged behind the
 //! existing contract. Authentication is deliberately absent: the TS route gates on `requireAuth`,
 //! and this service sits on the internal network behind the same gate at the proxy layer — wiring
 //! Authentik forward-auth headers is Phase 4's job.
 //!
 //! Two opt-in parameters extend it past what the TS can do (Phase 1.4). Both default to off, so an
-//! unparameterised `/search` stays byte-identical to the TS response and the Phase 1.5 shadow diff
+//! unparameterised `/search` stays byte-identical to the TS response, which is what a comparison
 //! keeps meaning what it says.
 
 use std::sync::Arc;

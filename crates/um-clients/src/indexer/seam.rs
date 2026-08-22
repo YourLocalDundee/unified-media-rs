@@ -21,7 +21,7 @@
 //! circuit breaker, or the wire shape of [`SearchResult`] changes when it does.
 //!
 //! [`SeederRanker`] remains the default, because it is exactly the ordering `searchAllIndexers`
-//! returns today and the Phase 1.5 shadow diff depends on the default being identical.
+//! returns and the captured corpus was recorded against it.
 
 use super::types::{SearchParams, SearchResult};
 
@@ -32,7 +32,7 @@ pub trait ReleaseRanker: Send + Sync {
 }
 
 /// TS-identical behaviour: results are already deduped and sorted by seeders, so this is a
-/// pass-through. The default, and what shadow-mode diffing compares against.
+/// pass-through. The default, and what the corpus compares against.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SeederRanker;
 

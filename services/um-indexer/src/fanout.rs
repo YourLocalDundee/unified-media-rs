@@ -126,7 +126,7 @@ impl FanOut {
     /// [`FanOut::search`] with the ranking stage chosen per request.
     ///
     /// Ranking is the one stage a caller may reasonably want to vary — automation wants quality
-    /// ordering, a shadow-mode diff wants the TS ordering — and it is pure, so it does not justify
+    /// ordering, a comparison against the TS wants the TS ordering — and it is pure, so it does not justify
     /// a second fan-out with its own circuit-breaker and rate-limiter state.
     pub async fn search_with_ranker(
         &self,

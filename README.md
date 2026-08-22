@@ -1,11 +1,12 @@
 # unified-media-rs
 
-Rust replacement for the [unified-media](https://github.com/YourLocalDundee/unified-media) (unified-frontend)
-TypeScript stack, migrated as a strangler-fig — see
-[`RUST_CONVERSION_PLAN.md`](https://github.com/YourLocalDundee/unified-media/blob/main/docs/incomplete/RUST_CONVERSION_PLAN.md)
-in the TS repo for the full phase-by-phase plan. The TS app stays the system of record and keeps
-running in production until each phase's Rust replacement passes parity, at which point the TS
-code for that slice is deleted.
+A Rust implementation of [unified-media](https://github.com/YourLocalDundee/unified-media) — a clone
+of that app, rewritten. It stands on its own: the TypeScript app keeps running as it is, and is the
+reference for what the behaviour should be rather than something this is queued to replace. Nothing
+here has to go live.
+
+The reason is that I wanted to write it in Rust. The plan is [`docs/PLAN.md`](docs/PLAN.md);
+resuming after a break, start at [`docs/RESUME.md`](docs/RESUME.md).
 
 ## Layout
 
@@ -13,51 +14,44 @@ code for that slice is deleted.
 crates/
   um-models      shared types, serde derives, DB row structs
   um-db          sqlx pool, queries, migrations
+  um-jobs        the shared job runner: schedules, run history, /health
   um-config      env/config loading
   um-clients     indexer, UMT download, TMDB and OpenSubtitles HTTP clients
   um-rank        release-name parsing, quality scoring, the grab decision chain
 services/
-  um-indexer     Phase 1 — indexer aggregation
-  um-automation  Phase 2 — grab pipeline, TV arcs, reaper
-  um-media       Phase 3 — transcode orchestration, playback, subtitles
-  um-api         Phase 4 — everything else server-side
+  um-indexer     indexer aggregation across 24 indexers
+  um-automation  grab pipeline, TV arcs, reaper, the eight background jobs
+  um-media       transcode orchestration, HLS serving, subtitles
+  um-api         everything else server-side (next)
 frontend/
-  um-web         Phase 5 — Leptos app (placeholder until then)
-  um-native      Phase 6 — Tauri 2 mobile shell (placeholder until then)
+  um-web         Leptos app (placeholder)
+  um-native      Tauri 2 mobile shell (placeholder)
 ```
-
-Resuming after a break: [`docs/RESUME.md`](docs/RESUME.md).
 
 ## Status
 
-Phase 0 (groundwork) complete: sqlx baseline of the real schema, the OpenAPI spec of all 118
-routes, and the `um-contract` parity runner.
+**The indexer, the automation and the media service are all complete.** All three build,
+containerise, and run against a seeded copy of the real database.
 
-Phase 1 (indexer service) is code-complete and waiting on its cutover. `um-indexer` serves
-`/search` and `/indexers/status` with per-indexer circuit breaking and Prometheus metrics, over
-both the generic Torznab client and all twenty native adapters, so it covers the same 24 indexers
-the TypeScript does. Release-name parsing and ranking (1.3) are in `um-rank` and pass all 56,408
-captured TS cases; `/search?rank=quality` orders on them (1.4). The service containerises and the
-shadow-mode seam exists on both sides — see
-[`docs/um-indexer-cutover.md`](docs/um-indexer-cutover.md).
+- **`um-indexer`** covers the same 24 indexers the TypeScript does — one generic Torznab client plus
+  twenty native adapters — with per-indexer timeouts, circuit breaking and Prometheus metrics.
+  Release-name parsing and ranking are in `um-rank` and pass all 56,408 captured cases.
+- **`um-automation`** runs all eight background jobs: grab, import, upgrade-scan, reaper,
+  availability, import-lists, collections, auto-delete. Registration is conditional on the
+  environment, so a partial configuration runs what it can instead of failing every tick.
+- **`um-media`** picks the transcode tier, runs ffmpeg with kill-on-drop sessions, serves HLS with
+  the path-traversal class designed out rather than blocked, and handles subtitles — embedded
+  extraction to WebVTT, OpenSubtitles, and the scan/download/recheck passes.
 
-What is left in Phase 1.5 is the part that cannot be written: deploying the container and watching
-a week of real shadow traffic before flipping and deleting the TypeScript indexer layer.
+Web Push is the one piece not ported; it needs VAPID signing and the subscription table.
 
-Phase 2 (automation) is code-complete. All eight jobs the TypeScript scheduler runs — grab,
-import, upgrade-scan, reaper, availability, import-lists, collections, auto-delete — are ported,
-registered and running in `um-automation`. Registration is conditional on the environment, so a
-partial deployment runs what it can rather than failing every tick on what it is missing. grab and
-upgrade-scan search through um-indexer over HTTP rather than duplicating its fan-out. The service
-containerises and exposes a `/health` endpoint reporting what each job last did; Web Push is the
-one piece of the TS automation layer not yet ported. What is left is the cutover itself — see
-[`docs/um-automation-cutover.md`](docs/um-automation-cutover.md).
+Next is **`um-api`**: auth first, then the rest of the server-side surface against
+`contracts/openapi.yaml`, which describes all 118 routes.
 
-The Rust services run on **their own database**, built from the TS app's by `um-seed` — the TS app
-keeps its own and never goes down. See [`docs/two-databases.md`](docs/two-databases.md) for what
-that unblocked and what it costs.
-
-The TS app remains the system of record.
+The services run on **their own database**, built from a snapshot by `um-seed` so everything runs
+against real data without touching the original — see
+[`docs/two-databases.md`](docs/two-databases.md). Building and running them is in
+[`docs/running.md`](docs/running.md).
 
 ## Dev
 
@@ -72,4 +66,4 @@ cargo test -p um-clients --features golden-parity   # the 56k-case parse/rank co
 Two captured corpora gate the risky ports, both replayed with no network:
 [`tests/fixtures/golden-parse-rank`](tests/fixtures/golden-parse-rank) for release-name parsing and
 ranking, and [`tests/fixtures/indexer-adapters`](tests/fixtures/indexer-adapters) for the native
-indexer adapters.
+indexer adapters. When something in a parser looks arbitrary, capture first, then port.

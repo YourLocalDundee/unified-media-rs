@@ -1,9 +1,9 @@
 //! Black-box contract test runner for unified-media.
 //!
 //! The suite is defined declaratively (see [`manifest`]) and executed against a base URL, so the
-//! same case list validates the TypeScript app today and each Rust service at cutover. `compare`
-//! runs one case list against two base URLs and diffs the responses, which is what Phase 1.5
-//! shadow-mode needs.
+//! same case list validates the TypeScript app and each Rust service that replaces a route group.
+//! `compare` runs one case list against two base URLs and diffs the responses, which is how the two
+//! implementations get held against each other.
 
 pub mod assertions;
 pub mod auth;

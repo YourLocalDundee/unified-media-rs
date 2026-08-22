@@ -1,7 +1,7 @@
 //! End-to-end tests for the runner itself.
 //!
 //! Three things get proved here, and they are the reasons the harness can be trusted before the
-//! real cutover:
+//! a real run:
 //!   1. the shipped manifest passes clean against a target that implements the contract,
 //!   2. compare mode finds real drift and does not flag the fields tolerance covers,
 //!   3. the same case list reaches a real Rust service (um-indexer) and the TS-shaped mock, and
@@ -287,7 +287,7 @@ fn metrics_handle() -> metrics_exporter_prometheus::PrometheusHandle {
 }
 
 /// The first real cross-implementation diff: the TS-shaped mock of `/api/torznab/search` against
-/// um-indexer's `/search`, which is the route Phase 1.5 shadows.
+/// um-indexer's `/search`, the route with a Rust implementation to compare against.
 ///
 /// The database has the baseline schema and no indexer rows, so the fan-out has nothing to call
 /// and makes no outbound request — the case is about the envelope and the 400, which is the part

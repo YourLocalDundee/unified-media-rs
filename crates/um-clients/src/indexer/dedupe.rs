@@ -11,7 +11,7 @@ use super::types::SearchResult;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DedupeMode {
     /// Exactly what `searchAllIndexers` does today: dedupe on infohash, keep every hash-less
-    /// result untouched. Use this for shadow-mode diffing against the TS implementation.
+    /// result untouched. Use this when comparing against the TS implementation.
     InfoHashOnly,
     /// Infohash, falling back to GUID and then download URL when the indexer exposes no hash.
     /// Catches the duplicate rows that download-URL-only trackers (BT.etree, Shana Project) and

@@ -8,7 +8,7 @@ pub type Result<T> = std::result::Result<T, DownloadError>;
 pub enum DownloadError {
     /// Non-2xx from the client's API. The TS side reports
     /// `qBittorrent {method} {path}: {status}`; the same three facts are kept here so a log grep
-    /// still works after cutover.
+    /// works against either side.
     #[error("{method} {path}: {status}")]
     Http {
         method: &'static str,

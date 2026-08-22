@@ -56,7 +56,7 @@ fn params_for(query: &str) -> SearchParams {
     }
 }
 
-/// Compare against the captured TS output through the serialised form, which is what a shadow diff
+/// Compare against the captured TS output through the serialised form, which is what a comparison
 /// compares too — so this asserts the wire shape as well as the values.
 fn as_wire(results: &[um_clients::indexer::SearchResult]) -> Value {
     serde_json::to_value(results).expect("serialise")

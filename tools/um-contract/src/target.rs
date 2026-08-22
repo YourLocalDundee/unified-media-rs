@@ -21,7 +21,7 @@ pub struct Credentials {
 /// How a target authenticates.
 ///
 /// The TS app and the future `um-api` use the SQLite cookie session. A single Rust service behind
-/// the internal network (um-indexer today) has no auth of its own, and a shadow-diff run has to be
+/// the internal network (um-indexer today) has no auth of its own, and a two-target run has to be
 /// able to say so instead of pretending a 307 is a payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuthMode {

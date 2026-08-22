@@ -1,8 +1,9 @@
-# um-contract — the parity harness (Phase 0.2)
+# um-contract — the parity harness
 
 A black-box contract suite that runs against a base URL. The same case list validates the
-TypeScript app today and each Rust service at cutover, and `compare` runs it against two base URLs
-and diffs the responses, which is what Phase 1.5 shadow mode needs.
+TypeScript app and each Rust service that reimplements a route group, and `compare` runs it against
+two base URLs and diffs the responses, which is how the two implementations get held against each
+other.
 
 Cases are declarative. There are no hand-written test functions per route — a manifest describes
 route, method, auth level, request body and expected shape, and the runner does the rest.
@@ -136,15 +137,15 @@ Each case is executed against both targets. Expectations are checked on both sid
 responses are compared: status, redirect target, and the JSON body after tolerance rules are
 applied. A case fails if either side breaks the contract or the two differ.
 
-Three flags make the strangler fig workable, because a route rarely keeps its URL or its auth when
-it moves:
+Three flags make a two-target run workable, because a route rarely keeps its URL or its auth in the
+rewrite:
 
 - `--compare-rewrite /api/torznab=` — the TS app serves `/api/torznab/search`; um-indexer serves
   `/search`.
 - `--compare-no-auth` — um-indexer sits on the internal network and has no auth of its own, so the
   candidate side sends no cookie.
 - `--exclude-tag ts-gate` — cases that assert the TS app's own gating cannot be true of a bare
-  service, so a shadow run drops them.
+  service, so a two-target run drops them.
 
 ### Tolerance
 
@@ -256,7 +257,7 @@ x-um-contract:
     ignore: ["$.results"]
     unordered: ["$"]
     ignore_body: false
-  rewrite:                # where this route lives after the move, for shadow runs
+  rewrite:                # where this route lives in the Rust service, for two-target runs
     um-indexer: /search
 ```
 

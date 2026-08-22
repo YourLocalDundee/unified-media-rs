@@ -25,7 +25,7 @@ pub type Result<T> = std::result::Result<T, TmdbError>;
 
 #[derive(Debug, Error)]
 pub enum TmdbError {
-    /// Same text as the TS side, so a log grep survives the cutover.
+    /// Same text as the TS side, so a log grep written against one works against the other.
     #[error("TMDB {status}: {path}")]
     Http { status: u16, path: String },
 

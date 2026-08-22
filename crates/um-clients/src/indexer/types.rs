@@ -66,9 +66,9 @@ pub struct SearchParams {
 /// One release returned by an indexer.
 ///
 /// The serialised shape is exactly the TS `TorznabResult` (camelCase, `imdbId` omitted when
-/// absent) so a shadow-mode diff against the TS implementation compares like with like.
+/// absent) so a comparison against the TS implementation is like for like.
 /// `guid` and `indexer_id` are carried for dedup and metrics and are deliberately not serialised —
-/// the TS type has no such fields and the wire contract is frozen until cutover.
+/// the TS type has no such fields and the wire shape is what the corpus was captured against.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {

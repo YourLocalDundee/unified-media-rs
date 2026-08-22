@@ -17,8 +17,8 @@ use um_contract::target::{AuthMode, Target};
     name = "um-contract",
     about = "Black-box contract suite for unified-media",
     long_about = "Runs a declarative case manifest against a base URL. The same suite validates \
-                  the TypeScript app today and each Rust service at cutover; `compare` runs it \
-                  against two base URLs and diffs the responses (Phase 1.5 shadow mode).\n\n\
+                  the TypeScript app and each Rust service; `compare` runs it against two base \
+                  URLs and diffs the responses.\n\n\
                   Credentials come from the environment only: UMC_USER_USERNAME/PASSWORD and \
                   UMC_ADMIN_USERNAME/PASSWORD."
 )]

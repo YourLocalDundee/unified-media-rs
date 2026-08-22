@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::js::re;
 
 /// Structured metadata for one release name. Mirrors `ReleaseMeta` in `automation/types.ts`,
-/// including the serialised field names, so a shadow diff compares like with like.
+/// including the serialised field names, so a comparison is like for like.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseMeta {

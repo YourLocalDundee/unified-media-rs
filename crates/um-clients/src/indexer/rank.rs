@@ -11,8 +11,8 @@
 //! the ordering is the same for every caller.
 //!
 //! Both behaviours are off unless a caller asks for them. The TS `searchAllIndexers` returns
-//! infohash-deduped results in seeder order, the cutover happens behind that contract, and the
-//! Phase 1.5 shadow diff is only meaningful while the default matches byte for byte.
+//! infohash-deduped results in seeder order, and the captured corpus compares against exactly
+//! that, so the default has to keep matching it byte for byte.
 
 use std::collections::HashMap;
 

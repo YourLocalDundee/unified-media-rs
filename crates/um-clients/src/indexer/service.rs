@@ -5,7 +5,7 @@
 //! that state, rather than two disagreeing about which tracker is currently in a backoff.
 //!
 //! The endpoint is the same `/search` the TS route serves, so this client is what the automation
-//! would have to grow anyway at cutover, and it can be pointed at either side.
+//! is small, and it can be pointed at either implementation.
 
 use std::time::Duration;
 
@@ -48,7 +48,7 @@ struct ErrorEnvelope {
 /// How results should be ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Ranking {
-    /// Seeder order, byte-identical to the TS route. The default while the shadow diff still runs.
+    /// Seeder order, byte-identical to the TS route. The default, and what the corpus expects.
     #[default]
     Seeders,
     /// Ordered by what the release name says.
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn seeder_order_sends_no_rank_parameter_at_all() {
-        // The default has to stay byte-identical to the TS route while the shadow diff runs.
+        // The default stays byte-identical to the TS route, which is what the corpus checks.
         let params = SearchParams {
             q: Some("Arrival".to_string()),
             ..SearchParams::default()

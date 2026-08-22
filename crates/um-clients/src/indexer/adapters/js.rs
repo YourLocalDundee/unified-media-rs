@@ -2,7 +2,7 @@
 //!
 //! Each of these shows up in a URL or a field of every result, so "close enough" is not close
 //! enough: a differently-encoded query string is a different search, and a differently-formatted
-//! date is a diff in every row of a shadow comparison.
+//! date is a difference in every row when the two are compared.
 
 /// `encodeURIComponent`.
 ///

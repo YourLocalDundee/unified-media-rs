@@ -1,4 +1,4 @@
-//! Two-target response diffing — the mechanism Phase 1.5 shadow mode needs.
+//! Two-target response diffing: ask both implementations the same question, diff the answers.
 //!
 //! Both responses are normalised with the case's tolerance rules (drop volatile fields, sort
 //! arrays that are legitimately unordered, allow numeric slack) and then compared structurally.

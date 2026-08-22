@@ -10,7 +10,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum IndexerError {
     /// Non-2xx response. The TS side reports exactly `HTTP {status}`; keep the same text so log
-    /// greps and the shadow diff line up.
+    /// greps written against either side line up.
     #[error("HTTP {0}")]
     Http(u16),
 
