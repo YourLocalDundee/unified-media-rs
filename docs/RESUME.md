@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`b6a7d43` in the TypeScript repo and `c8f344e` here.
+`b6a7d43` in the TypeScript repo and `0f99caa` here.
 
 ## State
 
@@ -55,7 +55,7 @@ and ntfy notifications are already done.
 
 After the two cutovers: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommission).
 
-## Phase 3 is under way: 3.1, 3.2 and 3.3 are done
+## Phase 3 is under way: 3.1 to 3.4 are done
 
 `um-media` builds, containerises and serves. It has been smoke-tested end to end against a snapshot
 of the real database, but it has never seen real media or a real render node — everything below is
@@ -69,6 +69,9 @@ gated on tests and a fixture, not on a file anybody has watched.
   argument vector, so none of it needs ffmpeg present.
 * **3.3 — serving.** `segments.rs` is the URL space, `probe.rs` the ffprobe wrapper, `routes.rs` the
   endpoints. `services/um-media/Dockerfile` builds a 760 MB image; ffmpeg is most of it.
+* **3.4 — subtitles.** `subtitles.rs` extracts embedded tracks to WebVTT and converts downloaded
+  SubRip; `um-clients::opensubtitles` is the API client; `wants.rs` holds the pipeline's decisions
+  and `subtitle_jobs.rs` the passes that use them.
 
 Things to know before working on the rest of the phase:
 
@@ -96,9 +99,45 @@ comparing the two sides during a cutover:
    TypeScript served a manifest transcoded under a different index than its own segment requests
    used, which meant a playlist followed by a permanent 503 on every segment in it.
 
-**Next is 3.4** — OpenSubtitles integration, plus extracting embedded text subtitles to WebVTT.
-The extraction half sits directly on what 3.2 already does with ffmpeg. After that, 3.5 is the
-per-client cutover, which needs a deploy like the other two.
+Three more things about 3.4, because they are the parts that are easy to get quietly wrong:
+
+* **`skipped` and `failed` are not interchangeable, and the difference is permanent.** The scanner
+  recreates wants with `INSERT OR IGNORE`, so it never revives a row that already exists — a want
+  marked `failed` is never retried and never recreated. Only a real error is `failed`; "nothing
+  uploaded yet" is `skipped`, and a periodic recheck puts those back.
+* **`normalize_lang` is a security guard, not a tidy-up.** The tag becomes a filename segment
+  beside the media, so anything that is not a bare ISO 639 tag is refused rather than sanitised.
+  That is the audit's A-2.
+* **Logging in to OpenSubtitles is not optional in practice.** Without credentials the account
+  draws on an anonymous bucket of roughly 100 downloads a day instead of 1000, so a deployment
+  that "works" without them quietly runs at a tenth of the ceiling and starts failing in the
+  evening.
+
+## What is not wired up, and the decision it is waiting on
+
+**The three subtitle jobs have nowhere to run yet.** The TypeScript schedules a weekly recheck
+(Sunday 02:30), a library scan (03:00) and a download pass (03:30). `SubtitleService` has a method
+for each and they are tested, but `um-media` is an HTTP service with no job runner, so nothing
+calls them on a timer.
+
+The runner to use already exists — `Schedule` and the job registry in
+`services/um-automation/src/{schedule,jobs}.rs`. It is not automation-specific: it models "a period
+and an offset into it", records runs to `job_runs`, and reports the last run of each job on
+`/health`. Using it from um-media means moving it into a shared crate.
+
+That is worth doing rather than duplicating — Phase 4's `um-api` will want the same thing — but it
+edits um-automation, which is code-complete and queued for a cutover, so it is a change to make
+deliberately rather than as a side effect. The alternative is a second small scheduler inside
+um-media and two copies to keep in step. **This is the open decision; nothing else in the phase is
+blocked on it.**
+
+One gap the move would have to cover: `Schedule` has `every_minutes`, `every_hours_at` and
+`daily_at`, but nothing weekly, and the recheck is weekly. A seven-day period needs its offset to
+account for the epoch having been a Thursday, which is exactly the sort of thing to get wrong once
+and never notice.
+
+**After that, 3.5** is the per-client cutover — web player first, native apps once stable — which
+needs a deploy like the other two.
 
 ## Discipline that has paid off
 
