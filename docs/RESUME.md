@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`b6a7d43` in the TypeScript repo and `43657f0` here.
+`b6a7d43` in the TypeScript repo and `c8f344e` here.
 
 ## State
 
@@ -55,97 +55,50 @@ and ntfy notifications are already done.
 
 After the two cutovers: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommission).
 
-## Phase 3 has started, on the half that needs nothing deployed
+## Phase 3 is under way: 3.1, 3.2 and 3.3 are done
 
-**3.1 is done.** `services/um-media/src/transcode.rs` picks the tier and builds the ffmpeg argument
-vector; `codecs.rs` classifies what a browser can decode and picks the track it will actually play.
-Both are pure, so all 28 tests are tables of codec combinations rather than fixtures on disk.
+`um-media` builds, containerises and serves. It has been smoke-tested end to end against a snapshot
+of the real database, but it has never seen real media or a real render node — everything below is
+gated on tests and a fixture, not on a file anybody has watched.
 
-Two things to know before working on the rest of the phase:
+* **3.1 — the tier decision.** `transcode.rs` picks the tier and builds the ffmpeg argument vector;
+  `codecs.rs` classifies what a browser can decode and picks the track it will play. Both pure, so
+  the tests are tables of codec combinations rather than fixtures on disk.
+* **3.2 — running them.** `session.rs`: one child per (media, audio track), the concurrency cap,
+  and cache eviction. Tests run against a shell script standing in for ffmpeg, handed the real
+  argument vector, so none of it needs ffmpeg present.
+* **3.3 — serving.** `segments.rs` is the URL space, `probe.rs` the ffprobe wrapper, `routes.rs` the
+  endpoints. `services/um-media/Dockerfile` builds a 760 MB image; ffmpeg is most of it.
 
-* **There are four tiers, not the three the plan names.** `full_software` (libx264) was added
-  after the plan was written, as the escape hatch for a missing render node or VAAPI artefacts.
-  Tier C fails loudly rather than falling back on its own, because a silent fallback turns a
-  misconfigured render node into a pegged CPU with nothing saying why.
-* **The two browser-safe audio sets are different sets and must not be merged.** Direct play is
-  the broader one; opus, flac and vorbis are in it and not in the HLS TS one. Merging them either
-  forces HLS onto files that direct-play fine, or remuxes something the browser cannot decode. A
-  test asserts on exactly those three codecs.
+Things to know before working on the rest of the phase:
 
-Next in the phase is 3.2, the ffmpeg process management: sessions owning their child handles, with
-kill-on-drop so an orphaned transcode cannot outlive the session that started it.
+* **There are four tiers, not the three the plan names.** `full_software` (libx264) was added after
+  the plan was written, as the escape hatch for a missing render node or VAAPI artefacts. Tier C
+  fails loudly rather than falling back on its own, because a silent fallback turns a misconfigured
+  render node into a pegged CPU with nothing saying why.
+* **The two browser-safe audio sets are different sets and must not be merged.** Direct play is the
+  broader one; opus, flac and vorbis are in it and not in the HLS TS one. Merging them either
+  forces HLS onto files that direct-play fine, or remuxes something the browser cannot decode.
+* **`resolve()` in `segments.rs` takes no strings, and that is the security property.** Every path
+  component is a type that can only be made by parsing. Anything added to the URL space has to
+  arrive the same way, or the traversal class reopens.
+* **The container needs three things the other two do not:** ffmpeg in the image, a real volume for
+  `TRANSCODE_CACHE`, and `/dev/dri/renderD128` with the `render` gid in `group_add`. None of the
+  three fails at startup — a missing render node first shows up when somebody plays an HEVC file.
 
-## What the service reads
+**Two behaviour differences from the TypeScript, both deliberate**, and both worth knowing before
+comparing the two sides during a cutover:
 
-The environment decides where things are: `DB_PATH`, `UMT_URL` / `UMT_USERNAME` / `UMT_PASSWORD`,
-`TMDB_ACCESS_TOKEN`, `MEDIA_ROOTS`, `DOWNLOADS_COMPLETE`, `UM_AUTOMATION_ADDR`, `UM_INDEXER_URL`
-(defaults to `http://um-indexer:8081`). Two things come from elsewhere on purpose: the Trakt client
-id is read from the `trakt_client_id` row in `app_settings`,
-not the environment, because it is set from the admin page rather than a redeploy; and the
-notification channels (`notify_discord_webhook`, `notify_ntfy_url`, `notify_on_available`) are read
-fresh on every send, so flipping one in the admin page takes effect without restarting the
-container.
+1. A child can no longer outlive its session. The TypeScript never kills a transcode, so an ffmpeg
+   started for a player that closed a second later encodes to the end of the file. The cost of the
+   change is a half-built cache where the runaway left a complete one.
+2. A request for an audio track the file does not have now redirects to the canonical `aN` URL. The
+   TypeScript served a manifest transcoded under a different index than its own segment requests
+   used, which meant a playlist followed by a permanent 503 on every segment in it.
 
-## How to work in this repo
-
-**There is no cargo, rustc, node or npm on this host.** Everything runs in a container.
-
-```bash
-# Rust. Always --offline; the cargo home is a mounted volume.
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs test --offline --workspace
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs clippy --offline --all-targets --all-features -- -D warnings
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs fmt --all
-
-# The 56k-case parse/rank corpus, which CI always runs.
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs test --offline -p um-clients --features golden-parity
-
-# TypeScript, in the other repo.
-docker run --rm -u $(id -u):$(id -g) -v /home/joe/unified-media/app:/app -w /app \
-  node:24-slim node_modules/.bin/vitest run
-
-# Containers, built from the workspace root (each Dockerfile explains why).
-docker build -f services/um-indexer/Dockerfile -t um-indexer:1 .
-docker build -f services/um-automation/Dockerfile -t um-automation:1 .
-```
-
-**Adding a sqlx query needs a database to check it against.** sqlx-cli is not in the image; the
-recipe is at the top of `crates/um-db/src/queries/mod.rs`. In short: migrate a scratch database,
-then build with `DATABASE_URL` and `SQLX_OFFLINE_DIR` set, and commit the new `.sqlx/*.json` files
-that appear. Porting the rest of Phase 2 added enough new queries that this recipe now runs often —
-worth keeping the scratch database around rather than rebuilding it each time.
-
-**Two live tests are `#[ignore]`d** and need credentials from
-`/home/joe/docker/unified-media/.env`: `um-clients/tests/umt_live.rs` (needs
-`--network gluetun_default`) and `tmdb_live.rs`. Both are read-only and print counts, never titles.
-
-## Things that will bite
-
-* **FlareSolverr answers to `gluetun:8191`, not `flaresolverr:8191`** — it runs inside gluetun's
-  network namespace. Same shape as the qBittorrent gotcha. This silently cost two adapters on the
-  first capture run.
-* **The um-indexer container must run as uid 1001.** It opens the database read-only, but attaching
-  to a WAL database updates its `-shm`, so it needs write permission on the *directory*.
-* **Never point tooling at the live database directly.** Snapshot it read-only first:
-  `sqlite3 "file:/data/unified.db?mode=ro" ".backup /out/snap.db"` against the
-  `unified-media_unified-db` volume.
-* **Two adapters are broken at source, not by the port.** `solidtorrents` 5xxs intermittently, and
-  Tokyo Toshokan returns 500 for "the matrix" while answering "one piece".
-* **A refresh replaces TS-owned tables.** The automation now writes to several of them, so
-  `um-seed` refuses to refresh a database it has already run against — `--force` overrides. See
-  `two-databases.md`.
-* **`MEDIA_ROOTS` and `DOWNLOADS_COMPLETE` have to be spelled exactly as the download client and the
-  scanner see them.** Nothing checks that the three agree, so a mismatch does not error — the files
-  land somewhere real but unwatched, and the item never leaves `grabbed`. The path contract is
-  documented at the top of `services/um-automation/src/paths.rs`.
-* **The duplicate guard and the importer both depend on `MEDIA_ROOTS`, in opposite directions.** The
-  importer places files into it; the guard refuses to delete any torrent whose data is already
-  inside it, because the importer's primary path moves the torrent into the library, so once placed
-  the torrent's data *is* the library file. With `MEDIA_ROOTS` unset the guard resolves nothing at
-  all rather than risk deleting something it cannot verify.
-* **um-automation writes, unlike um-indexer.** The importer and auto-delete place and remove files
-  in the library, on top of writing their own database, so uid 1001 has to own both the database
-  directory and the library tree. A mismatch there does not fail at startup either — it fails the
-  first time a job tries to place or remove a file.
+**Next is 3.4** — OpenSubtitles integration, plus extracting embedded text subtitles to WebVTT.
+The extraction half sits directly on what 3.2 already does with ffmpeg. After that, 3.5 is the
+per-client cutover, which needs a deploy like the other two.
 
 ## Discipline that has paid off
 
