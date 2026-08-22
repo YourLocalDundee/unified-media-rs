@@ -15,14 +15,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context;
 use axum::extract::State;
 use axum::{routing::get, Json, Router};
-use serde_json::json;
 use tracing_subscriber::EnvFilter;
 use um_automation::config::{Config, DEFAULT_ADDR};
 use um_automation::notify::Configured;
 use um_automation::scan::Deferred;
 use um_automation::{
     auto_delete, availability, collections, dedupe, grab, import, import_lists, reap, upgrade,
-    Importer, Job, JobHistory, Outcome, Schedule, Scheduler,
+    Importer, Job, JobHistory, Schedule, Scheduler,
 };
 
 fn now_ms() -> i64 {
@@ -55,27 +54,7 @@ async fn health_check() -> anyhow::Result<()> {
 
 /// What each job last did, for whoever is asking why something has not been grabbed.
 async fn health(State(history): State<Arc<JobHistory>>) -> Json<serde_json::Value> {
-    let runs: Vec<serde_json::Value> = history
-        .snapshot()
-        .await
-        .into_iter()
-        .map(|run| {
-            let (outcome, count) = match run.outcome {
-                Outcome::Ok(count) => ("ok", Some(count)),
-                Outcome::Failed => ("failed", None),
-                Outcome::Overlapped => ("overlapped", None),
-            };
-            json!({
-                "job": run.name,
-                "startedAt": run.started_at,
-                "durationMs": run.duration.as_millis() as u64,
-                "outcome": outcome,
-                "count": count,
-                "error": run.error,
-            })
-        })
-        .collect();
-    Json(json!({ "status": "ok", "jobs": runs }))
+    Json(history.health_json().await)
 }
 
 #[tokio::main]

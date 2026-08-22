@@ -30,7 +30,7 @@ use um_db::queries::grab_history::GrabbedLink;
 use um_db::{queries, writes, SqlitePool};
 
 use crate::client::TorrentRemover;
-use crate::jobs::sanitize;
+use um_jobs::sanitize;
 
 /// `metaDL`/`forcedMetaDL` zero-peer age threshold, in minutes.
 const DEFAULT_METADATA_MINUTES: i64 = 60;

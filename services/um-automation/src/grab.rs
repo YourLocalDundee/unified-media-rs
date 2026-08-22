@@ -31,7 +31,7 @@ use um_rank::{gate_key, Candidate, MediaType, ScopeItem};
 
 use crate::context::{blocklist, gate_config, tier_table, ProfileContext};
 use crate::decide::{decide, is_degenerate_scope, DecisionInputs, ScoredCandidate, SkipReason};
-use crate::jobs::sanitize;
+use um_jobs::sanitize;
 
 /// A claim is held across a search and a client add — seconds. Anything older than this belongs to
 /// a process that died mid-grab.

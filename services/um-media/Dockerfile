@@ -24,6 +24,7 @@ ENV SQLX_OFFLINE=true CARGO_TERM_COLOR=never
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates/um-models/Cargo.toml crates/um-models/
 COPY crates/um-db/Cargo.toml crates/um-db/
+COPY crates/um-jobs/Cargo.toml crates/um-jobs/
 COPY crates/um-config/Cargo.toml crates/um-config/
 COPY crates/um-clients/Cargo.toml crates/um-clients/
 COPY crates/um-rank/Cargo.toml crates/um-rank/
@@ -36,7 +37,8 @@ COPY frontend/um-native/Cargo.toml frontend/um-native/
 COPY tools/um-contract/Cargo.toml tools/um-contract/
 COPY tools/um-seed/Cargo.toml tools/um-seed/
 RUN set -eu; \
-    for crate in crates/um-models crates/um-db crates/um-config crates/um-clients crates/um-rank; do \
+    for crate in crates/um-models crates/um-db crates/um-jobs crates/um-config \
+                  crates/um-clients crates/um-rank; do \
       mkdir -p "$crate/src" && echo "" > "$crate/src/lib.rs"; \
     done; \
     for svc in services/um-indexer services/um-automation services/um-media services/um-api \
@@ -70,11 +72,15 @@ RUN apt-get update \
 
 # Runs unprivileged, as the uid that owns the database volume.
 #
-# 1001 is the app image's `nextjs` user, which owns `unified-db`. That is not a preference: the
-# service opens the database read-only, but a WAL database is attached by reading and updating its
-# `-shm` index, so the process needs write permission on the directory. Running as any other uid
-# fails at startup with "attempt to write a readonly database". Override with `user:` in compose if
-# the volume is ever chowned to something else.
+# 1001 is the app image's `nextjs` user, which owns `unified-db`. That is not a preference: even
+# read-only, a WAL database is attached by reading and updating its `-shm` index, so the process
+# needs write permission on the directory. Running as any other uid fails at startup with "attempt
+# to write a readonly database". Override with `user:` in compose if the volume is ever chowned to
+# something else.
+#
+# Whether the database itself is opened read-only depends on the deployment: serving playback only
+# reads, but the subtitle jobs write `subtitle_wants` and `job_runs`, so setting
+# OPENSUBTITLES_API_KEY turns this into a service that writes. The startup log says which it did.
 #
 # Two more things this uid has to reach, which um-indexer's does not:
 #

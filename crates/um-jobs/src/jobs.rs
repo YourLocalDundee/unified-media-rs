@@ -2,7 +2,7 @@
 //!
 //! Ported from the TS `initScheduler`, which registers eight cron jobs for the pipeline. What is
 //! here is the machinery around them — scheduling, failure isolation, overlap handling and run
-//! recording. The job bodies land as their dependencies do.
+//! recording. The job bodies live with the service that owns them.
 //!
 //! Three things it does that the node-cron version could not:
 //!
@@ -139,6 +139,34 @@ impl JobHistory {
         runs.sort_by_key(|run| run.name);
         runs
     }
+
+    /// The snapshot as the JSON a `/health` endpoint returns.
+    ///
+    /// Shared so every service in the workspace answers in the same shape — whoever is asking why
+    /// something has not happened should not have to learn a second format to find out.
+    pub async fn health_json(&self) -> serde_json::Value {
+        let runs: Vec<serde_json::Value> = self
+            .snapshot()
+            .await
+            .into_iter()
+            .map(|run| {
+                let (outcome, count) = match run.outcome {
+                    Outcome::Ok(count) => ("ok", Some(count)),
+                    Outcome::Failed => ("failed", None),
+                    Outcome::Overlapped => ("overlapped", None),
+                };
+                serde_json::json!({
+                    "job": run.name,
+                    "startedAt": run.started_at,
+                    "durationMs": run.duration.as_millis() as u64,
+                    "outcome": outcome,
+                    "count": count,
+                    "error": run.error,
+                })
+            })
+            .collect();
+        serde_json::json!({ "status": "ok", "jobs": runs })
+    }
 }
 
 fn now_ms() -> i64 {
@@ -156,7 +184,10 @@ fn now_secs() -> u64 {
 }
 
 /// Strip CR/LF so a title or an error message from the database cannot forge extra log lines.
-pub(crate) fn sanitize(text: &str) -> String {
+///
+/// Lives here rather than beside any one job because every job that logs something a user or a
+/// tracker chose the text of needs it.
+pub fn sanitize(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
 }
 
@@ -355,6 +386,35 @@ mod tests {
         assert_eq!(runs.len(), 2, "one entry per job, not one per run");
         assert_eq!(runs[0].name, "availability");
         assert_eq!(runs[1].name, "upgrade-scan");
+    }
+
+    #[tokio::test]
+    async fn the_health_json_reports_every_job_the_same_way() {
+        let history = JobHistory::default();
+        run_once(
+            &Job::new("scan", Schedule::daily_at(3, 0), || async { Ok(7) }),
+            &history,
+        )
+        .await;
+        run_once(
+            &Job::new("download", Schedule::daily_at(3, 30), || async {
+                anyhow::bail!("quota")
+            }),
+            &history,
+        )
+        .await;
+
+        let health = history.health_json().await;
+        assert_eq!(health["status"], "ok");
+        let jobs = health["jobs"].as_array().expect("jobs array");
+        assert_eq!(jobs.len(), 2);
+        // Sorted by name, so the shape is stable for anything reading it.
+        assert_eq!(jobs[0]["job"], "download");
+        assert_eq!(jobs[0]["outcome"], "failed");
+        assert!(jobs[0]["count"].is_null());
+        assert_eq!(jobs[1]["job"], "scan");
+        assert_eq!(jobs[1]["outcome"], "ok");
+        assert_eq!(jobs[1]["count"], 7);
     }
 
     #[test]

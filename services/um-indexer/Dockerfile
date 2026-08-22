@@ -24,6 +24,7 @@ ENV SQLX_OFFLINE=true CARGO_TERM_COLOR=never
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates/um-models/Cargo.toml crates/um-models/
 COPY crates/um-db/Cargo.toml crates/um-db/
+COPY crates/um-jobs/Cargo.toml crates/um-jobs/
 COPY crates/um-config/Cargo.toml crates/um-config/
 COPY crates/um-clients/Cargo.toml crates/um-clients/
 COPY crates/um-rank/Cargo.toml crates/um-rank/
@@ -36,7 +37,8 @@ COPY frontend/um-native/Cargo.toml frontend/um-native/
 COPY tools/um-contract/Cargo.toml tools/um-contract/
 COPY tools/um-seed/Cargo.toml tools/um-seed/
 RUN set -eu; \
-    for crate in crates/um-models crates/um-db crates/um-config crates/um-clients crates/um-rank; do \
+    for crate in crates/um-models crates/um-db crates/um-jobs crates/um-config \
+                  crates/um-clients crates/um-rank; do \
       mkdir -p "$crate/src" && echo "" > "$crate/src/lib.rs"; \
     done; \
     for svc in services/um-indexer services/um-automation services/um-media services/um-api \

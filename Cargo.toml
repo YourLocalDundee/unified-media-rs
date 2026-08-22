@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/um-models",
     "crates/um-db",
+    "crates/um-jobs",
     "crates/um-config",
     "crates/um-clients",
     "crates/um-rank",
@@ -46,6 +47,7 @@ wiremock = "0.6"
 
 um-models = { path = "crates/um-models" }
 um-db = { path = "crates/um-db" }
+um-jobs = { path = "crates/um-jobs" }
 um-config = { path = "crates/um-config" }
 um-clients = { path = "crates/um-clients" }
 um-rank = { path = "crates/um-rank" }

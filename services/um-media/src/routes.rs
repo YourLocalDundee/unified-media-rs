@@ -19,7 +19,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
     routing::get,
-    Router,
+    Json, Router,
 };
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -38,11 +38,14 @@ pub struct AppState {
     pub registry: TranscodeRegistry,
     pub prober: Prober,
     pub subtitles: SubtitleExtractor,
+    /// What the subtitle jobs last did. Absent when none are registered, which is what a
+    /// deployment with no OpenSubtitles key looks like.
+    pub jobs: Option<std::sync::Arc<um_jobs::JobHistory>>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/health", get(|| async { "ok" }))
+        .route("/health", get(health))
         // One wildcard rather than a route per shape: the shapes are decided by
         // `HlsRequest::parse`, which is the only thing allowed to have an opinion about them.
         .route("/hls/{media_id}/{*rest}", get(hls))
@@ -56,6 +59,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/subtitles/{media_id}/{index}", get(external_subtitle))
         .with_state(state)
+}
+
+/// Whether the service is serving, and what the subtitle jobs last did.
+///
+/// Same shape as um-automation's, from the same renderer, so whoever is asking why something has
+/// not happened does not have to learn a second format.
+async fn health(State(state): State<Arc<AppState>>) -> Response {
+    match &state.jobs {
+        Some(history) => Json(history.health_json().await).into_response(),
+        None => Json(serde_json::json!({ "status": "ok", "jobs": [] })).into_response(),
+    }
 }
 
 #[derive(Debug, Deserialize, Default)]

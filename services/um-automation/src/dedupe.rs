@@ -36,8 +36,8 @@ use um_rank::{
 use crate::client::TorrentPurger;
 use crate::context::ProfileContext;
 use crate::import::is_complete;
-use crate::jobs::sanitize;
 use crate::paths::MediaRoots;
+use um_jobs::sanitize;
 
 /// One finished download competing to be the release that gets placed.
 #[derive(Debug, Clone, PartialEq, Eq)]

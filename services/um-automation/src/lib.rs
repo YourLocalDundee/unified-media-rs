@@ -2,8 +2,9 @@
 //!
 //! Phase 2 territory. [`mod@decide`] is the decision chain — which release to grab for a monitored
 //! item, or why none was grabbed — built on the parse/rank port in `um-rank`. [`context`] is where
-//! its inputs are loaded from the database, so the chain itself stays a pure function. [`jobs`] is
-//! the background runner the pipeline hangs off, and [`schedule`] says when each job fires.
+//! its inputs are loaded from the database, so the chain itself stays a pure function. The
+//! background runner the pipeline hangs off, and the schedules that say when each job fires, are
+//! in the shared `um-jobs` crate — they were here until `um-media` needed the same machinery.
 //! The job bodies live beside them: [`grab`] is the loop that finds a release for everything that
 //! wants one, [`mod@reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
@@ -23,12 +24,10 @@ pub mod dedupe;
 pub mod grab;
 pub mod import;
 pub mod import_lists;
-pub mod jobs;
 pub mod notify;
 pub mod paths;
 pub mod reap;
 pub mod scan;
-pub mod schedule;
 pub mod upgrade;
 
 pub use availability::check_availability;
@@ -41,10 +40,10 @@ pub use dedupe::pick_winner;
 pub use grab::run as grab_wanted;
 pub use import::Importer;
 pub use import_lists::sync_all as sync_import_lists;
-pub use jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
 pub use notify::NotifySink;
 pub use paths::{MediaKind, MediaRoots};
 pub use reap::{reap, ReapConfig, ReapTarget};
 pub use scan::LibraryScanner;
-pub use schedule::Schedule;
+pub use um_jobs::Schedule;
+pub use um_jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
 pub use upgrade::{is_upgrade, meets_cutoff, QualitySnapshot, UpgradePlan, UpgradeSkip};

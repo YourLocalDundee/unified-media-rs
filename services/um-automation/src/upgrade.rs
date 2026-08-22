@@ -31,7 +31,7 @@ use um_rank::{find_best_release, revision_level, score_with_profile, Candidate, 
 
 use crate::client::TorrentPurger;
 use crate::context::{blocklist, gate_config, tier_table, ProfileContext};
-use crate::jobs::sanitize;
+use um_jobs::sanitize;
 
 /// A PROPER surfaces within days of the release it fixes. Past this, an at-cutoff copy stops being
 /// searched at all — otherwise every finished movie in the library would hit the indexers on every

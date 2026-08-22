@@ -170,6 +170,7 @@ esac"#,
             registry: TranscodeRegistry::new(cfg),
             prober: Prober::new(ffprobe),
             subtitles,
+            jobs: None,
         });
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

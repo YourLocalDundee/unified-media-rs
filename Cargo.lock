@@ -2815,6 +2815,7 @@ dependencies = [
  "um-clients",
  "um-config",
  "um-db",
+ "um-jobs",
  "um-models",
  "um-rank",
  "wiremock",
@@ -2907,6 +2908,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "um-jobs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "um-db",
+]
+
+[[package]]
 name = "um-media"
 version = "0.1.0"
 dependencies = [
@@ -2925,6 +2937,7 @@ dependencies = [
  "um-clients",
  "um-config",
  "um-db",
+ "um-jobs",
  "um-models",
  "wiremock",
 ]
