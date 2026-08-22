@@ -37,4 +37,5 @@ pub mod monitored_items;
 pub mod pending_upgrades;
 pub mod quality;
 pub mod settings;
+pub mod subtitles;
 pub mod users;

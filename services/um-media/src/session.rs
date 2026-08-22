@@ -889,16 +889,34 @@ mod tests {
     /// It is handed the real argument vector, and the manifest path is its last argument — which
     /// [`build_args`] guarantees — so the fixture exercises the arguments the real thing would
     /// get rather than a simplified stand-in for them.
+    ///
+    /// The retry is for ETXTBSY. Another test thread forking while this file was still open for
+    /// writing leaves that child holding the descriptor until its own exec completes, and our
+    /// exec meanwhile sees a writer. Purely a fixture race — the real ffmpeg is an installed
+    /// binary that nothing here writes — so it is waited out rather than worked around in the
+    /// code under test.
     fn fake_ffmpeg(dir: &Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
         std::fs::write(
             &path,
-            format!("#!/bin/sh\nfor manifest; do :; done\n{body}\n"),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --warmup ] && exit 0\nfor manifest; do :; done\n{body}\n"
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        for _ in 0..200 {
+            match std::process::Command::new(&path).arg("--warmup").status() {
+                Ok(_) => return path,
+                // ETXTBSY
+                Err(err) if err.raw_os_error() == Some(26) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(err) => panic!("fixture script {name}: {err}"),
+            }
+        }
+        panic!("fixture script {name} never became executable");
     }
 
     fn config(cache_root: &Path, bin: PathBuf) -> TranscodeConfig {

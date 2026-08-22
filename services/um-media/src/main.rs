@@ -8,6 +8,7 @@ use tracing_subscriber::EnvFilter;
 use um_media::probe::Prober;
 use um_media::routes::{router, AppState};
 use um_media::session::{TranscodeConfig, TranscodeRegistry};
+use um_media::subtitles::SubtitleExtractor;
 
 /// Listen address. 8083 is what the scaffold used and what the compose stack maps.
 const DEFAULT_ADDR: &str = "0.0.0.0:8083";
@@ -70,10 +71,12 @@ async fn main() -> anyhow::Result<()> {
         "transcode configuration"
     );
 
+    let subtitles = SubtitleExtractor::new(cfg.ffmpeg_bin.clone(), &cfg.cache_root);
     let state = Arc::new(AppState {
         pool,
         registry: TranscodeRegistry::new(cfg),
         prober: Prober::new(ffprobe),
+        subtitles,
     });
 
     let addr = listen_addr();

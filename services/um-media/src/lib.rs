@@ -15,6 +15,7 @@ pub mod probe;
 pub mod routes;
 pub mod segments;
 pub mod session;
+pub mod subtitles;
 pub mod transcode;
 
 pub use codecs::{

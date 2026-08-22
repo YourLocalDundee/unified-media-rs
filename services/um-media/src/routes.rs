@@ -24,10 +24,11 @@ use axum::{
 use serde::Deserialize;
 use sqlx::SqlitePool;
 
-use crate::codecs::select_audio_track;
+use crate::codecs::{is_image_subtitle_codec, select_audio_track};
 use crate::probe::Prober;
-use crate::segments::{resolve, AudioTrack, HlsRequest, HlsResource};
+use crate::segments::{resolve, AudioTrack, HlsRequest, HlsResource, MediaId};
 use crate::session::TranscodeRegistry;
+use crate::subtitles::{as_vtt, SubtitleExtractor};
 use crate::transcode::HwAccelMode;
 
 /// What the handlers share.
@@ -36,6 +37,7 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub registry: TranscodeRegistry,
     pub prober: Prober,
+    pub subtitles: SubtitleExtractor,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -44,6 +46,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         // One wildcard rather than a route per shape: the shapes are decided by
         // `HlsRequest::parse`, which is the only thing allowed to have an opinion about them.
         .route("/hls/{media_id}/{*rest}", get(hls))
+        // Embedded lives under its own prefix rather than sharing one with external and
+        // switching on a query parameter: the two take different kinds of index — an absolute
+        // ffprobe stream index against a position in a list — and one route taking either
+        // would be a number whose meaning depends on how it was reached.
+        .route(
+            "/subtitles/embedded/{media_id}/{stream_index}",
+            get(embedded_subtitle),
+        )
+        .route("/subtitles/{media_id}/{index}", get(external_subtitle))
         .with_state(state)
 }
 
@@ -200,6 +211,139 @@ async fn serve_segment(state: &AppState, req: &HlsRequest) -> Response {
     // pass through the heap on the way out.
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
     (headers_for(&req.resource, len), body).into_response()
+}
+
+/// A `<track>` body, cached for an hour.
+///
+/// Not `immutable` like a segment: the file behind an external subtitle can be replaced by the
+/// downloader picking a better match, and an embedded track's cache is thrown away with the
+/// transcode cache around it.
+fn vtt_response(body: String) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Look up a playable library row, or say which miss it was.
+async fn playable_file(state: &AppState, media_id: &MediaId) -> Result<String, StatusCode> {
+    match um_db::queries::media::item_by_id(&state.pool, media_id.as_str()).await {
+        Ok(Some(item)) => item
+            .file_path
+            .filter(|p| !p.is_empty())
+            .ok_or(StatusCode::NOT_FOUND),
+        Ok(None) => Err(StatusCode::NOT_FOUND),
+        Err(err) => {
+            tracing::error!(error = %err, "library lookup failed");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+/// Extract one embedded subtitle stream and serve it as WebVTT.
+///
+/// `stream_index` is the absolute ffprobe stream index, which is what the player was handed and
+/// what `-map 0:<n>` takes.
+async fn embedded_subtitle(
+    State(state): State<Arc<AppState>>,
+    AxumPath((media_id, stream_index)): AxumPath<(String, i64)>,
+) -> Response {
+    let Ok(media_id) = MediaId::parse(&media_id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if stream_index < 0 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let file_path = match playable_file(&state, &media_id).await {
+        Ok(p) => p,
+        Err(status) => return status.into_response(),
+    };
+    let file_path = std::path::PathBuf::from(file_path);
+
+    // Confirm the stream is there and is text before extracting. A probe that fails is not fatal:
+    // extraction is the thing that actually has to work, and its error says more than a guess here
+    // would.
+    if let Ok(probe) = state.prober.probe(&file_path).await {
+        match probe
+            .subtitle_streams
+            .iter()
+            .find(|s| s.index == stream_index)
+        {
+            None => return StatusCode::NOT_FOUND.into_response(),
+            Some(sub) if is_image_subtitle_codec(Some(&sub.codec)) => {
+                // PGS, VOBSUB and DVB are pictures. There is no conversion, only burn-in, so this
+                // is a permanent answer about the format rather than a failure to try.
+                return (
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    format!(
+                        "{} is an image-based subtitle and cannot be converted to WebVTT",
+                        sub.codec
+                    ),
+                )
+                    .into_response();
+            }
+            Some(_) => {}
+        }
+    }
+
+    match state
+        .subtitles
+        .extract(&media_id, &file_path, stream_index)
+        .await
+    {
+        Ok(vtt) => vtt_response(vtt),
+        Err(err) => {
+            tracing::error!(media_id = %media_id.as_str(), stream_index, error = %err, "subtitle extraction failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Serve a downloaded external subtitle file, converting SRT to WebVTT on the way out.
+///
+/// `index` is the position in the ordered list of downloaded subtitles for this file, which is how
+/// the player addresses them.
+async fn external_subtitle(
+    State(state): State<Arc<AppState>>,
+    AxumPath((media_id, index)): AxumPath<(String, i64)>,
+) -> Response {
+    let Ok(media_id) = MediaId::parse(&media_id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let file_path = match playable_file(&state, &media_id).await {
+        Ok(p) => p,
+        Err(status) => return status.into_response(),
+    };
+
+    let subtitles =
+        match um_db::queries::subtitles::downloaded_for_path(&state.pool, &file_path).await {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::error!(error = %err, "subtitle lookup failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+
+    let Some(subtitle) = usize::try_from(index).ok().and_then(|i| subtitles.get(i)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    match tokio::fs::read_to_string(&subtitle.subtitle_path).await {
+        // The downloader saves SRT and a `<track>` needs WebVTT, so anything without the header is
+        // converted here rather than at download time — the file on disk stays the one the
+        // downloader fetched.
+        Ok(raw) => vtt_response(as_vtt(&raw)),
+        Err(err) => {
+            // The row says downloaded but the file is gone, which is what a media move leaves
+            // behind.
+            tracing::warn!(path = %subtitle.subtitle_path, error = %err, "subtitle file is missing");
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
 }
 
 /// The content type and caching rules for a resource, which [`HlsResource`] owns.

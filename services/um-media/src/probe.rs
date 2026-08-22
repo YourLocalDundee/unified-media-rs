@@ -307,6 +307,33 @@ impl Prober {
 mod tests {
     use super::*;
 
+    /// A stand-in for ffprobe, waited on until it can be exec'd.
+    ///
+    /// The wait is for ETXTBSY: another test thread forking while this file was open for writing
+    /// leaves that child holding the descriptor through our exec. A fixture race, not something
+    /// the code under test has to handle — the real ffprobe is installed and never written here.
+    fn fake_ffprobe(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\n[ \"$1\" = --warmup ] && exit 0\n{body}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for _ in 0..200 {
+            match std::process::Command::new(&path).arg("--warmup").status() {
+                Ok(_) => return path,
+                // ETXTBSY
+                Err(err) if err.raw_os_error() == Some(26) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(err) => panic!("fixture script {name}: {err}"),
+            }
+        }
+        panic!("fixture script {name} never became executable");
+    }
+
     /// A remux with an English AAC default and a Japanese AC3 track, plus two subtitle tracks —
     /// the shape most of the library is.
     const TYPICAL: &str = r#"{
@@ -459,21 +486,18 @@ mod tests {
 
     #[tokio::test]
     async fn ffprobe_output_is_cached_against_the_path_and_mtime() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
 
         // A stand-in that records each run, so a second probe hitting the binary is visible.
         let runs = tmp.path().join("runs");
-        let bin = tmp.path().join("ffprobe");
-        std::fs::write(
-            &bin,
-            format!(
-                "#!/bin/sh\necho x >> {}\ncat <<'J'\n{{\"streams\":[{{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"h264\"}}],\"format\":{{}}}}\nJ\n",
+        let bin = fake_ffprobe(
+            tmp.path(),
+            "ffprobe",
+            &format!(
+                "echo x >> {}\ncat <<'J'\n{{\"streams\":[{{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"h264\"}}],\"format\":{{}}}}\nJ",
                 runs.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
 
         let media = tmp.path().join("film.mkv");
         std::fs::write(&media, b"not really a film").unwrap();
@@ -494,11 +518,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_ffprobe_is_an_error_and_is_not_cached() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let bin = tmp.path().join("ffprobe");
-        std::fs::write(&bin, "#!/bin/sh\necho 'Invalid data found' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = fake_ffprobe(
+            tmp.path(),
+            "ffprobe",
+            "echo 'Invalid data found' >&2\nexit 1",
+        );
 
         let media = tmp.path().join("broken.mkv");
         std::fs::write(&media, b"x").unwrap();

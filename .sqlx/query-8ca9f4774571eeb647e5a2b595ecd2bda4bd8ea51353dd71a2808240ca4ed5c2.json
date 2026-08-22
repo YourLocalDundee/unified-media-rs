@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT subtitle_path AS \"subtitle_path!: String\",\n               language      AS \"language!: String\",\n               forced        AS \"forced!: i64\",\n               hi            AS \"hi!: i64\"\n        FROM subtitle_wants\n        WHERE media_path = ?\n          AND status = 'downloaded'\n          AND subtitle_path IS NOT NULL\n        ORDER BY language, forced, hi\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "subtitle_path!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "language!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "forced!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "hi!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8ca9f4774571eeb647e5a2b595ecd2bda4bd8ea51353dd71a2808240ca4ed5c2"
+}
