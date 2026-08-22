@@ -26,6 +26,17 @@ containerise and run against a seeded copy of the real database.
 
 **Unported:** Web Push, which needs VAPID signing and the subscription table.
 
+## One thing to decide before moving on
+
+`um-indexer` still imitates the TypeScript where it does not have to. `/search` orders by seeder
+count by default and quality ranking is opt-in behind `?rank=quality`; title-collapsing is opt-in
+too; the `{ results, count }` envelope and the 400 message are copies of the TS route's. All of it
+was so a shadow diff would show identical bytes, and there is no shadow diff.
+
+**Grabs are not affected** — `um-automation::decide` scores candidates through `um-rank` itself and
+nothing truncates the list — so this is about `um-indexer`'s own API handing every other caller the
+worse default. See the section in [`PLAN.md`](PLAN.md) for what changing it involves.
+
 ## What is next
 
 **`um-api`** — everything else server-side. Auth, library and metadata endpoints, watch state, the

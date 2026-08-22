@@ -102,6 +102,33 @@ Two places, both already flagged by the work so far:
 - **Ranking parity** was the first, and the corpus is why it is behind us rather than ahead.
 - **Android TV**, for the reasons above.
 
+## What is still shaped like an imitation
+
+Removing the cutover framing from the documents left the code that framing produced. One piece is
+still there, in `um-indexer`:
+
+* **`/search` orders by seeder count by default.** Quality ranking — the whole point of `um-rank`,
+  and the thing 56,408 captured cases exist to prove correct — is opt-in behind `?rank=quality`.
+  Collapsing near-identical titles is opt-in behind `?collapse=title` for the same reason.
+* **The `{ results, count }` envelope and the 400 message are copies** of the TypeScript route's,
+  down to the wording.
+
+The stated reason, in the comments, is that an unparameterised search has to stay byte-identical to
+the TypeScript so a comparison means something. That was true when a shadow diff was planned. It is
+not a reason now: parity is proved by the corpus and by `um-contract`, neither of which needs the
+service to refuse to use its own ranking. As it stands the Rust indexer imitates the thing it
+replaces, and its better behaviour is a flag somebody has to know to pass.
+
+**This does not affect grabs.** `um-automation::decide` scores every candidate through `um-rank`
+itself and nothing truncates the result list, so the pipeline already picks on quality whatever
+order the indexer returned. What is affected is `um-indexer`'s own API: any other caller, and any
+human hitting it, gets the worse default.
+
+Fixing it means making quality ordering the default, deciding whether title-collapsing should be
+too, and letting the response be the shape the API should have rather than the shape that made a
+diff line up. The corpus keeps testing what it tests — the parser and the ranker — because it
+compares parsed output, not the wire envelope.
+
 ## What this is not
 
 It is not a strangler-fig migration, and earlier drafts of this document said it was. Everything
@@ -109,3 +136,10 @@ that framing produced — cutover runbooks, shadow-mode seams, per-phase flips, 
 exit criteria — was scaffolding for a deployment that is not happening. What survived it is the
 part that was always worth having: captured corpora, a contract spec that describes the real API,
 and services that build and run.
+
+**It also produced edits to the TypeScript repo, and those were a mistake.** A `UM_INDEXER_MODE`
+shadow seam and a `UM_AUTOMATION_MODE` kill switch were added to the running app so it could hand
+work over to these services. Both are gone, along with this repo's plan document that was living
+over there. **A conversion into a separate repo needs nothing from the original but source to
+read** — no seams, no flags, no shims, on either side. That repo is the reference for behaviour and
+is not edited for anything here.
