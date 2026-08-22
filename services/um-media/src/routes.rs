@@ -1,0 +1,222 @@
+//! The HLS endpoints: hand out the playlist, and hand out segments as the transcode writes them.
+//!
+//! Phase 3.3. The route layer does auth-adjacent lookup, decides what to transcode, and serves
+//! files. It builds no paths itself — [`crate::segments`] does that from parsed types, which is
+//! where the traversal class is closed.
+//!
+//! One behaviour here is deliberately not the TypeScript's. A request for an audio track the file
+//! does not have used to fall back to the intended track for the *manifest* while segments kept
+//! being looked up under the track that was asked for, so the client got a playlist and then a
+//! permanent 503 on every segment in it. The fallback now redirects to the canonical `aN` URL
+//! instead, so the client re-resolves its segment URIs — hls.js takes them relative to the
+//! manifest it actually fetched — and gets a stream rather than a playlist it cannot use.
+
+use std::sync::Arc;
+
+use axum::{
+    body::Body,
+    extract::{Path as AxumPath, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    routing::get,
+    Router,
+};
+use serde::Deserialize;
+use sqlx::SqlitePool;
+
+use crate::codecs::select_audio_track;
+use crate::probe::Prober;
+use crate::segments::{resolve, AudioTrack, HlsRequest, HlsResource};
+use crate::session::TranscodeRegistry;
+use crate::transcode::HwAccelMode;
+
+/// What the handlers share.
+#[derive(Debug)]
+pub struct AppState {
+    pub pool: SqlitePool,
+    pub registry: TranscodeRegistry,
+    pub prober: Prober,
+}
+
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        // One wildcard rather than a route per shape: the shapes are decided by
+        // `HlsRequest::parse`, which is the only thing allowed to have an opinion about them.
+        .route("/hls/{media_id}/{*rest}", get(hls))
+        .with_state(state)
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct HlsQuery {
+    /// The playback preference. Only reaches the manifest request — hls.js resolves segment URIs
+    /// relative to the manifest path, so the query is not carried onto them. That is fine: the
+    /// tier is decided once, when the transcode starts, and segments come from the cache it wrote.
+    hw: Option<String>,
+}
+
+async fn hls(
+    State(state): State<Arc<AppState>>,
+    AxumPath((media_id, rest)): AxumPath<(String, String)>,
+    Query(query): Query<HlsQuery>,
+) -> Response {
+    let parts: Vec<&str> = rest.split('/').collect();
+    let Ok(req) = HlsRequest::parse(&media_id, &parts) else {
+        // A path that does not parse names nothing, so it is a miss rather than a bad request.
+        // Saying which component was wrong would only describe the URL space to someone probing
+        // it; the reason is logged, not returned.
+        tracing::debug!(media_id = %media_id, "unparseable HLS path");
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let item = match um_db::queries::media::item_by_id(&state.pool, req.media_id.as_str()).await {
+        Ok(Some(item)) => item,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(err) => {
+            tracing::error!(error = %err, "library lookup failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let Some(file_path) = item.file_path.filter(|p| !p.is_empty()) else {
+        // A series or season stub is a real row with nothing to play.
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    match req.resource {
+        HlsResource::Manifest => {
+            serve_manifest(&state, &req, std::path::Path::new(&file_path), &query).await
+        }
+        HlsResource::Segment(_) => serve_segment(&state, &req).await,
+    }
+}
+
+/// Start or reuse the transcode for this track, then hand back its playlist.
+async fn serve_manifest(
+    state: &AppState,
+    req: &HlsRequest,
+    file_path: &std::path::Path,
+    query: &HlsQuery,
+) -> Response {
+    let hw = HwAccelMode::from_str_or_auto(query.hw.as_deref().unwrap_or_default());
+
+    // A probe that fails is not fatal. Both codecs stay unknown, which picks the tier that
+    // re-encodes: a file that cannot be described is not one to assume is already h264.
+    let probe = match state.prober.probe(file_path).await {
+        Ok(p) => Some(p),
+        Err(err) => {
+            tracing::error!(media_id = %req.media_id.as_str(), error = %err, "probe failed");
+            None
+        }
+    };
+
+    let wanted = req.audio_track.index();
+    let (video_codec, audio_codec) = match &probe {
+        None => (None, None),
+        Some(p) => {
+            if wanted >= p.audio_streams.len() && !p.audio_streams.is_empty() {
+                // The track does not exist. Send the client to the one that does rather than
+                // transcoding under a different index than its segment requests will use.
+                let (_, intended) = select_audio_track(&p.audio_streams);
+                let Ok(track) = AudioTrack::new(intended) else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                return Redirect::temporary(&format!(
+                    "/hls/{}/{}/master.m3u8",
+                    req.media_id.as_str(),
+                    track.dir_name()
+                ))
+                .into_response();
+            }
+            (
+                p.video_codec.clone(),
+                p.audio_streams.get(wanted).map(|s| s.codec.clone()),
+            )
+        }
+    };
+
+    let key = req.session_key();
+    let manifest = match state
+        .registry
+        .ensure_hls(
+            &key,
+            file_path,
+            video_codec.as_deref(),
+            audio_codec.as_deref(),
+            hw,
+        )
+        .await
+    {
+        Ok(path) => path,
+        Err(err) => {
+            tracing::error!(media_id = %req.media_id.as_str(), error = %err, "could not start the transcode");
+            // 503 rather than 500: the encode may well work on the next try, and hls.js retries.
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "5")],
+                err.to_string(),
+            )
+                .into_response();
+        }
+    };
+
+    match tokio::fs::read(&manifest).await {
+        Ok(body) => (headers_for(&req.resource, None), body).into_response(),
+        Err(err) => {
+            // The manifest existed a moment ago; eviction is the likely explanation.
+            tracing::error!(path = %manifest.display(), error = %err, "could not read the manifest");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    }
+}
+
+/// Serve one segment, waiting for it if the transcode has not reached it yet.
+async fn serve_segment(state: &AppState, req: &HlsRequest) -> Response {
+    let path = resolve(&state.registry.config().cache_root, req);
+
+    if !state.registry.wait_for_segment(&path).await {
+        // Almost always the client seeking past where the linear transcode has reached, which is a
+        // "come back" rather than an error. hls.js surfaces a player error once its retries run
+        // out, and seeking backwards into transcoded territory recovers.
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [
+                ("x-transcode-status", "segment-not-ready"),
+                ("retry-after", "5"),
+            ],
+        )
+            .into_response();
+    }
+
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "segment vanished after it was found");
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
+    let len = file.metadata().await.ok().map(|m| m.len());
+
+    // Streamed rather than buffered: a segment is a few megabytes and there is no reason for it to
+    // pass through the heap on the way out.
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
+    (headers_for(&req.resource, len), body).into_response()
+}
+
+/// The content type and caching rules for a resource, which [`HlsResource`] owns.
+fn headers_for(resource: &HlsResource, content_length: Option<u64>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(resource.content_type()),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(resource.cache_control()),
+    );
+    if let Some(len) = content_length {
+        if let Ok(value) = HeaderValue::from_str(&len.to_string()) {
+            headers.insert(header::CONTENT_LENGTH, value);
+        }
+    }
+    headers
+}

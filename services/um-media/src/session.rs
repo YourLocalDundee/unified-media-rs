@@ -74,6 +74,47 @@ impl Default for TranscodeConfig {
     }
 }
 
+impl TranscodeConfig {
+    /// Read the configuration from the environment.
+    pub fn from_env() -> Self {
+        Self::from_vars(&|key| std::env::var(key).ok())
+    }
+
+    /// The same, against any source of variables, so the parsing is testable without touching the
+    /// process environment — which the test runner shares across every test in the binary.
+    ///
+    /// A value that is present but unparseable falls back to the default rather than failing the
+    /// service: a typo in `TRANSCODE_MAX_CONCURRENT` should not stop playback, and the default is
+    /// the number that was going to be used anyway.
+    pub fn from_vars(get: &dyn Fn(&str) -> Option<String>) -> Self {
+        let defaults = Self::default();
+        let number = |key: &str| get(key).and_then(|v| v.trim().parse::<u64>().ok());
+
+        Self {
+            ffmpeg_bin: get("FFMPEG_PATH")
+                .map(PathBuf::from)
+                .unwrap_or(defaults.ffmpeg_bin),
+            cache_root: get("TRANSCODE_CACHE")
+                .map(PathBuf::from)
+                .unwrap_or(defaults.cache_root),
+            ffmpeg: FfmpegConfig {
+                vaapi_device: get("VAAPI_DEVICE")
+                    .map(PathBuf::from)
+                    .unwrap_or(defaults.ffmpeg.vaapi_device),
+                hls_time: defaults.ffmpeg.hls_time,
+            },
+            // At least one, or nothing would ever be transcoded.
+            max_concurrent: number("TRANSCODE_MAX_CONCURRENT")
+                .map(|n| (n as usize).max(1))
+                .unwrap_or(defaults.max_concurrent),
+            max_cache_bytes: number("TRANSCODE_CACHE_MAX_MB")
+                .map(|mb| mb.saturating_mul(1024 * 1024))
+                .unwrap_or(defaults.max_cache_bytes),
+            ..defaults
+        }
+    }
+}
+
 /// One transcode, identified by what it is transcoding rather than by a handle.
 ///
 /// Audio track is part of the identity because switching track starts a genuinely different
@@ -771,6 +812,71 @@ mod tests {
         assert_eq!(
             plan_eviction(&entries, 150 * MB, &[]),
             vec![PathBuf::from("/cache/aaa")]
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Configuration
+    // -----------------------------------------------------------------------
+
+    fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let owned: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key: &str| owned.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn an_empty_environment_is_the_defaults() {
+        assert_eq!(
+            TranscodeConfig::from_vars(&vars(&[])),
+            TranscodeConfig::default()
+        );
+    }
+
+    #[test]
+    fn the_environment_overrides_what_it_names_and_nothing_else() {
+        let cfg = TranscodeConfig::from_vars(&vars(&[
+            ("FFMPEG_PATH", "/usr/local/bin/ffmpeg"),
+            ("TRANSCODE_CACHE", "/var/cache/transcode"),
+            ("VAAPI_DEVICE", "/dev/dri/renderD129"),
+            ("TRANSCODE_MAX_CONCURRENT", "4"),
+            ("TRANSCODE_CACHE_MAX_MB", "8192"),
+        ]));
+        assert_eq!(cfg.ffmpeg_bin, PathBuf::from("/usr/local/bin/ffmpeg"));
+        assert_eq!(cfg.cache_root, PathBuf::from("/var/cache/transcode"));
+        assert_eq!(
+            cfg.ffmpeg.vaapi_device,
+            PathBuf::from("/dev/dri/renderD129")
+        );
+        assert_eq!(cfg.max_concurrent, 4);
+        assert_eq!(cfg.max_cache_bytes, 8192 * 1024 * 1024);
+        // Untouched by any of the above.
+        assert_eq!(cfg.manifest_wait, TranscodeConfig::default().manifest_wait);
+    }
+
+    #[test]
+    fn a_typo_in_the_environment_does_not_stop_playback() {
+        let cfg = TranscodeConfig::from_vars(&vars(&[
+            ("TRANSCODE_MAX_CONCURRENT", "two"),
+            ("TRANSCODE_CACHE_MAX_MB", ""),
+        ]));
+        assert_eq!(
+            cfg.max_concurrent,
+            TranscodeConfig::default().max_concurrent
+        );
+        assert_eq!(
+            cfg.max_cache_bytes,
+            TranscodeConfig::default().max_cache_bytes
+        );
+    }
+
+    #[test]
+    fn a_concurrency_of_zero_would_transcode_nothing_so_it_is_raised_to_one() {
+        assert_eq!(
+            TranscodeConfig::from_vars(&vars(&[("TRANSCODE_MAX_CONCURRENT", "0")])).max_concurrent,
+            1
         );
     }
 

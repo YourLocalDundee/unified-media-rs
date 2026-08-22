@@ -11,6 +11,9 @@
 //! run at once, and the segment cache they write into.
 
 pub mod codecs;
+pub mod probe;
+pub mod routes;
+pub mod segments;
 pub mod session;
 pub mod transcode;
 
@@ -18,6 +21,10 @@ pub use codecs::{
     is_audio_direct_playable, is_image_subtitle_codec, language_matches, normalize_lang,
     select_audio_track, select_preferred_audio_rel, select_preferred_subtitle_index,
     AudioTrackInfo, ProbeStream, SubTrackInfo,
+};
+pub use segments::{
+    resolve as resolve_hls_path, AudioTrack, HlsPathError, HlsRequest, HlsResource, MediaId,
+    SegmentName,
 };
 pub use session::{
     evict_lru, plan_eviction, CacheEntry, SessionKey, TranscodeConfig, TranscodeError,
