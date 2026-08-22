@@ -1,7 +1,7 @@
 # Where the conversion is, and what to do next
 
 Written 2026-08-21. Start here after a break; everything below is current as of commit
-`b6a7d43` in the TypeScript repo and `0f99caa` here.
+`b6a7d43` in the TypeScript repo and `25d8982` here.
 
 ## State
 
@@ -55,7 +55,7 @@ and ntfy notifications are already done.
 
 After the two cutovers: Phase 3 (um-media), 4 (um-api), 5 (Leptos), 6 (Tauri), 7 (decommission).
 
-## Phase 3 is under way: 3.1 to 3.4 are done
+## Phase 3 is code-complete except its cutover
 
 `um-media` builds, containerises and serves. It has been smoke-tested end to end against a snapshot
 of the real database, but it has never seen real media or a real render node — everything below is
@@ -113,31 +113,43 @@ Three more things about 3.4, because they are the parts that are easy to get qui
   that "works" without them quietly runs at a tenth of the ceiling and starts failing in the
   evening.
 
-## What is not wired up, and the decision it is waiting on
+## The job runner is shared now
 
-**The three subtitle jobs have nowhere to run yet.** The TypeScript schedules a weekly recheck
-(Sunday 02:30), a library scan (03:00) and a download pass (03:30). `SubtitleService` has a method
-for each and they are tested, but `um-media` is an HTTP service with no job runner, so nothing
-calls them on a timer.
+`Schedule`, `Scheduler` and `JobHistory` moved out of um-automation into `crates/um-jobs`, because
+um-media needed them and Phase 4's um-api will too. Behaviour-preserving for um-automation — same
+types, re-exported from the same paths — plus two additions both services now share: `weekly_at`
+(the subtitle recheck is weekly, and a seven-day period has to account for the epoch having been a
+Thursday, which `Weekday::days_after_epoch` is the single home for), and a `/health` renderer so
+both services answer in one shape.
 
-The runner to use already exists — `Schedule` and the job registry in
-`services/um-automation/src/{schedule,jobs}.rs`. It is not automation-specific: it models "a period
-and an offset into it", records runs to `job_runs`, and reports the last run of each job on
-`/health`. Using it from um-media means moving it into a shared crate.
+um-media registers the three subtitle passes at the TypeScript's times — recheck Sunday 02:30, scan
+03:00, download 03:30. **That order is the point**: the recheck puts stale `skipped` wants back
+before the scan runs, and the scan creates new wants before the download goes looking.
 
-That is worth doing rather than duplicating — Phase 4's `um-api` will want the same thing — but it
-edits um-automation, which is code-complete and queued for a cutover, so it is a change to make
-deliberately rather than as a side effect. The alternative is a second small scheduler inside
-um-media and two copies to keep in step. **This is the open decision; nothing else in the phase is
-blocked on it.**
+**Setting `OPENSUBTITLES_API_KEY` changes how um-media opens the database.** Serving playback only
+reads; the subtitle jobs write `subtitle_wants` and `job_runs`. Both branches are decided by one
+function so they cannot disagree, and the startup log says which it did.
 
-One gap the move would have to cover: `Schedule` has `every_minutes`, `every_hours_at` and
-`daily_at`, but nothing weekly, and the recheck is weekly. A seven-day period needs its offset to
-account for the epoch having been a Thursday, which is exactly the sort of thing to get wrong once
-and never notice.
+## 3.5 is blocked on something that is not a deploy
 
-**After that, 3.5** is the per-client cutover — web player first, native apps once stable — which
-needs a deploy like the other two.
+**um-media has no authentication.** Every media route in the TypeScript app is gated by
+`requireAuth()` inside the handler; um-media checks nothing. So neither obvious way to flip traffic
+works — pointing the browser at it exposes the library to the internet, and routing
+`/api/media/hls/*` to it at Caddy bypasses the same session check by routing around the handler
+that performs it.
+
+Authenticating um-media is **Phase 4** work (4.1, Authentik forward-auth plus session handling).
+The plan puts this cutover in Phase 3 and the auth in Phase 4, which is the wrong way round. Pull
+the session check forward, or do 3.5 after 4.1.
+
+That is also why there is still no base-URL seam in `app/src/lib/media-server/playback.ts`: where
+the browser is pointed and what checks its session are the same decision, so building the seam
+first would only make the wrong thing easy.
+
+Everything else in the phase is done, and um-media can be deployed and exercised on the compose
+network meanwhile — [`um-media-cutover.md`](um-media-cutover.md) has the compose block and a
+one-command check that proves the probe, the tier choice, the spawn and the manifest wait all work
+against a real file.
 
 ## Discipline that has paid off
 
