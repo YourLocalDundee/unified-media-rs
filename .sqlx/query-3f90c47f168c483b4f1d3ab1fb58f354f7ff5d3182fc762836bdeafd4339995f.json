@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT id              AS \"id!: i64\",\n               media_item_id   AS \"media_item_id!: String\",\n               media_item_type AS \"media_item_type!: String\",\n               title           AS \"title!: String\",\n               imdb_id         AS \"imdb_id: String\",\n               media_path      AS \"media_path: String\",\n               language        AS \"language!: String\",\n               forced          AS \"forced!: i64\",\n               hi              AS \"hi!: i64\"\n        FROM subtitle_wants\n        WHERE status = 'wanted'\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_item_id!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "media_item_type!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "imdb_id: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "media_path: String",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "language!: String",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "forced!: i64",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "hi!: i64",
+        "ordinal": 8,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3f90c47f168c483b4f1d3ab1fb58f354f7ff5d3182fc762836bdeafd4339995f"
+}

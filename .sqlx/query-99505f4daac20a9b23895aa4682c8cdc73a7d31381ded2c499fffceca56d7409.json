@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE subtitle_wants SET status = 'wanted', updated_at = ? WHERE status = 'skipped'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "99505f4daac20a9b23895aa4682c8cdc73a7d31381ded2c499fffceca56d7409"
+}

@@ -15,8 +15,10 @@ pub mod probe;
 pub mod routes;
 pub mod segments;
 pub mod session;
+pub mod subtitle_jobs;
 pub mod subtitles;
 pub mod transcode;
+pub mod wants;
 
 pub use codecs::{
     is_audio_direct_playable, is_image_subtitle_codec, language_matches, normalize_lang,

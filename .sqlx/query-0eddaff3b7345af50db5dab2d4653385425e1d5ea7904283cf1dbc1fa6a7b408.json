@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT title                   AS \"title!: String\",\n               tmdb_id                 AS \"tmdb_id: i64\",\n               season_number           AS \"season_number: i64\",\n               episode_number          AS \"episode_number: i64\",\n               series_id               AS \"series_id: String\",\n               absolute_episode_number AS \"absolute_episode_number: i64\"\n        FROM media_items WHERE id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "title!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "tmdb_id: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "season_number: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_number: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "series_id: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "absolute_episode_number: i64",
+        "ordinal": 5,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "0eddaff3b7345af50db5dab2d4653385425e1d5ea7904283cf1dbc1fa6a7b408"
+}

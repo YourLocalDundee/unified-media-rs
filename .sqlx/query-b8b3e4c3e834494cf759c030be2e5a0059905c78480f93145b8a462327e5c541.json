@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_items SET subtitle_numbering = ? WHERE id = ? AND type = 'series'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b8b3e4c3e834494cf759c030be2e5a0059905c78480f93145b8a462327e5c541"
+}

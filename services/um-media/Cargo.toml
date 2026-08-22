@@ -25,3 +25,4 @@ thiserror.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 um-db = { workspace = true, features = ["testing"] }
+wiremock.workspace = true

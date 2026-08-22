@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT OR IGNORE INTO subtitle_wants\n            (media_item_id, media_item_type, title, imdb_id, media_path, language, forced, hi,\n             status, created_at, updated_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'wanted', ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "967c087b5df3f78d9df5ffe825448ce881b0f56713408f0f3b75386f2361f386"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE subtitle_wants\n        SET status = ?,\n            subtitle_file_id = COALESCE(?, subtitle_file_id),\n            subtitle_path = COALESCE(?, subtitle_path),\n            updated_at = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "f86c5e57ca59d779992c90e16f20738fb6e6c16d8277333cf52f684527a17031"
+}

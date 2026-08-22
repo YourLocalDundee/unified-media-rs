@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT subtitle_numbering AS \"mode: String\" FROM media_items WHERE id = ? AND type = 'series'",
+  "describe": {
+    "columns": [
+      {
+        "name": "mode: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "575d84bdd97394248b02f417d36fb7d4cc367b94df0ae2d3391778512b25c92f"
+}

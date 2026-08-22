@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT DISTINCT series_id AS \"series_id!: String\" FROM media_items\n        WHERE type = 'episode' AND series_id IS NOT NULL\n        ORDER BY series_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "series_id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c84216a5a83c9fd180d4e261e669aa4e81b5f0268b183845fcf51622a348cfc6"
+}

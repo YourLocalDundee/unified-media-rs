@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT id AS \"id!: String\" FROM media_items\n        WHERE series_id = ? AND type = 'episode'\n          AND season_number IS NOT NULL AND episode_number IS NOT NULL\n        ORDER BY season_number ASC, episode_number ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "db3bbf0a318c70af6fe02ddc9af2e6d40fbd27beb2834bb629a3a9cbc9cb4d44"
+}
