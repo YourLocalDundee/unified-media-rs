@@ -220,28 +220,65 @@ async fn titles_for(harness: &Harness, path: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_default_ordering_is_still_seeders() {
+async fn a_search_is_ranked_by_quality_without_being_asked() {
     let harness =
         Harness::start(ResponseTemplate::new(200).set_body_string(MIXED_QUALITY_FEED)).await;
+    // The feed lists the CAM first because it has more seeders. Seeder order answers "what will
+    // download fastest", which is not the question a search is asking.
     assert_eq!(
         titles_for(&harness, "/search?q=a.film").await,
         [
-            "A.Film.2019.480p.CAM.x264-JUNK",
-            "A.Film.2019.2160p.BluRay.REMUX.x265-GRP"
-        ],
-        "an unparameterised search must stay byte-identical to the TS route"
+            "A.Film.2019.2160p.BluRay.REMUX.x265-GRP",
+            "A.Film.2019.480p.CAM.x264-JUNK"
+        ]
+    );
+    // Asking for it explicitly is the same thing.
+    assert_eq!(
+        titles_for(&harness, "/search?q=a.film&rank=quality").await,
+        titles_for(&harness, "/search?q=a.film").await
     );
 }
 
 #[tokio::test]
-async fn rank_quality_orders_by_what_the_title_claims() {
+async fn the_envelope_says_what_the_search_actually_did() {
     let harness =
         Harness::start(ResponseTemplate::new(200).set_body_string(MIXED_QUALITY_FEED)).await;
+    let body: serde_json::Value = harness
+        .get("/search?q=a.film")
+        .await
+        .json()
+        .await
+        .expect("json");
+
+    assert_eq!(body["count"], 2);
+    assert_eq!(body["results"].as_array().expect("results").len(), 2);
+    // Which ordering was applied, so a caller knows rather than inferring it from the order.
+    assert_eq!(body["ranking"], "quality");
+    // The TypeScript returned results and a count and threw the rest away, so a search of 24
+    // indexers where 20 were in backoff looked exactly like one where all 24 answered.
+    assert_eq!(body["indexers"]["searched"], 1);
+    assert_eq!(body["indexers"]["failed"], 0);
+    assert!(body["durationMs"].is_number());
+
+    let body: serde_json::Value = harness
+        .get("/search?q=a.film&rank=seeders")
+        .await
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(body["ranking"], "seeders");
+}
+
+#[tokio::test]
+async fn rank_seeders_still_gets_the_fan_outs_own_order() {
+    let harness =
+        Harness::start(ResponseTemplate::new(200).set_body_string(MIXED_QUALITY_FEED)).await;
+    // Still there for a caller that genuinely wants download speed rather than quality.
     assert_eq!(
-        titles_for(&harness, "/search?q=a.film&rank=quality").await,
+        titles_for(&harness, "/search?q=a.film&rank=seeders").await,
         [
-            "A.Film.2019.2160p.BluRay.REMUX.x265-GRP",
-            "A.Film.2019.480p.CAM.x264-JUNK"
+            "A.Film.2019.480p.CAM.x264-JUNK",
+            "A.Film.2019.2160p.BluRay.REMUX.x265-GRP"
         ]
     );
 }
@@ -256,10 +293,17 @@ async fn an_unknown_ranking_mode_is_rejected_rather_than_ignored() {
     let body: serde_json::Value = res.json().await.expect("json");
     assert_eq!(
         body["error"],
-        "Unknown rank mode `quailty`; expected `seeders` or `quality`"
+        "Unknown rank mode `quailty`; expected `quality` or `seeders`"
     );
 
-    // Collapsing needs parsed titles, which only the quality ranker produces.
-    let res = harness.get("/search?q=a.film&collapse=title").await;
+    // Collapsing needs parsed titles, which only the quality ranker produces — so asking for it
+    // alongside seeder order is a contradiction rather than a preference.
+    let res = harness
+        .get("/search?q=a.film&rank=seeders&collapse=title")
+        .await;
     assert_eq!(res.status(), 400);
+
+    // On its own it is fine now, because quality ranking is what a search does by default.
+    let res = harness.get("/search?q=a.film&collapse=title").await;
+    assert_eq!(res.status(), 200);
 }

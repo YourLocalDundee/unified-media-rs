@@ -46,13 +46,16 @@ struct ErrorEnvelope {
 }
 
 /// How results should be ordered.
+///
+/// The default matches the service's, so a caller that says nothing gets quality ordering rather
+/// than one of the two picking for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Ranking {
-    /// Seeder order, byte-identical to the TS route. The default, and what the corpus expects.
+    /// Ordered by what the release name says about the release.
     #[default]
-    Seeders,
-    /// Ordered by what the release name says.
     Quality,
+    /// Ordered by seeder count — what will download fastest, not what is worth grabbing.
+    Seeders,
 }
 
 /// A client for one um-indexer instance.
@@ -91,9 +94,15 @@ impl IndexerService {
         push("cats", &params.cats);
         push("season", &params.season);
         push("ep", &params.ep);
-        if self.ranking == Ranking::Quality {
-            query.push(("rank", "quality".to_string()));
-        }
+        // Sent explicitly rather than relying on the default, so a client and a service that
+        // disagree about it produce a visible parameter rather than a silent difference.
+        query.push((
+            "rank",
+            match self.ranking {
+                Ranking::Quality => "quality".to_string(),
+                Ranking::Seeders => "seeders".to_string(),
+            },
+        ));
         query
     }
 
@@ -145,7 +154,11 @@ mod tests {
         };
         assert_eq!(
             service().query(&params),
-            [("q", "Arrival".to_string()), ("cats", "2000".to_string())]
+            [
+                ("q", "Arrival".to_string()),
+                ("cats", "2000".to_string()),
+                ("rank", "quality".to_string()),
+            ]
         );
     }
 
@@ -160,25 +173,34 @@ mod tests {
         };
         assert_eq!(
             service().query(&params),
-            [("imdbid", "tt2543164".to_string())]
+            [
+                ("imdbid", "tt2543164".to_string()),
+                ("rank", "quality".to_string()),
+            ]
         );
     }
 
     #[test]
-    fn seeder_order_sends_no_rank_parameter_at_all() {
-        // The default stays byte-identical to the TS route, which is what the corpus checks.
+    fn the_ordering_is_always_stated_rather_than_left_to_a_default() {
+        // Both sides default to quality, so relying on the default would work — until one of them
+        // changed and the difference showed up as results in a surprising order rather than as a
+        // parameter anyone could see.
         let params = SearchParams {
             q: Some("Arrival".to_string()),
             ..SearchParams::default()
         };
-        assert!(!service()
-            .query(&params)
-            .iter()
-            .any(|(key, _)| *key == "rank"));
         assert!(service()
-            .ranked_by(Ranking::Quality)
             .query(&params)
             .contains(&("rank", "quality".to_string())));
+        assert!(service()
+            .ranked_by(Ranking::Seeders)
+            .query(&params)
+            .contains(&("rank", "seeders".to_string())));
+    }
+
+    #[test]
+    fn quality_is_what_a_caller_gets_without_asking() {
+        assert_eq!(Ranking::default(), Ranking::Quality);
     }
 
     #[test]

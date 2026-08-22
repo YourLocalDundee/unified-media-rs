@@ -1,7 +1,7 @@
 //! Cross-indexer deduplication and ordering.
 //!
 //! Identity-based only: infohash, GUID, download URL. Collapsing two differently-named releases of
-//! the same content needs parsed release names and belongs to Phase 1.3 (see
+//! the same content needs parsed release names (see
 //! [`super::seam`]).
 
 use std::collections::HashMap;

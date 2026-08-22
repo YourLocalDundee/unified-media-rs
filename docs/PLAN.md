@@ -102,32 +102,36 @@ Two places, both already flagged by the work so far:
 - **Ranking parity** was the first, and the corpus is why it is behind us rather than ahead.
 - **Android TV**, for the reasons above.
 
-## What is still shaped like an imitation
+## Where it deliberately differs from the TypeScript
 
-Removing the cutover framing from the documents left the code that framing produced. One piece is
-still there, in `um-indexer`:
+This is a rewrite, so faithfully reproducing a bad decision is a choice rather than an obligation.
+The departures so far, each with its reason:
 
-* **`/search` orders by seeder count by default.** Quality ranking — the whole point of `um-rank`,
-  and the thing 56,408 captured cases exist to prove correct — is opt-in behind `?rank=quality`.
-  Collapsing near-identical titles is opt-in behind `?collapse=title` for the same reason.
-* **The `{ results, count }` envelope and the 400 message are copies** of the TypeScript route's,
-  down to the wording.
+* **`/search` ranks by quality, not seeder count.** Seeder order answers "what will download
+  fastest", which is not the question a search is asking — a heavily-seeded 480p CAM outranking a
+  lightly-seeded 2160p remux is the TypeScript's actual behaviour. `rank=seeders` is still there
+  for a caller that wants it. `collapse=title` stays opt-in for its own reason: it *drops* results,
+  deciding two rows are the same release by comparing parsed names rather than proving it from an
+  infohash.
+* **The search envelope says what the search did** — which ranking was applied, how many indexers
+  answered, how many failed, how long it took. The TypeScript returned results and a count and
+  threw the rest away, so a search of 24 indexers where 20 were in backoff looked exactly like one
+  where all 24 answered.
+* **A transcode cannot outlive the session that started it.** The TypeScript registers the ffmpeg
+  process and never kills it, so one started for a player that closed a second later keeps encoding
+  to the end of the file. The cost is a half-built segment cache where the runaway left a complete
+  one.
+* **A request for an audio track a file does not have redirects** to the canonical `aN` URL, rather
+  than serving a manifest transcoded under one index while segment requests use another — which
+  meant a playlist followed by a permanent 503 on every segment in it.
+* **Claiming a transcode is one locked operation**, and **subtitle extraction dedupes per track
+  rather than per concurrency slot.** Both are races the TypeScript has, and both are the normal
+  case rather than a rare one: a player asks for the manifest and the first segment together, and
+  attaches every subtitle track at once.
 
-The stated reason, in the comments, is that an unparameterised search has to stay byte-identical to
-the TypeScript so a comparison means something. That was true when a shadow diff was planned. It is
-not a reason now: parity is proved by the corpus and by `um-contract`, neither of which needs the
-service to refuse to use its own ranking. As it stands the Rust indexer imitates the thing it
-replaces, and its better behaviour is a flag somebody has to know to pass.
-
-**This does not affect grabs.** `um-automation::decide` scores every candidate through `um-rank`
-itself and nothing truncates the result list, so the pipeline already picks on quality whatever
-order the indexer returned. What is affected is `um-indexer`'s own API: any other caller, and any
-human hitting it, gets the worse default.
-
-Fixing it means making quality ordering the default, deciding whether title-collapsing should be
-too, and letting the response be the shape the API should have rather than the shape that made a
-diff line up. The corpus keeps testing what it tests — the parser and the ranker — because it
-compares parsed output, not the wire envelope.
+None of this weakens parity testing. The corpora compare parsed and scored output, and
+`um-contract` compares the parts of a response that are the contract — not the fields the Rust
+service adds.
 
 ## What this is not
 

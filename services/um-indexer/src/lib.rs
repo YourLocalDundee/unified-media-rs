@@ -4,7 +4,7 @@
 //! circuit breaker per indexer. The clients it fans out to live in `um-clients`, and the
 //! `indexers` rows it reads come from `um-db`.
 //!
-//! Release-name parsing and ranking (Phase 1.3) are not here and not in `um-clients`; see
+//! Release-name parsing and ranking are not here and not in `um-clients`; see
 //! `um_clients::indexer::seam` for the trait they plug into.
 
 pub mod breaker;

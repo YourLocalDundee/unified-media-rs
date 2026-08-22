@@ -293,11 +293,15 @@ expect.body_subset = { error = "At least one of q or imdbid is required" }
 [[case]]
 id = "indexer.search.envelope"
 description = """
-The { results, count } envelope. Against a database with no enabled torznab rows this is an empty \
-result set on both implementations — and note that only 1 of the 24 enabled rows in the live \
-database is a torznab type today, the other 23 are native adapters that um-indexer reports as \
-skipped. Any expectation about result counts against the live DB has to account for that, so the \
-count itself is left out of the diff."""
+The { results, count } envelope both implementations answer with. The contract is that a search \
+returns results and a count, not that the Rust service says nothing more — it also reports which \
+ranking it applied, how many indexers answered, and how long it took, none of which the TS route \
+carries. Those are ignored here rather than treated as divergence.
+
+Counts are out of the diff too. Against a database with no enabled torznab rows this is an empty \
+result set on both sides, and against the live one only 1 of the 24 enabled rows is a torznab \
+type — the other 23 are native adapters, which the TS route does not reach through this path at \
+all."""
 method = "GET"
 path = "/api/torznab/search"
 query = { q = "ubuntu", cats = "2000" }
@@ -305,7 +309,7 @@ auth = "user"
 tags = ["indexer"]
 expect.status = 200
 expect.body_shape = { results = "array", count = "integer" }
-compare.ignore = ["$.results", "$.count"]
+compare.ignore = ["$.results", "$.count", "$.ranking", "$.indexers", "$.durationMs"]
 
 # ---------------------------------------------------------------------------------------------
 # Requests

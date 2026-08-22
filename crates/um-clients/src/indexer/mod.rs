@@ -1,7 +1,7 @@
 //! Indexer clients.
 //!
 //! Port of `app/src/lib/indexer/` from the TS app. Release-name parsing and ranking landed in
-//! Phase 1.3 and live in `um-rank`; [`rank`] is the stage that plugs them into a search, and
+//! in `um-rank`; [`rank`] is the stage that plugs them into a search, and
 //! [`seam`] documents the boundary they plug in at.
 //!
 //! Shape of the module:

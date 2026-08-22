@@ -1,14 +1,18 @@
 //! HTTP surface.
 //!
-//! `/search` reproduces the TS route `app/src/app/api/torznab/search/route.ts` exactly, down to
-//! the `{ results, count }` envelope and the 400 message, because parity is judged behind the
-//! existing contract. Authentication is deliberately absent: the TS route gates on `requireAuth`,
-//! and this service sits on the internal network behind the same gate at the proxy layer — wiring
-//! Authentik forward-auth headers is Phase 4's job.
+//! `/search` takes the same parameters as the TypeScript route it replaces and answers the same
+//! questions, but it is not a copy of it. Authentication is absent: the TS route gates on
+//! `requireAuth`, and this service has no equivalent yet — wiring it is the first piece of the
+//! um-api work, and until then this belongs on the internal network only.
 //!
-//! Two opt-in parameters extend it past what the TS can do (Phase 1.4). Both default to off, so an
-//! unparameterised `/search` stays byte-identical to the TS response, which is what a comparison
-//! keeps meaning what it says.
+//! **Results come back ranked by quality**, which is the point of having a release-name parser at
+//! all. Seeder order answers "what will download fastest"; it is what the TypeScript returns, and
+//! it is why a heavily-seeded 480p CAM used to beat a lightly-seeded 2160p remux. `rank=seeders`
+//! is still there for a caller that genuinely wants download speed.
+//!
+//! `collapse=title` stays opt-in, for its own reason rather than for compatibility: it *drops*
+//! results, and it decides two rows are the same release by comparing parsed names rather than
+//! proving it from an infohash.
 
 use std::sync::Arc;
 
@@ -25,7 +29,7 @@ use tracing::error;
 use um_clients::indexer::{QualityRanker, SearchParams, SeederRanker};
 
 use crate::breaker::now_ms;
-use crate::fanout::FanOut;
+use crate::fanout::{FanOut, IndexerOutcome};
 
 pub struct AppState {
     pub pool: SqlitePool,
@@ -64,19 +68,30 @@ pub struct SearchQuery {
     pub cats: Option<String>,
     pub season: Option<String>,
     pub ep: Option<String>,
-    /// `seeders` (default, TS-identical) or `quality`.
+    /// `quality` (the default) or `seeders`.
     pub rank: Option<String>,
-    /// `title` collapses results that parse to the same release. Only honoured with
-    /// `rank=quality`, since it is the ranking stage that does the parsing.
+    /// `title` collapses results that parse to the same release. Needs quality ranking, since it
+    /// is the ranking stage that parses the names.
     pub collapse: Option<String>,
 }
 
 /// How a caller asked for results to be ordered. Anything unrecognised is a 400 rather than a
-/// silent fallback: a typo in `rank` would otherwise return seeder order and look like the
-/// ranker regressed.
+/// silent fallback: a typo in `rank` would otherwise return a different ordering than was asked
+/// for and look like the ranker regressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ranking {
     Seeders,
     Quality { collapse_similar: bool },
+}
+
+impl Ranking {
+    /// What to report back, so a caller knows which ordering it got without inferring it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Seeders => "seeders",
+            Self::Quality { .. } => "quality",
+        }
+    }
 }
 
 fn ranking_from(query: &SearchQuery) -> Result<Ranking, String> {
@@ -86,20 +101,21 @@ fn ranking_from(query: &SearchQuery) -> Result<Ranking, String> {
         Some(other) => return Err(format!("Unknown collapse mode `{other}`; expected `title`")),
     };
     match query.rank.as_deref() {
-        None | Some("") | Some("seeders") => {
+        None | Some("") | Some("quality") => Ok(Ranking::Quality {
+            collapse_similar: collapse,
+        }),
+        Some("seeders") => {
             if collapse {
+                // Seeder order never parses a title, so there is nothing to compare two rows on.
                 return Err(
-                    "collapse=title needs rank=quality: collapsing requires parsed release names"
+                    "collapse=title needs quality ranking: collapsing compares parsed release names"
                         .to_string(),
                 );
             }
             Ok(Ranking::Seeders)
         }
-        Some("quality") => Ok(Ranking::Quality {
-            collapse_similar: collapse,
-        }),
         Some(other) => Err(format!(
-            "Unknown rank mode `{other}`; expected `seeders` or `quality`"
+            "Unknown rank mode `{other}`; expected `quality` or `seeders`"
         )),
     }
 }
@@ -163,11 +179,24 @@ async fn search(
         }
     };
 
+    // The envelope says what the search actually did. The TypeScript returned results and a count
+    // and threw the rest away, so a caller could not tell a search of 24 indexers from one where
+    // 20 were in backoff and four answered — both look like "some results".
+    let searched = outcome.searched();
+    let failed = outcome
+        .reports
+        .iter()
+        .filter(|report| matches!(report.outcome, IndexerOutcome::Failed { .. }))
+        .count();
+
     (
         StatusCode::OK,
         Json(json!({
             "results": outcome.results,
             "count": outcome.results.len(),
+            "ranking": ranking.name(),
+            "indexers": { "searched": searched, "failed": failed },
+            "durationMs": outcome.duration_ms,
         })),
     )
 }

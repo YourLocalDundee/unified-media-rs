@@ -35,7 +35,8 @@ containerise, and run against a seeded copy of the real database.
 
 - **`um-indexer`** covers the same 24 indexers the TypeScript does — one generic Torznab client plus
   twenty native adapters — with per-indexer timeouts, circuit breaking and Prometheus metrics.
-  Release-name parsing and ranking are in `um-rank` and pass all 56,408 captured cases.
+  Results are ranked by quality rather than seeder count, from `um-rank`, which passes all 56,408
+  captured cases.
 - **`um-automation`** runs all eight background jobs: grab, import, upgrade-scan, reaper,
   availability, import-lists, collections, auto-delete. Registration is conditional on the
   environment, so a partial configuration runs what it can instead of failing every tick.

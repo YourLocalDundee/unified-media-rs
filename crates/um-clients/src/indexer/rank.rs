@@ -6,13 +6,12 @@
 //! title says — resolution and source — and orders on that, with seeders breaking ties.
 //!
 //! What it deliberately does **not** do is evaluate a quality profile. Custom formats, the hard
-//! gates, and the language/audio preferences are the decision engine's, and plan step 1.4 leaves
-//! those in the automation layer, which calls this service. So nothing here takes a profile, and
-//! the ordering is the same for every caller.
+//! gates, and the language/audio preferences belong to the decision engine in the automation
+//! layer, which calls this service and applies them to what comes back. So nothing here takes a
+//! profile, and the ordering is the same for every caller.
 //!
-//! Both behaviours are off unless a caller asks for them. The TS `searchAllIndexers` returns
-//! infohash-deduped results in seeder order, and the captured corpus compares against exactly
-//! that, so the default has to keep matching it byte for byte.
+//! This is what `/search` does by default. Title-similarity collapsing is not, because it drops
+//! results — see [`QualityRanker::collapsing_similar_titles`].
 
 use std::collections::HashMap;
 
