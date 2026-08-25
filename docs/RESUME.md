@@ -37,7 +37,9 @@ implementation against it, which is the accept gate per route group.
 
 **Do auth first in that area.** `um-media` serves without checking anything — no session, no
 header, nothing — which is fine while it only listens on the compose network and is the reason it
-should stay there until this is done.
+should stay there until this is done. **The model to build changed 2026-08-25** — the TypeScript
+reference dropped its forced `/login` wall for public browsing/streaming; see the note in
+[`PLAN.md`](PLAN.md) §4 before designing this.
 
 After that: the Leptos frontend, then Tauri for the native apps.
 

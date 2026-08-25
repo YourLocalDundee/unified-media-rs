@@ -76,6 +76,17 @@ group.
 fine while nothing outside the compose network reaches it, and is the thing to fix before it ever
 does.
 
+**Reference behavior changed 2026-08-25 — build toward this, not the old forced-login model.**
+The TypeScript app used to gate every route on a session and bounce a cookie-less request to a
+`/login` page. As of `unified-media` commit `59a9c64` it doesn't: browsing and streaming
+(library, search, watch, play, and their backing routes) are public with no session at all, and
+sign-in moved from a page to an inline widget in the header corner — there's no `/login` route to
+port. Only a specific, short list of routes stays session-gated (settings, admin, requests,
+watch-progress writes, party hosting, push, torrent/subtitle search+grab). When this area defines
+auth for `um-api`, the default should be optional-session (personalization absent, not a 401) and
+the gated list should be the explicit exception, not the rule. Full detail and the exact route
+split: `unified-media/docs/complete/public-browsing-corner-login-session-2026-08-25.md`.
+
 ### 5. Frontend (`um-web`, Leptos)
 
 Leptos SSR + hydration, Tailwind through the standard pipeline so the existing class names carry
