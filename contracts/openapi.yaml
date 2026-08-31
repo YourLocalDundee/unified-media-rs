@@ -13,37 +13,49 @@ info:
 
     ## Auth model (read before anything else)
 
-    Auth is enforced two places, and neither returns a clean JSON error on
-    failure the way a REST API normally would:
+    Reference behaviour changed on 2026-08-25 (unified-media commit `59a9c64`) and
+    this section describes the model as it now stands. Anything written against the
+    older forced-login behaviour is out of date.
 
-    1. `src/proxy.ts` (Next.js middleware) redirects any request to a non-public
-       path with **no `unified-session` cookie at all** to `/login` (302/307),
-       before the route handler ever runs. This applies to API routes too — it
-       is not scoped to pages.
-    2. Inside the route handler, `requireAuth()` / `requireAdmin()`
-       (`src/lib/dal.ts`) call Next's `redirect()` when the cookie is present
-       but the session is invalid/expired (`requireAuth`), or valid but the
-       user isn't role=admin (`requireAdmin`, redirects to `/` not `/login`).
-       This is also a real HTTP redirect, not a 401/403 JSON body.
+    **Reading is public.** There is no session wall in front of the app. The Next.js
+    proxy (`src/proxy.ts`) no longer bounces cookie-less requests, and there is no
+    `/login` route left to bounce them to — signing in is an inline widget in the page
+    header that POSTs to `/api/auth/login`, not a page navigation. Browsing, search,
+    metadata and streaming all answer without a session.
 
-    A caller that does `fetch(url)` and checks `res.ok` will not see a 401 or
-    403 for these routes on an expired/absent session — it will see whatever
-    `/login` or `/` render as (fetch follows redirects by default), typically
-    a 200 with an HTML body. This is almost certainly not the contract the
-    Rust port wants to keep, so it is called out per-route below via the
-    `AuthRedirect` / `AdminRedirect` shared responses. A small number of
-    routes (`/api/auth/me` etc.) instead call `getSession()` directly and
-    return a real `401 { "error": "Unauthorized" }` — those are documented
-    with an explicit `401` response instead.
+    **A short, explicit list stays gated**, and it is the exception rather than the
+    rule: settings, admin, requests, watch-progress writes, party hosting, push
+    subscriptions, and torrent/subtitle search+grab. Those are the operations tagged
+    `user` or `admin` below.
+
+    Gating is enforced inside the route handler by `requireAuth()` / `requireAdmin()`
+    (`src/lib/dal.ts`), and neither returns a clean JSON error the way a REST API
+    normally would — both call Next's `redirect()`. A caller doing `fetch(url)` and
+    checking `res.ok` sees whatever `/` renders (fetch follows redirects by default),
+    typically a 200 with an HTML body, rather than a 401 or 403. That is called out
+    per-route via the `AuthRedirect` / `AdminRedirect` shared responses. A few routes
+    (`/api/auth/me`, `/api/auth/history`) instead call `getSession()` directly and
+    return a real `401 { "error": "Unauthorized" }`; those document an explicit `401`
+    response instead.
+
+    **Admin is additionally gated on where the request comes from, not just on role.**
+    `requireAdmin()` runs `isAdminNetwork()` (`src/lib/admin-network.ts`) against the
+    client IP and redirects on failure, indistinguishably from the role check, so the
+    two failures cannot be told apart from outside. The default allowed ranges are the
+    private ones — `100.64.0.0/10` (tailnet), `10.0.0.0/8`, `172.16.0.0/12`,
+    `192.168.0.0/16`, `127.0.0.0/8` — overridable with `ADMIN_ALLOWED_CIDRS`. A
+    correct admin password presented from the public internet is still refused. Every
+    `admin` operation below carries this gate implicitly; it is not repeated per-route.
 
     ## Auth level tagging
 
     Every operation carries `x-auth-level`, one of:
-      - `public` — no session check at all.
-      - `public-optional-session` — no session required, but behavior may
-        vary if one is present (rare; noted inline when used).
-      - `user` — gated by `requireAuth()` (or manual `getSession()` + 401).
-      - `admin` — gated by `requireAdmin()` (or manual role check).
+      - `public` — no session check at all; `security: []`.
+      - `public-optional-session` — never requires a session, reads one when present,
+        and degrades to un-personalized output when absent rather than returning 401.
+      - `user` — gated by `requireAuth()` (or a manual `getSession()` + 401).
+      - `admin` — gated by `requireAdmin()`: the role check *and* the admin-network
+        check described above.
 
     `operationId` convention: `{method}{PathSegments}`, PascalCase, with
     `/api/` stripped and dynamic segments `[id]` rendered as `ById` (i.e.
@@ -58,7 +70,14 @@ info:
     name: unified-media
 servers:
   - url: /
-    description: Same-origin (Caddy fronts the Next.js app directly; no API gateway prefix)
+    description: |
+      Paths below are relative to the API root, which is where the Rust services serve them.
+  - url: /unified
+    description: |
+      The reference TypeScript deployment sets `basePath: '/unified'` (app/next.config.ts), so
+      every path below is served under that prefix there. Tooling pointed at the running TS app
+      needs it; `um-contract` does not read `servers` and takes `--rewrite /api=/unified/api`.
+
 tags:
   - name: admin
     description: Admin-only management endpoints (users, audit, settings, monitoring)
@@ -85,13 +104,11 @@ tags:
     description: Transparent proxy to the UMT (qBittorrent-compatible) download client API.
       Spelled "qbit" (with an i) — /api/qbt (no i) is not a registered Next.js route, so
       Next.js serves its 404 page for it. Per CLAUDE.md §7 that page is HTML returned with
-      HTTP status 200 (which would look like a garbage success to a caller checking only
-      res.ok), but this specific status-200 claim was NOT independently confirmed during
-      this extraction — checking it needs an authenticated session against the real app,
-      which the read-only contract-harness pass this repo has done so far could not do. The
-      route's non-existence (and that /api/qbt is never registered) is confirmed by its
-      absence from the file tree; only the exact HTTP status Next.js's 404 page returns is
-      unconfirmed. Treat that one detail as a to-verify item, not an asserted fact.
+      HTTP status 404 with a text/html body. CLAUDE.md records this as status 200, which
+      would look like a garbage success to a caller checking only res.ok; measured against the
+      running app it is a 404. Route registration does not depend on a session, so an
+      authenticated caller gets the same 404. The useful half of the warning survives: the
+      body is HTML rather than JSON, so a client that parses on res.ok alone still misreads it.
   - name: quality-profiles
     description: Quality profile CRUD
   - name: requests
@@ -1342,9 +1359,9 @@ paths:
     get:
       operationId: getMediaFilters
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Distinct genre and year values available in the library, optionally scoped by type
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: type
           in: query
@@ -1359,13 +1376,12 @@ paths:
                 properties:
                   genres: { type: array, items: { type: string } }
                   years: { type: array, items: { type: integer } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/hls/{id}/{slug}:
     get:
       operationId: getMediaHlsByIdBySlug
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: HLS manifest or segment for a transcoding media item
       description: |
         slug is a Next.js catch-all ([...slug]), flattened here to one path param whose
@@ -1387,7 +1403,7 @@ paths:
         for up to 10s and then returns 503 with X-Transcode-Status: segment-not-ready and
         Retry-After: 5 — the client is expected to seek backwards to an already-transcoded
         position and retry, not just retry blindly.
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: id
           in: path
@@ -1418,15 +1434,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/items/{id}:
     get:
       operationId: getMediaItemsById
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Fetch one media item by id
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: id
           in: path
@@ -1439,15 +1454,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MediaItem' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/items/{id}/similar:
     get:
       operationId: getMediaItemsByIdSimilar
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Items similar to the given item
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: id
           in: path
@@ -1463,13 +1477,12 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: '#/components/schemas/MediaItem' } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/items:
     get:
       operationId: getMediaItems
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Search, list-by-type, or recently-added — dispatches on which query params are set
       description: |
         Precedence: if `q` (trimmed non-empty) is given, does a title search (ignores
@@ -1477,7 +1490,7 @@ paths:
         limit/offset). Else returns recently-added items (ignores `offset`). This is one
         route doing three different queries depending on params, not three consistent
         modes — port the precedence exactly.
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: q
           in: query
@@ -1499,7 +1512,6 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: '#/components/schemas/MediaItem' } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/match-torrent:
     get:
@@ -1629,7 +1641,7 @@ paths:
     get:
       operationId: getMediaSeriesByIdNextEpisode
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public-optional-session
       summary: Next unwatched episode after the given episode, for autoplay-next
       description: |
         Returns JSON null (200) if the given id isn't an episode, has no series_id, or
@@ -1654,7 +1666,6 @@ paths:
                       id: { type: string }
                       title: { type: string }
                       seasonEpisode: { type: string, description: "e.g. 'S02 E05'; omitted if season/episode number missing" }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/series/{id}/subtitle-numbering:
     patch:
@@ -1744,7 +1755,7 @@ paths:
     get:
       operationId: getMediaStreamById
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Direct-play byte-range video stream from disk
       description: |
         Full RFC 7233 single-range support via the Range request header (multi-range and
@@ -1753,7 +1764,7 @@ paths:
         broken 206). No Range header returns the whole file with Accept-Ranges: bytes,
         status 200. Content-Type is guessed from the file extension (mkv/mp4/avi/mov/m4v/
         ts/m2ts/wmv), defaulting to video/mp4 for anything else.
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: id
           in: path
@@ -1790,13 +1801,12 @@ paths:
           headers:
             Content-Range: { schema: { type: string, description: "bytes */<fileSize>" } }
             Accept-Ranges: { schema: { type: string } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/subtitles/embedded/{id}/{streamIndex}:
     get:
       operationId: getMediaSubtitlesEmbeddedByIdByStreamIndex
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Extract one embedded (in-container) subtitle stream as WebVTT
       description: |
         streamIndex is the absolute ffprobe stream index (not a position). Text-based
@@ -1805,7 +1815,7 @@ paths:
         /api/media/subtitles/{id}/{streamIndex}, which serves downloaded external files.
         Error responses on this route are plain text, not JSON (new NextResponse('...',
         {status}) rather than NextResponse.json).
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: id
           in: path
@@ -1836,7 +1846,6 @@ paths:
           description: Extraction failed
           content:
             text/plain: { schema: { type: string } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/subtitles/grab:
     post:
@@ -1916,7 +1925,7 @@ paths:
     get:
       operationId: getMediaSubtitlesByIdByStreamIndex
       tags: [media]
-      x-auth-level: user
+      x-auth-level: public
       summary: Serve a downloaded external subtitle file as WebVTT, by positional index
       description: |
         streamIndex here is a POSITION into the ordered list of this item's downloaded
@@ -1926,7 +1935,7 @@ paths:
         /api/media/subtitles/want/{wantId} for a stable-id alternative. Converts SRT to
         VTT on the fly unless the file already has a WEBVTT header. Error responses are
         plain text, not JSON.
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: id
           in: path
@@ -1946,7 +1955,6 @@ paths:
           description: Item not found/no file_path, index out of range, or file missing on disk
           content:
             text/plain: { schema: { type: string } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/media/subtitles/search:
     get:
@@ -2741,9 +2749,9 @@ paths:
     get:
       operationId: getSearch
       tags: [search]
-      x-auth-level: user
+      x-auth-level: public
       summary: JSON TMDB search, separate from the /search page's server-side searchTMDB call
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: q
           in: query
@@ -2761,7 +2769,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SearchResponse' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/subtitle/account:
     get:
@@ -2933,9 +2940,9 @@ paths:
     get:
       operationId: getTmdbCollectionsSearch
       tags: [tmdb]
-      x-auth-level: user
+      x-auth-level: public
       summary: Proxy TMDB /search/collection
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: q
           in: query
@@ -2947,16 +2954,15 @@ paths:
           content:
             application/json:
               schema: { type: array, items: { $ref: '#/components/schemas/TmdbCollectionSearchResult' } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/tmdb/movie/{tmdbId}:
     get:
       operationId: getTmdbMovieByTmdbId
       tags: [tmdb]
-      x-auth-level: user
+      x-auth-level: public
       summary: TMDB movie detail reverse proxy (injects the Bearer token server-side)
       description: append_to_response=credits,external_ids, language=en-US. Cached 24h (next.revalidate=86400).
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: tmdbId
           in: path
@@ -2970,13 +2976,12 @@ paths:
               schema: { $ref: '#/components/schemas/TmdbMovieDetail' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '500': { $ref: '#/components/responses/ServerError' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/tmdb/trending:
     get:
       operationId: getTmdbTrending
       tags: [tmdb]
-      x-auth-level: user
+      x-auth-level: public
       summary: TMDB trending/popular/top-rated feed proxy
       description: |
         QUIRK: the underlying getTrendingContent() supports 7 TrendingCategory values
@@ -2985,7 +2990,7 @@ paths:
         'popular-tv', 'top-rated-movies', 'top-rated-tv'. Passing category=trending-movies
         or category=trending-tv silently falls back to 'trending' instead of erroring or
         reaching those two otherwise-supported categories.
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: category
           in: query
@@ -3004,16 +3009,15 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SearchResponse' }
         '500': { $ref: '#/components/responses/ServerError' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/tmdb/tv/{tmdbId}:
     get:
       operationId: getTmdbTvByTmdbId
       tags: [tmdb]
-      x-auth-level: user
+      x-auth-level: public
       summary: TMDB TV show detail reverse proxy (injects the Bearer token server-side)
       description: append_to_response=external_ids, language=en-US. Cached 24h (next.revalidate=86400).
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: tmdbId
           in: path
@@ -3027,13 +3031,12 @@ paths:
               schema: { $ref: '#/components/schemas/TmdbTvDetail' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '500': { $ref: '#/components/responses/ServerError' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/tmdb/tv/{tmdbId}/season/{seasonNumber}:
     get:
       operationId: getTmdbTvByTmdbIdSeasonBySeasonNumber
       tags: [tmdb]
-      x-auth-level: user
+      x-auth-level: public
       summary: TMDB TV season episode list reverse proxy
       description: |
         QUIRK: on ANY error (bad TMDB response, network failure, TMDB_ACCESS_TOKEN unset)
@@ -3041,7 +3044,7 @@ paths:
         it never returns a non-2xx status. A caller cannot distinguish "season has zero
         episodes" from "TMDB is down" or "misconfigured token" from the response alone.
         Episodes with a falsy episode_number are filtered out.
-      security: [{ sessionCookie: [] }]
+      security: []
       parameters:
         - name: tmdbId
           in: path
@@ -3061,7 +3064,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TmdbSeasonEpisodesResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
   /api/torrent-search:
     get:
@@ -3434,74 +3436,6 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/CsrfForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
-  /api/admin/invites/{code}:
-    delete:
-      operationId: deleteAdminInvitesByCode
-      tags: [admin]
-      x-auth-level: admin
-      x-um-role: admin
-      summary: Revoke (hard-delete) an invite code
-      security: [{ sessionCookie: [] }]
-      parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
-          description: Case-insensitive; normalized to uppercase server-side
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Ok' }
-        '403': { $ref: '#/components/responses/CsrfForbidden' }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
-  /api/admin/invites:
-    get:
-      operationId: getAdminInvites
-      tags: [admin]
-      x-auth-level: admin
-      x-um-role: admin
-      summary: List all invite codes (used and active)
-      description: |
-        Registration no longer requires an invite (v0.5.3+); these codes still work for
-        /invite/[code] which skips email verification.
-      security: [{ sessionCookie: [] }]
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { type: array, items: { $ref: '#/components/schemas/AdminInvite' } }
-        '3XX': { $ref: '#/components/responses/AuthRedirect' }
-    post:
-      operationId: postAdminInvites
-      tags: [admin]
-      x-auth-level: admin
-      x-um-role: admin
-      summary: Generate a new invite code
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                label: { type: string }
-                maxUses: { type: integer, default: 1 }
-                expiresAt: { type: [integer, 'null'], description: Unix ms epoch }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  code: { type: string }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/CsrfForbidden' }
         '3XX': { $ref: '#/components/responses/AuthRedirect' }
   /api/admin/media/{id}:
     delete:
@@ -3889,6 +3823,69 @@ paths:
                   page: { type: integer }
                   pages: { type: integer }
         '3XX': { $ref: '#/components/responses/AuthRedirect' }
+    post:
+      operationId: postAdminUsers
+      tags: [admin]
+      x-auth-level: admin
+      x-um-role: admin
+      summary: Create an account directly — the flow that replaced invite codes
+      description: |
+        Public registration and invite codes were both removed (unified-media `dbfdec4`),
+        which leaves this as the only way an account comes into existence.
+
+        The password the admin sets is a handover credential rather than the user's own: the
+        row is written with `force_pw_change=1`, so `requireAuth()` funnels the new user to
+        /change-password until they replace it.
+
+        `verifyOrigin()` runs before `requireAdmin()`, so a cross-origin call is refused with
+        403 before either the role or the admin-network check is consulted. `role` is coerced
+        rather than validated — anything that is not exactly "admin" becomes "user". Username
+        uniqueness is case-insensitive (`LOWER(username)`); email uniqueness is not.
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password]
+              properties:
+                username: { type: string, pattern: '^[A-Za-z0-9_]{3,20}$' }
+                email: { type: string, format: email }
+                password: { type: string }
+                role: { type: string, enum: [admin, user], default: user }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  username: { type: string }
+                  email: { type: string }
+                  role: { type: string, enum: [admin, user] }
+        '400':
+          description: |
+            Malformed JSON, a bad username or email, or a missing password, all as
+            `{ "error": ... }`. A password that fails the strength policy is the one case
+            that answers `{ "errors": [...] }` — plural, an array — instead.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      errors: { type: array, items: { type: string } }
+        '409':
+          description: Username or email already registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/CsrfForbidden' }
+        '3XX': { $ref: '#/components/responses/AdminRedirect' }
   /api/health:
     get:
       operationId: getHealth

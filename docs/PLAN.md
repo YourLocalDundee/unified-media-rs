@@ -86,6 +86,7 @@ watch-progress writes, party hosting, push, torrent/subtitle search+grab). When 
 auth for `um-api`, the default should be optional-session (personalization absent, not a 401) and
 the gated list should be the explicit exception, not the rule. Full detail and the exact route
 split: `unified-media/docs/complete/public-browsing-corner-login-session-2026-08-25.md`.
+The worked-out version for this repo — the route matrix as it now stands, the admin-network gate the contract had never recorded, and the two decisions taken before any handler was written — is [`auth-model.md`](auth-model.md).
 
 ### 5. Frontend (`um-web`, Leptos)
 

@@ -121,6 +121,14 @@ impl Target {
 
     pub fn url_for(&self, path: &str, query: &BTreeMap<String, String>) -> Result<Url> {
         let path = self.rewrite_path(path);
+        // Carry the base URL's own path through explicitly. `Url::join` follows RFC 3986,
+        // where an absolute path replaces the base's path rather than extending it, so a
+        // base of `http://host/unified` would drop `/unified` and send every case one level
+        // too high. The reference app runs under exactly that prefix (`basePath` in
+        // next.config.ts), where the failure looks like a dead host rather than a mis-aimed
+        // harness.
+        let prefix = self.base_url.path().trim_end_matches('/');
+        let path = format!("{prefix}{path}");
         let mut url = self
             .base_url
             .join(&path)
@@ -308,6 +316,32 @@ mod tests {
             cap.location_path().as_deref(),
             Some("/login?from=%2Fapi%2Frequests")
         );
+    }
+
+    #[test]
+    fn a_base_url_path_prefixes_every_case_path() {
+        // `basePath: '/unified'` in the reference deployment.
+        let target = Target::new("A", "http://localhost:3001/unified", None, false).unwrap();
+        let url = target
+            .url_for("/api/media/items", &BTreeMap::new())
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "http://localhost:3001/unified/api/media/items"
+        );
+    }
+
+    #[test]
+    fn a_base_url_without_a_path_is_unchanged() {
+        for base in ["http://localhost:3001", "http://localhost:3001/"] {
+            let target = Target::new("A", base, None, false).unwrap();
+            let url = target.url_for("/api/health", &BTreeMap::new()).unwrap();
+            assert_eq!(
+                url.as_str(),
+                "http://localhost:3001/api/health",
+                "base {base}"
+            );
+        }
     }
 
     #[test]

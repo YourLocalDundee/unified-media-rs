@@ -8,8 +8,12 @@
 //!
 //! It is not a reimplementation of the app. It answers exactly the cases in
 //! `manifests/unified-media.toml` and nothing else, and where the app has a documented quirk
-//! (307 to /login instead of 401, admin redirect to /, the `/api/qbt` typo trap) the stub
-//! reproduces the quirk rather than the sensible behaviour.
+//! (307 to `/` instead of 401, the `/api/qbt` typo trap) the stub reproduces the quirk
+//! rather than the sensible behaviour.
+//!
+//! Two quirks it used to model are gone. Since 2026-08-25 there is no login wall and no
+//! /login route to redirect to, so a gated route bounces an anonymous caller to `/`; and
+//! browsing and search answer anonymously rather than redirecting at all.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -96,8 +100,9 @@ struct Session {
     role: &'static str,
 }
 
-/// Routes the app's proxy.ts treats as public. Everything else redirects when no session cookie is
-/// present.
+/// Namespaces where an unmatched path answers a JSON 404 rather than the HTML 404 page.
+/// This used to double as the proxy's public-path list; the proxy no longer gates anything,
+/// so shaping the 404 body is all it does now.
 const PUBLIC_PREFIXES: &[&str] = &[
     "/api/health",
     "/api/auth/login",
@@ -184,20 +189,9 @@ fn forbidden() -> Response {
     (StatusCode::FORBIDDEN, Json(json!({"error": "Forbidden"}))).into_response()
 }
 
-/// The app answers an unauthenticated API call with a 307 to /login, not a 401 — proxy.ts and
-/// `requireAuth()` both redirect. Any client that only checks `res.ok` sees an HTML login page.
-fn redirect_to_login(path: &str) -> Response {
-    let encoded: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
-    (
-        StatusCode::TEMPORARY_REDIRECT,
-        [(header::LOCATION, format!("/login?from={encoded}"))],
-        Body::empty(),
-    )
-        .into_response()
-}
-
-/// `requireAdmin()` sends non-admins to `/` rather than returning 403, so route existence is not
-/// leaked.
+/// A gated route redirects rather than answering 401 or 403, and always to `/`: there is no
+/// /login left to send anyone to, and `requireAdmin()` deliberately makes a non-admin
+/// indistinguishable from an anonymous caller so route existence is not leaked.
 fn redirect_home() -> Response {
     (
         StatusCode::TEMPORARY_REDIRECT,
@@ -221,15 +215,10 @@ fn caller(state: &StubState, headers: &HeaderMap) -> Caller {
     }
 }
 
-/// Gate a request the way the app does: anonymous → /login, non-admin on an admin route → /.
-fn require(
-    state: &StubState,
-    headers: &HeaderMap,
-    path: &str,
-    admin: bool,
-) -> Result<Session, Box<Response>> {
+/// Gate a request the way the app does: anonymous or non-admin on an admin route → `/`.
+fn require(state: &StubState, headers: &HeaderMap, admin: bool) -> Result<Session, Box<Response>> {
     match caller(state, headers) {
-        Caller::Anonymous => Err(Box::new(redirect_to_login(path))),
+        Caller::Anonymous => Err(Box::new(redirect_home())),
         Caller::User(session) => {
             if admin && session.role != "admin" {
                 Err(Box::new(redirect_home()))
@@ -363,15 +352,13 @@ fn stub_items(drift: bool) -> Value {
     }
 }
 
-async fn media_items(State(state): State<Arc<StubState>>, headers: HeaderMap) -> Response {
-    if let Err(boxed) = require(&state, &headers, "/api/media/items", false) {
-        return *boxed;
-    }
+async fn media_items(State(state): State<Arc<StubState>>) -> Response {
+    // Public since 2026-08-25. A session, if present, would only add personalization.
     (StatusCode::OK, Json(stub_items(state.config.drift))).into_response()
 }
 
 async fn media_stats(State(state): State<Arc<StubState>>, headers: HeaderMap) -> Response {
-    if let Err(boxed) = require(&state, &headers, "/api/media/stats", true) {
+    if let Err(boxed) = require(&state, &headers, true) {
         return *boxed;
     }
     let body = if state.config.drift {
@@ -383,7 +370,7 @@ async fn media_stats(State(state): State<Arc<StubState>>, headers: HeaderMap) ->
 }
 
 async fn list_requests(State(state): State<Arc<StubState>>, headers: HeaderMap) -> Response {
-    if let Err(boxed) = require(&state, &headers, "/api/requests", false) {
+    if let Err(boxed) = require(&state, &headers, false) {
         return *boxed;
     }
     (StatusCode::OK, Json(json!([]))).into_response()
@@ -397,7 +384,7 @@ async fn create_request(
     if !origin_ok(&state, &headers) {
         return forbidden();
     }
-    if let Err(boxed) = require(&state, &headers, "/api/requests", false) {
+    if let Err(boxed) = require(&state, &headers, false) {
         return *boxed;
     }
     let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -422,14 +409,7 @@ struct SearchQuery {
     q: Option<String>,
 }
 
-async fn search(
-    State(state): State<Arc<StubState>>,
-    headers: HeaderMap,
-    Query(query): Query<SearchQuery>,
-) -> Response {
-    if let Err(boxed) = require(&state, &headers, "/api/search", false) {
-        return *boxed;
-    }
+async fn search(Query(query): Query<SearchQuery>) -> Response {
     let q = query.q.unwrap_or_default();
     if q.trim().is_empty() {
         // The TS route returns an empty envelope rather than a 400 when q is blank.
@@ -464,7 +444,7 @@ async fn torznab_search(
     headers: HeaderMap,
     Query(query): Query<TorznabQuery>,
 ) -> Response {
-    if let Err(boxed) = require(&state, &headers, "/api/torznab/search", false) {
+    if let Err(boxed) = require(&state, &headers, false) {
         return *boxed;
     }
     let q = query.q.filter(|v| !v.is_empty());
@@ -487,7 +467,7 @@ async fn qbit_get(
 ) -> Response {
     // Both GET and POST on the UMT proxy are admin-only: the proxy attaches the server-side UMT
     // session, so any authed caller could otherwise read the whole queue.
-    if let Err(boxed) = require(&state, &headers, &format!("/api/qbit/{path}"), true) {
+    if let Err(boxed) = require(&state, &headers, true) {
         return *boxed;
     }
     match path.as_str() {
@@ -508,13 +488,13 @@ async fn qbit_get(
 async fn qbit_post(
     State(state): State<Arc<StubState>>,
     headers: HeaderMap,
-    Path(path): Path<String>,
+    Path(_path): Path<String>,
     _body: String,
 ) -> Response {
     if !origin_ok(&state, &headers) {
         return forbidden();
     }
-    if let Err(boxed) = require(&state, &headers, &format!("/api/qbit/{path}"), true) {
+    if let Err(boxed) = require(&state, &headers, true) {
         return *boxed;
     }
     (StatusCode::OK, Json(json!({}))).into_response()
@@ -522,17 +502,11 @@ async fn qbit_post(
 
 /// `/api/qbt/...` (no `i`) is not a route. In the real app the request falls through to the page
 /// router and comes back as HTML, which any caller checking only `res.ok` reads as success.
-async fn qbt_typo(
-    State(state): State<Arc<StubState>>,
-    headers: HeaderMap,
-    req: Request,
-) -> Response {
-    let path = req.uri().path().to_string();
-    if let Caller::Anonymous = caller(&state, &headers) {
-        return redirect_to_login(&path);
-    }
+async fn qbt_typo() -> Response {
+    // Not a registered route, so Next.js serves its HTML 404 page. Registration does not
+    // depend on a session, which is why there is no gate here and no 200 anywhere.
     (
-        StatusCode::OK,
+        StatusCode::NOT_FOUND,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         Body::from("<!DOCTYPE html><html><body>404 — This page could not be found.</body></html>"),
     )
@@ -631,13 +605,12 @@ mod tests {
     }
 
     #[test]
-    fn login_redirect_encodes_the_original_path() {
-        let response = redirect_to_login("/api/media/items");
+    fn a_gated_route_redirects_home_rather_than_to_a_login_page() {
+        // There is no /login route left to send anyone to, and the redirect carries no `from`,
+        // so nothing records where the caller was trying to go.
+        let response = redirect_home();
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(
-            response.headers().get(header::LOCATION).unwrap(),
-            "/login?from=%2Fapi%2Fmedia%2Fitems"
-        );
+        assert_eq!(response.headers().get(header::LOCATION).unwrap(), "/");
     }
 
     #[test]

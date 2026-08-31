@@ -138,41 +138,48 @@ expect.body_subset = { error = "Invalid username or password" }
 expect.set_cookie = { name = "unified-session", present = false }
 
 # ---------------------------------------------------------------------------------------------
-# Auth gating — the 307-to-/login quirk
+# Auth gating — public reads, and the redirect-instead-of-401 quirk on what stays gated
 # ---------------------------------------------------------------------------------------------
 
 [[case]]
-id = "gate.media_items.anonymous"
+id = "public.media_items.anonymous"
 description = """
-Unauthenticated API calls get a 307 to /login?from=…, not a 401: proxy.ts redirects on a missing \
-cookie and requireAuth() redirects again inside the handler. The query string is dropped from \
-`from`. Any client that only checks res.ok sees an HTML login page as success."""
+Browsing is public: an anonymous library read answers 200, not a redirect. This was a 307 to \
+/login?from=… until 2026-08-25 (unified-media 59a9c64) removed the login wall and the /login \
+route with it. Kept as a case because it is the load-bearing half of that change — a Rust \
+service that gates this route is wrong even though gating looks like the safer default."""
 method = "GET"
 path = "/api/media/items"
+query = { limit = "2" }
 auth = "anonymous"
-tags = ["smoke", "ts-gate", "gotcha"]
-expect.status = 307
-expect.location = "/login?from=%2Fapi%2Fmedia%2Fitems"
+tags = ["smoke"]
+expect.status = 200
+expect.content_type = "application/json"
 
 [[case]]
-id = "gate.requests.anonymous"
-method = "GET"
-path = "/api/requests"
-auth = "anonymous"
-tags = ["ts-gate"]
-expect.status = 307
-expect.location = "/login?from=%2Fapi%2Frequests"
-
-[[case]]
-id = "gate.search.anonymous"
-description = "The `from` parameter carries the path only — /api/search?q=x still redirects to from=%2Fapi%2Fsearch."
+id = "public.search.anonymous"
+description = "Search is public on the same change — no session, no redirect."
 method = "GET"
 path = "/api/search"
 query = { q = "the matrix" }
 auth = "anonymous"
-tags = ["ts-gate"]
+tags = ["smoke"]
+expect.status = 200
+expect.content_type = "application/json"
+
+[[case]]
+id = "gate.requests.anonymous"
+description = """
+What stays gated still redirects rather than answering 401, so the quirk survives the change in \
+a smaller form: requireAuth() sends an anonymous caller to `/`, no longer to /login, and with no \
+`from` parameter to carry them back. A client that only checks res.ok still reads HTML as \
+success."""
+method = "GET"
+path = "/api/requests"
+auth = "anonymous"
+tags = ["ts-gate", "gotcha"]
 expect.status = 307
-expect.location = "/login?from=%2Fapi%2Fsearch"
+expect.location = "/"
 
 [[case]]
 id = "gate.qbit.anonymous"
@@ -181,7 +188,7 @@ path = "/api/qbit/transfer/info"
 auth = "anonymous"
 tags = ["ts-gate"]
 expect.status = 307
-expect.location_starts_with = "/login?from=%2Fapi%2Fqbit"
+expect.location = "/"
 
 # ---------------------------------------------------------------------------------------------
 # Library / browse reads
@@ -382,14 +389,15 @@ expect.location = "/"
 id = "qbt.typo_path_is_not_json"
 description = """
 /api/qbt/... (no `i`) is not a route. It falls through to the page router and comes back as HTML, \
-which a caller checking only res.ok reads as a successful proxy response. CLAUDE.md §7 records \
-the status as 200; status_in accepts 404 too because that half has not been re-verified against a \
-live authenticated session. The assertion that matters either way is: not JSON."""
+which a caller checking only res.ok reads as a successful proxy response. CLAUDE.md records the \
+status as 200; measured against the running app it is 404, and an unregistered route cannot start \
+answering 200 just because a session is present, so the hedge that used to accept both is gone. \
+The assertion that matters either way is: not JSON."""
 method = "GET"
 path = "/api/qbt/transfer/info"
 auth = "admin"
 tags = ["gotcha"]
-expect.status_in = [200, 404]
+expect.status = 404
 expect.content_type = "text/html"
 
 [[case]]
