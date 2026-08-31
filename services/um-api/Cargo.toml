@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 um-models.workspace = true
 um-db.workspace = true
+um-auth.workspace = true
 um-config.workspace = true
 um-clients.workspace = true
 tokio.workspace = true
@@ -15,3 +16,12 @@ axum.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
+bcrypt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+sqlx.workspace = true
+tower = { version = "0.5", features = ["util"] }
+um-db = { workspace = true, features = ["testing"] }

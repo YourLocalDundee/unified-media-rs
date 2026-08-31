@@ -1,0 +1,21 @@
+[package]
+name = "um-auth"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+um-models.workspace = true
+um-db.workspace = true
+axum.workspace = true
+sqlx.workspace = true
+bcrypt.workspace = true
+rand.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+um-db = { workspace = true, features = ["testing"] }

@@ -119,6 +119,18 @@ Two places, both already flagged by the work so far:
 This is a rewrite, so faithfully reproducing a bad decision is a choice rather than an obligation.
 The departures so far, each with its reason:
 
+* **A refused request says so.** The TypeScript redirects `307` to `/` for both "not signed
+  in" and "not allowed here", so a caller doing `fetch()` and checking `res.ok` reads a refusal
+  as a success — it gets whatever `/` renders, usually a 200 with an HTML body. `um-api` answers
+  `401` and `403` as JSON. The property worth keeping from the original is kept: a non-admin and
+  an admin on the wrong network get the identical `403`, so route existence still does not leak.
+* **The 90-day session ceiling actually fires.** The TypeScript measures it from `created_at` and
+  then rewrites `created_at` every time it rotates an id, which is every 24 hours of use — so on
+  any session in continuous use the ceiling is never more than a day away from now, and the
+  branch is unreachable. Its own comments assert both that the ceiling holds "regardless of
+  continuous activity" and that rotation "restarts" the clock; the second is what the code does
+  and it is what makes the first false. Here `created_at` is immutable and rotation records
+  `rotated_at` (an additive migration), so the ceiling is measured from the real beginning.
 * **`/search` ranks by quality, not seeder count.** Seeder order answers "what will download
   fastest", which is not the question a search is asking — a heavily-seeded 480p CAM outranking a
   lightly-seeded 2160p remux is the TypeScript's actual behaviour. `rank=seeders` is still there

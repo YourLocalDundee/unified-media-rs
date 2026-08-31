@@ -50,3 +50,20 @@ pub struct Session {
     /// Label derived from the user agent, e.g. "Chrome on Windows". NULL on rows predating it.
     pub device_name: Option<String>,
 }
+
+/// A live session joined to the account that owns it.
+///
+/// One read rather than two: the account's `is_active` has to be checked on the same trip, or a
+/// suspended user keeps working until their session happens to expire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionWithUser {
+    pub session_id: String,
+    pub user_id: String,
+    pub created_at: i64,
+    /// When the id was last replaced. NULL for a session that has not rotated yet.
+    pub rotated_at: Option<i64>,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub role: String,
+    pub force_pw_change: Option<i64>,
+}

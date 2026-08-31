@@ -1,6 +1,8 @@
 # Where the rewrite is, and what to do next
 
-Start here after a break. Current as of commit `1e90528`.
+Start here after a break. Current as of the um-api auth core.
+
+**There is uncommitted work in flight.** [`CONTINUE.md`](CONTINUE.md) has the state of it, how to run things on the host it lives on, and the traps that have already cost time. Read that first if you are picking this up cold.
 
 This repo is a Rust clone of unified-media — see [`PLAN.md`](PLAN.md). **Nothing here has to go
 live.** The TypeScript app keeps running as it is; it is the reference for behaviour, not something
@@ -37,9 +39,26 @@ implementation against it, which is the accept gate per route group.
 
 **Do auth first in that area.** `um-media` serves without checking anything — no session, no
 header, nothing — which is fine while it only listens on the compose network and is the reason it
-should stay there until this is done. **The model to build changed 2026-08-25** — the TypeScript
-reference dropped its forced `/login` wall for public browsing/streaming; see the note in
-[`PLAN.md`](PLAN.md) §4 before designing this.
+should stay there until this is done.
+
+The model to build toward, the full route matrix, and the two decisions already taken (gated
+routes answer 401/403 rather than redirecting; auth lives in a shared crate rather than only in
+`um-api`) are in [`auth-model.md`](auth-model.md). **Read that before writing a handler** — the
+default is optional-session, and building gate-by-default reproduces the wall the reference
+deliberately removed.
+
+Where that area stands:
+
+* **Contract auth matrix — done.** `contracts/openapi.yaml` now records what the reference
+  actually does: 24 public, 2 optional-session, 40 user, 75 admin, and the admin-network gate
+  that was documented nowhere. The contract and the reference agree operation-for-operation,
+  141 on each side.
+* **Auth core — done.** `crates/um-auth` holds the whole of it: the password policy, the session
+  lifecycle, the cookie, client-IP attribution, the admin-network gate, origin checking, the rate
+  limiter, and the three extractors. `services/um-api` serves `login`, `logout` and `me` on it.
+* **Next:** the public read surface — `media/items*`, `media/filters`, `search`, `tmdb/*`. It has
+  no auth dependency, so it can start immediately, and it is the browse path the 2026-08-25
+  change made load-bearing.
 
 After that: the Leptos frontend, then Tauri for the native apps.
 
@@ -60,6 +79,29 @@ After that: the Leptos frontend, then Tauri for the native apps.
 docker run --rm -u $(id -u):$(id -g) -v /home/joe/unified-media/app:/app -w /app \
   node:24-slim node_modules/.bin/vitest run
 ```
+
+**Pointing the contract harness at the running TypeScript app** takes two things that are not
+obvious and cost an afternoon to rediscover:
+
+```bash
+/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs build --offline -p um-contract --bin um-contract
+
+docker run --rm --user "$(id -u):$(id -g)" \
+  --network unified-media_default \
+  -v /home/joe/unified-media-rs:/w -w /w um-rust:1 \
+  ./target/debug/um-contract run \
+    --manifest tools/um-contract/manifests/unified-media.toml \
+    --base-url http://unified-frontend:3001/unified
+```
+
+`--network` is required because Docker isolates user-defined bridge networks from each other, so
+the cargo container cannot reach the app's — and the host's `127.0.0.1:3001` publish is not the
+cargo container's loopback either. The `/unified` suffix is the app's `basePath`; `um-contract`
+now carries a base URL's path through to every case, so this no longer needs a `--rewrite`.
+
+Without credentials the user and admin tiers skip rather than fail, so an anonymous run is a
+useful smoke test on its own: 7 pass, 18 skip. Set `UMC_USER_USERNAME` / `UMC_USER_PASSWORD` and
+`UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` to run the rest.
 
 643 tests pass, plus the corpus. Building and running the services is in
 [`running.md`](running.md); the database is in [`two-databases.md`](two-databases.md).

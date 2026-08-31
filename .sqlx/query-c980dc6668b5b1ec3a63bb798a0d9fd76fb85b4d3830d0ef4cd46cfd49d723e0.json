@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT COUNT(*) AS \"count!: i64\"\n        FROM login_attempts\n        WHERE LOWER(username) = LOWER(?) AND success = 0 AND created_at > ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c980dc6668b5b1ec3a63bb798a0d9fd76fb85b4d3830d0ef4cd46cfd49d723e0"
+}

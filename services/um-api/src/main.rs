@@ -1,15 +1,78 @@
-use axum::{routing::get, Router};
+//! um-api entry point.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use tracing_subscriber::EnvFilter;
+use um_api::{router, AppState};
+use um_auth::extract::AuthContext;
+
+/// Listen address. 8084 is what the scaffold used and what the compose stack maps.
+const DEFAULT_ADDR: &str = "0.0.0.0:8084";
+
+fn listen_addr() -> String {
+    std::env::var("UM_API_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_string())
+}
+
+/// Probe a running instance and exit non-zero if it is not serving.
+///
+/// The container HEALTHCHECK, for the same reason as the other services': the runtime image
+/// carries no curl or wget, and the binary that is certainly present is this one.
+async fn health_check() -> anyhow::Result<()> {
+    let port = listen_addr()
+        .rsplit_once(':')
+        .map(|(_, port)| port.to_string())
+        .unwrap_or_else(|| "8084".to_string());
+    let response = reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{port}/health"))
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .context("probing /health")?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        anyhow::bail!("/health returned {}", response.status())
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+    if std::env::args().any(|arg| arg == "--health-check") {
+        return health_check().await;
+    }
 
-    let app = Router::new()
-        .route("/health", get(|| async { "ok" }))
-        .route("/metrics", get(|| async { "" }));
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:8084").await?;
+    // Read-write: resolving a session records activity and rotates ids, and signing in writes
+    // sessions, login attempts and the audit trail.
+    let pool = um_db::connect(&um_db::DbConfig::from_env())
+        .await
+        .context("connecting to the database")?;
+    um_db::migrate::assert_up_to_date(&pool)
+        .await
+        .context("checking migrations")?;
+
+    let auth = AuthContext::from_env(pool);
+    if !auth.secure_cookies {
+        tracing::warn!(
+            "UM_INSECURE_COOKIES is set; the session cookie will not be marked Secure. \
+             Development only."
+        );
+    }
+    tracing::info!(
+        trusted_proxies = auth.proxy.trusted_proxy_count,
+        "auth configured"
+    );
+
+    let state = Arc::new(AppState::new(auth));
+    let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
+    axum::serve(listener, router(state)).await?;
     Ok(())
 }

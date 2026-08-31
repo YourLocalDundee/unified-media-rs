@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            s.id            AS \"session_id!: String\",\n            s.user_id,\n            s.created_at,\n            s.rotated_at,\n            u.username,\n            u.display_name,\n            u.role,\n            u.force_pw_change\n        FROM sessions s\n        JOIN users u ON s.user_id = u.id\n        WHERE s.id = ? AND s.expires_at > ? AND u.is_active = 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "user_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rotated_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "username",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "role",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "force_pw_change",
+        "ordinal": 7,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "85e06e3aad91c9d32ca88871ddb1962eb20dcbc4ed7bb1e503e5e2f8311a836c"
+}

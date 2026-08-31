@@ -121,3 +121,67 @@ asserted `307 → /login?from=…` on routes that now answer 200 or redirect to 
 
 After the pass the contract and the reference agree exactly: 141 operations on each side, none
 unmatched in either direction.
+
+## What is built
+
+`crates/um-auth` — everything below, and nothing that is specific to one service:
+
+| Module | What it decides |
+| --- | --- |
+| `password` | The strength policy and bcrypt verification, at the reference's cost 12. |
+| `session` | The three clocks, `resolve` / `create` / `destroy`. |
+| `cookie` | Reading the session cookie, and writing it with the right attributes. |
+| `client_ip` | Which `X-Forwarded-For` entry is the caller, given how many proxies are trusted. |
+| `admin_network` | Whether an address may hold an admin session. |
+| `csrf` | Whether an origin may make a state-changing request. |
+| `rate_limit` | A sliding window, keyed by whatever the caller names. |
+| `device_name` | A human label for a session, for the sessions list. |
+| `extract` | `MaybeSession`, `RequireUser`, `RequireAdmin`, and the refusals they return. |
+| `middleware` | Resolves the session once per request and applies any cookie change. |
+
+`services/um-api` serves `POST /api/auth/login`, `POST /api/auth/logout` and `GET /api/auth/me`.
+
+### Two things worth knowing before extending this
+
+**Resolution happens once, in middleware, not in the extractors.** It is a database read and
+sometimes a write, so a handler taking two extractors would otherwise pay for it twice — and
+rotation run concurrently would have the second call operating on an id the first already
+replaced. The middleware puts the answer in request extensions and applies the cookie change on
+the way out; the extractors only read it.
+
+**A failure to resolve makes the caller anonymous rather than failing the request.** On a surface
+where reading is public, a brief database problem should cost personalization, not the whole
+site. Recording session activity is treated the same way: `last_seen` and the rolling expiry are
+telemetry, and a service that opened the database read-only can still authenticate — it just
+does not get to record the visit.
+
+### What the sign-in path is careful about
+
+Most of the rules exist to stop the endpoint answering a question it was not asked, and the order
+is the substance:
+
+1. **Origin first**, before the rate-limit bucket and before any credential is read — so a
+   cross-origin attempt cannot burn another caller's allowance, and nothing is recorded. That is
+   what makes the case safe to run against a live deployment.
+2. **One 401 for both "no such account" and "wrong password"**, byte-identical, and bcrypt runs
+   either way — against a real hash with no known preimage when the account does not exist — so
+   the two cannot be separated by timing either.
+3. **Suspension and the admin-network refusal are disclosed only after a correct password.**
+   Otherwise a guesser with no password learns which accounts exist, which are suspended, and
+   which are admins.
+4. **A delay after repeated failures**, counted per username over five minutes and additive on
+   top of bcrypt, rather than an immediate 429 that would show an attacker exactly where the
+   threshold sits.
+5. **A successful sign-in clears the bucket.** Without that, ten legitimate sign-ins in the
+   window — several devices, or an app re-authenticating — trip the same lockout as ten wrong
+   guesses.
+
+bcrypt runs on `spawn_blocking`. At cost 12 it is roughly 250ms of CPU, and on the async runtime
+that would block a worker thread; at the request rate a sign-in endpoint invites, it would starve
+everything sharing it.
+
+### The admin-network gate is checked per request, not at sign-in
+
+`RequireAdmin` re-checks the source address on every request, not just when the session was
+minted. A session created on the tailnet has to stop working the moment the cookie travels off
+it, and checking only at sign-in would leave it valid anywhere for thirty days.

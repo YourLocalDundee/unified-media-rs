@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/um-models",
     "crates/um-db",
+    "crates/um-auth",
     "crates/um-jobs",
     "crates/um-config",
     "crates/um-clients",
@@ -44,9 +45,12 @@ url = "2"
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.16", default-features = false }
 wiremock = "0.6"
+bcrypt = "0.19"
+rand = "0.9"
 
 um-models = { path = "crates/um-models" }
 um-db = { path = "crates/um-db" }
+um-auth = { path = "crates/um-auth" }
 um-jobs = { path = "crates/um-jobs" }
 um-config = { path = "crates/um-config" }
 um-clients = { path = "crates/um-clients" }

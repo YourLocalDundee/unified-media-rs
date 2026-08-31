@@ -24,6 +24,7 @@ ENV SQLX_OFFLINE=true CARGO_TERM_COLOR=never
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates/um-models/Cargo.toml crates/um-models/
 COPY crates/um-db/Cargo.toml crates/um-db/
+COPY crates/um-auth/Cargo.toml crates/um-auth/
 COPY crates/um-jobs/Cargo.toml crates/um-jobs/
 COPY crates/um-config/Cargo.toml crates/um-config/
 COPY crates/um-clients/Cargo.toml crates/um-clients/

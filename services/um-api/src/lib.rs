@@ -1,0 +1,32 @@
+//! um-api — the server-side surface that is not indexing, automation or playback.
+//!
+//! `contracts/openapi.yaml` describes the routes this is built against, and `tools/um-contract`
+//! checks an implementation against it one route group at a time.
+//!
+//! Authentication is not defined here. It lives in `um-auth` so the other services reach the same
+//! answer, and the model it implements — public by default, with a short gated list — is written
+//! up in `docs/auth-model.md`.
+
+use std::sync::Arc;
+
+use axum::routing::get;
+use axum::Router;
+
+pub mod routes;
+pub mod state;
+
+pub use state::AppState;
+
+/// The whole service.
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .merge(routes::auth::router())
+        // Session resolution wraps everything, including /health, so there is one place a
+        // cookie is read and one place a rotated one is written back.
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state),
+            um_auth::middleware::resolve_session::<Arc<AppState>>,
+        ))
+        .with_state(state)
+}

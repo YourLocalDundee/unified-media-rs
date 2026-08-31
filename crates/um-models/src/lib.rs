@@ -25,7 +25,7 @@ pub mod library;
 pub mod quality;
 pub mod settings;
 
-pub use auth::{Session, User};
+pub use auth::{Session, SessionWithUser, User};
 pub use automation::{
     GrabBlocklistEntry, GrabHistory, GrabResult, MonitoredItem, PendingUpgrade,
     ReleaseSeenTimestamp,
