@@ -4,25 +4,26 @@ Written to be picked up cold, with no memory of the session that produced it. Re
 [`PLAN.md`](PLAN.md) for what this repo is and [`RESUME.md`](RESUME.md) for where the whole
 rewrite stands; this file is only about the area in flight and how to work on it from here.
 
-**Everything described below is uncommitted.** Nothing has been committed and nothing pushed.
-That is deliberate — the work was never asked to land — but it is the first decision to make on
-picking this up.
+**Steps 0 and 1 are committed. Step 2 is not.** `git status` shows the public read surface as
+working-tree changes on `main`, which is now three commits ahead of `origin/main`. Whether that
+lands is the first decision on picking this up.
 
 ---
 
 ## Where to work
 
-The repo is **not on the machine Claude Code is running from**. It is on the host `mini`, reached
-over Tailscale:
+The repo is **not on the machine Claude Code is running from**. It is on the host `mini`:
 
 ```bash
-ssh root@mini.tail43a03a.ts.net        # 100.123.56.86
+ssh joe@10.10.10.10                    # works, and the repo is joe's
+ssh root@mini.tail43a03a.ts.net        # 100.123.56.86, over Tailscale
 ```
 
-`root` is the only user the tailnet policy permits — `minijoe`, `joe` and everything else are
-refused. But the repo belongs to `joe`, so **every command that writes must go through
-`runuser -u joe --`**, or it leaves root-owned files in a user's tree and git starts reporting
-dubious ownership. Reading as root is fine.
+Two routes, and they are not equivalent. Over **Tailscale**, `root` is the only user the policy
+permits — `joe` and `minijoe` are refused — so every command that writes has to go through
+`runuser -u joe --`, or it leaves root-owned files in a user's tree and git starts reporting
+dubious ownership. Over the **LAN address `10.10.10.10`, `joe` connects directly**, which avoids
+the whole problem; prefer it when it is reachable.
 
 ```
 /home/joe/unified-media-rs     this repo
@@ -80,6 +81,12 @@ con.commit(); con.close()
 Commit the `.sqlx/*.json` files that appear. Stale ones are not pruned, so delete `.sqlx/` first
 if a query was removed.
 
+**`query_as!` checks a literal, so a query with a variable clause has to be written out per
+branch.** `items_by_type` is two near-identical queries because `type = ?` and
+`type IN ('movie','series')` cannot be one; the reference builds that string at runtime and
+cannot. Expect the column list to be repeated — that is the existing convention in
+`queries/media.rs`, not a shortcut.
+
 ### Pointing the contract harness at the running TypeScript app
 
 Two non-obvious things, both of which cost time to rediscover:
@@ -106,60 +113,90 @@ and `UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` to run the rest.
 ### Measuring the reference directly
 
 The app is running, and `curl` settles a question in seconds. Do that rather than reasoning about
-what the TypeScript probably does — it has already caught two claims in this repo's own docs that
-were wrong.
+what the TypeScript probably does — it has now caught four claims that were wrong, two of them in
+this repo's own contract.
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/unified/api/media/items?limit=2
+curl -s 'http://127.0.0.1:3001/unified/api/media/items?limit=2'
 ```
 
-## What is done, and uncommitted
+## What is committed
 
-Baseline before this work: 643 tests. **Now 748, zero failures**, clippy `-D warnings` clean, fmt
-clean, all files owned by `joe`.
+* `753f78a` — the contract's auth matrix re-recorded against the reference.
+* `62e4961` — the auth core in `crates/um-auth`, with `login` / `logout` / `me` on `um-api`.
 
-`git status` is 17 tracked files modified, plus untracked: `crates/um-auth/` (12 source files),
-`crates/um-db/src/writes/{auth,sessions}.rs`, `docs/auth-model.md`,
-`migrations/20260830000000_session_absolute_ttl.sql`, `services/um-api/src/{lib,state}.rs`,
-`services/um-api/src/routes/`, `services/um-api/tests/`, and **11 new `.sqlx/*.json`**.
+Full write-up of both in [`auth-model.md`](auth-model.md), including what the sign-in path is
+careful about and why the order of its checks is the substance.
 
-`docs/android-auto.md` and the `docs/PLAN.md` android-auto edit were already uncommitted before
-this work started and are not part of it. The branch is `main`, one commit ahead of `origin/main`.
+## What is uncommitted: the public read surface
 
-### Step 0 — the contract auth matrix
+Ten operations, all `x-auth-level: public`, all measured against the running app rather than read
+off the TypeScript: `media/items` (three queries behind one route), `media/items/{id}`,
+`media/items/{id}/similar`, `media/filters`, `search`, and all five of `tmdb/*`.
 
-`contracts/openapi.yaml` now records what the reference actually does. It previously encoded the
-pre-2026-08-25 forced-login model.
+**788 tests, zero failures**, clippy `-D warnings` clean, fmt clean, all files owned by `joe`.
+Baseline before this work was 748.
 
-* 14 operations moved `user` → `public`, each also losing `security: [{ sessionCookie: [] }]` and
-  a `3XX AuthRedirect` response a public route cannot produce. One moved to
-  `public-optional-session`. Distribution is now **24 public / 2 optional / 40 user / 75 admin**.
-* The `info.description` preamble was rewritten — it still described the removed `/login` wall —
-  and now documents the **admin-network gate**, which had been recorded nowhere despite applying
-  to all 75 admin operations.
-* `/api/admin/invites` (3 operations) removed: purged from the reference in `dbfdec4`, so the
-  contract described a surface that 404s. `POST /api/admin/users`, which replaced it, added.
-* `servers:` records the reference's `basePath: '/unified'` without claiming it as the API root.
-* `um-contract`'s `target.rs` was **fixed**, not documented around: `Url::join` follows RFC 3986,
-  where an absolute path replaces the base's path, so `--base-url http://host/unified` silently
-  sent every case one level too high and they all failed as transport errors — which reads like a
-  dead host rather than a mis-aimed harness.
-* The manifest and the mock target moved with it. Four cases asserted `307 → /login?from=…` on
-  routes that now answer 200 or redirect to `/`.
+New files: `crates/um-clients/src/tmdb/{browse,detail}.rs`,
+`services/um-api/src/routes/{media,search,tmdb}.rs`,
+`services/um-api/tests/{media_routes,tmdb_routes}.rs`, and **9 new `.sqlx/*.json`**.
+Modified: `crates/um-db/src/queries/media.rs`, `crates/um-clients/src/tmdb/mod.rs`,
+`services/um-api/src/{lib,main,state}.rs`, `services/um-api/src/routes/{mod,auth}.rs`,
+`services/um-api/Cargo.toml`, `contracts/openapi.yaml`, `docs/PLAN.md`.
 
-The contract and the reference now agree operation-for-operation: **141 on each side, nothing
-unmatched in either direction.**
+### Where the shape came from
 
-### Step 1 — the auth core
+* **`/api/media/items` is three different queries behind one route**, dispatching on which
+  parameters are set: `q` wins and ignores `type` and `offset`; then `type`, paginated; then
+  recently-added, which ignores `offset`. It is not a consistent three-mode endpoint and porting
+  it as one would change results.
+* **Query-parameter coercion is copied per route, not unified.** `/api/media/items` clamps `limit`
+  with `Number()` and `/api/media/items/{id}/similar` clamps its `limit` with `parseInt()`. They
+  disagree: `Number('')` is `0` and `parseInt('')` is `NaN`; `Number('12abc')` is `NaN` and
+  `parseInt('12abc')` is `12`. `routes/mod.rs::params` implements both and says which is which.
+* **The genre matching is in `um-api`, not `um-db`.** `similar_items` needs to parse the `genres`
+  JSON text column, and `um-db` hands JSON columns up as strings without decoding them anywhere else.
+  The crate exposes `similar_subject` / `genred_by_year` / `same_type_by_year` and the service
+  composes them.
+* **`um-clients::tmdb` grew two submodules.** `browse` for the feeds the UI pages through, `detail`
+  for the curated projections its detail pages render. Deliberately not folded into the existing
+  `Movie` / `TvShow` types, which model what the *enricher* reads; the reference draws the same
+  line with its own `tmdbFetch` per route file.
 
-`crates/um-auth` holds all of it, so the other services can reach the same answer:
-`password`, `session`, `cookie`, `client_ip`, `admin_network`, `csrf`, `rate_limit`,
-`device_name`, `extract` (`MaybeSession` / `RequireUser` / `RequireAdmin`), `middleware`.
+### Things confirmed against the running app, not assumed
 
-`services/um-api` serves `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
+* `MediaItem.genres` is serialised as **JSON text**, not an array — the route does `SELECT *` and
+  passes the column through. The contract said `array` and now says `string`.
+* `popularity`, `vote_average` and `vote_count` come back on every item and the contract listed
+  none of them. Added.
+* `externalIds.tvdb_id` on `/api/tmdb/tv/{id}` is a **number** (`121361` for Game of Thrones). The
+  contract said `string`. Fixed.
+* `/api/media/filters?type=` returns the **whole library's** years, not none: the reference picks
+  its query with a truthiness test, so an empty string takes the unscoped branch.
+* `/api/media/items/{id}/similar` on an unknown id is `200 []`, not `404`.
 
-Full write-up in [`auth-model.md`](auth-model.md), including what the sign-in path is careful
-about and why the order of its checks is the substance.
+### Two departures, both recorded in PLAN.md
+
+Neither is a judgement call left open — both are in the "differs on purpose" list with their
+reasons, and both exist because the reference answers **500** to a malformed query parameter:
+`?limit=1.5` on `/api/media/items` (the clamp never rounds, so the float reaches SQLite) and
+`?page=abc` on `/api/search` (`Math.max(1, NaN)` is `NaN`, sent to TMDB as `page=NaN`). Here the
+first truncates and the second falls back to page 1.
+
+### Two reference bugs reproduced rather than fixed
+
+Also in PLAN.md, and deliberate: `/api/media/filters` always answers `genres: []` (the reference
+builds the set and discards it, and nothing reads the field), and
+`/api/tmdb/tv/{id}/season/{n}` answers `200 {"episodes": []}` for every failure including an unset
+token, so a caller cannot tell an outage from an empty season.
+
+### One thing fixed in passing
+
+`contracts/openapi.yaml` **did not parse.** A plain multi-line YAML scalar may not contain `': '`,
+and the `qbit` tag description did — so the file had never loaded in a strict parser. Nothing had
+noticed because `um-contract` reads its TOML manifest instead, and `manifest.rs` says that manifest
+is meant to be generated from this file later, at which point it would have. The description is now
+a block scalar and the file parses: 141 operations.
 
 ## Decisions already taken
 
@@ -178,10 +215,6 @@ Both are in [`auth-model.md`](auth-model.md) with their costs, and both are in `
 
 The plan, in order. Steps 3 onward are unstarted.
 
-2. **The public read surface** — `media/items*`, `media/filters`, `media/items/{id}/similar`,
-   `search`, all of `tmdb/*`. No auth dependency, so it can start immediately, and it is the
-   browse path the 2026-08-25 change made load-bearing. Note `um-media` already serves the
-   streaming and subtitle routes under its own shorter paths.
 3. **Account surface** — `profile/*`, sessions list and revoke, change/forgot/reset password,
    `auth/history`.
 4. **Watch state** — `media/progress`, `media/resume`. First user-gated writes.
@@ -207,17 +240,32 @@ The plan, in order. Steps 3 onward are unstarted.
   `servers:` by `paths:` swallowed the whole `tags:` list. Assert on every anchor and let it fail
   loudly.
 * **Do not nest heredocs through `ssh`.** Escaping fights apostrophes and backslashes, and `\&`
-  leaked into a Rust source file. Write the script locally, `cat` it through `ssh ... tee`.
+  leaked into a Rust source file. Write the script locally, `cat` it through `ssh ... tee`. This
+  bites again the moment a patch script contains triple-quoted Rust with its own apostrophes.
 * **A successful sign-in clears the rate-limit bucket**, so a rate-limit test driven with correct
   credentials can never trip. Use distinct unknown usernames — which also keeps it fast, because
   the repeated-failure delay is counted per username, not per address.
+* **`clippy::result_large_err` rejects `Result<T, Response>`.** An axum `Response` is 128 bytes and
+  a helper returning one as its error fails `-D warnings`. Return `Option` and use `let … else` at
+  the call site; it reads better anyway.
+* **A "recommendation" that reads like an algorithm may not be one.** `getSimilarItems` filters
+  candidates to those sharing at least one genre and pads the rest from the same type, with no
+  scoring at all — an item sharing five genres does not outrank one sharing a single genre. It was
+  ported as-is; do not "fix" it into a ranker without deciding to.
 
 ## Open threads worth a look
 
-* **Nothing is committed.** Steps 0 and 1 are one coherent change each and would commit cleanly
-  as two. Do not add AI attribution to the commits.
+* **Step 2 is not committed.** It is one coherent change and would commit cleanly as one. Do not
+  add AI attribution to the commits.
 * `um-media`, `um-indexer` and `um-automation` still check nothing. The crate they would use now
   exists; wiring them up is not scheduled anywhere in the plan and probably should be.
 * `contracts/openapi.yaml` describes the *reference's* auth model. As `um-api` implements each
   group, the 401/403 departure means the contract's `AuthRedirect` responses stop describing the
   Rust side. Decide per group whether to record both or to tag and exclude.
+* **Nothing machine-reads `contracts/openapi.yaml` yet.** `um-contract` runs off a hand-written
+  TOML manifest and `manifest.rs` says the manifest is to be generated from the YAML later. Until
+  that happens the contract can drift from the manifest silently — the YAML not parsing at all
+  went unnoticed for exactly that reason.
+* The read surface has no `um-contract` cases of its own. The ten operations are covered by unit
+  and route tests here, but the harness compares a *live* implementation against the contract, and
+  pointing it at `um-api` needs the service running with a seeded database.

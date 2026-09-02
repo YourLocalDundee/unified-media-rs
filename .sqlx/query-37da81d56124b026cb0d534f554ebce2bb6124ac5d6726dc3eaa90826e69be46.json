@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                SELECT DISTINCT year AS \"year!: i64\"\n                FROM media_items\n                WHERE year IS NOT NULL\n                ORDER BY year DESC\n                ",
+  "describe": {
+    "columns": [
+      {
+        "name": "year!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "37da81d56124b026cb0d534f554ebce2bb6124ac5d6726dc3eaa90826e69be46"
+}

@@ -101,7 +101,8 @@ tags:
   - name: push
     description: Web Push subscription management
   - name: qbit
-    description: Transparent proxy to the UMT (qBittorrent-compatible) download client API.
+    description: |
+      Transparent proxy to the UMT (qBittorrent-compatible) download client API.
       Spelled "qbit" (with an i) — /api/qbt (no i) is not a registered Next.js route, so
       Next.js serves its 404 page for it. Per CLAUDE.md §7 that page is HTML returned with
       HTTP status 404 with a text/html body. CLAUDE.md records this as status 200, which
@@ -1361,6 +1362,12 @@ paths:
       tags: [media]
       x-auth-level: public
       summary: Distinct genre and year values available in the library, optionally scoped by type
+      description: |
+        QUIRK: `genres` is ALWAYS `[]`. getAvailableFilters() runs a SELECT DISTINCT over the
+        genres column and parses every row into a set, then returns a hard-coded `genres: []`,
+        discarding it. Nothing consumes the field — /library reads only `years`. An empty `type`
+        is falsy and takes the unscoped branch, so `?type=` returns the whole library's years
+        rather than none.
       security: []
       parameters:
         - name: type
@@ -4977,7 +4984,15 @@ components:
         file_path: { type: [string, 'null'], description: "null for series/season stub rows" }
         poster_path: { type: [string, 'null'] }
         backdrop_path: { type: [string, 'null'] }
-        genres: { type: [array, 'null'], items: { type: string } }
+        genres:
+          type: [string, 'null']
+          description: |
+            JSON text exactly as the column stores it, NOT a decoded array — the route does
+            SELECT * and serialises the value as it stands. A caller must JSON.parse it.
+
+        popularity: { type: [number, 'null'] }
+        vote_average: { type: [number, 'null'] }
+        vote_count: { type: [integer, 'null'] }
         added_at: { type: integer }
         updated_at: { type: integer }
         scanned_at: { type: [integer, 'null'] }
@@ -5218,7 +5233,7 @@ components:
         externalIds:
           type: object
           properties:
-            tvdb_id: { type: [string, 'null'] }
+            tvdb_id: { type: [integer, 'null'] }
             imdb_id: { type: [string, 'null'] }
         seasons:
           type: array

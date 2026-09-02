@@ -1,8 +1,11 @@
 # Where the rewrite is, and what to do next
 
-Start here after a break. Current as of the um-api auth core.
+Start here after a break. Current as of the um-api public read surface.
 
-**There is uncommitted work in flight.** [`CONTINUE.md`](CONTINUE.md) has the state of it, how to run things on the host it lives on, and the traps that have already cost time. Read that first if you are picking this up cold.
+**There is uncommitted work in flight**, and the host is reachable two ways that are not
+equivalent — `ssh joe@10.10.10.10` writes as the repo's owner, the Tailscale route only admits
+`root`. [`CONTINUE.md`](CONTINUE.md) has the state of the work, both routes, and the traps that
+have already cost time. Read that first if you are picking this up cold.
 
 This repo is a Rust clone of unified-media — see [`PLAN.md`](PLAN.md). **Nothing here has to go
 live.** The TypeScript app keeps running as it is; it is the reference for behaviour, not something
@@ -34,8 +37,8 @@ behaves differently from the TypeScript, [`PLAN.md`](PLAN.md) lists it and says 
 
 **`um-api`** — everything else server-side. Auth, library and metadata endpoints, watch state, the
 request and grab-confirmation flow, availability badges, the Downloads page, WebSocket party play,
-deep-health. `contracts/openapi.yaml` describes all 118 routes and `tools/um-contract` checks an
-implementation against it, which is the accept gate per route group.
+deep-health. `contracts/openapi.yaml` describes all 141 operations and `tools/um-contract` checks
+an implementation against it, which is the accept gate per route group.
 
 **Do auth first in that area.** `um-media` serves without checking anything — no session, no
 header, nothing — which is fine while it only listens on the compose network and is the reason it
@@ -56,9 +59,14 @@ Where that area stands:
 * **Auth core — done.** `crates/um-auth` holds the whole of it: the password policy, the session
   lifecycle, the cookie, client-IP attribution, the admin-network gate, origin checking, the rate
   limiter, and the three extractors. `services/um-api` serves `login`, `logout` and `me` on it.
-* **Next:** the public read surface — `media/items*`, `media/filters`, `search`, `tmdb/*`. It has
-  no auth dependency, so it can start immediately, and it is the browse path the 2026-08-25
-  change made load-bearing.
+* **Public read surface — done, uncommitted.** Ten operations, all public:
+  `media/items` (three queries behind one route), `media/items/{id}`, `media/items/{id}/similar`,
+  `media/filters`, `search`, and all five of `tmdb/*`. `um-clients::tmdb` grew `browse` (the
+  paginated feeds) and `detail` (the projections the detail pages render). Four claims in the
+  contract turned out to be wrong when measured against the running app and are now corrected —
+  including `MediaItem.genres`, which is JSON text rather than an array.
+* **Next:** the account surface — `profile/*`, sessions list and revoke, change/forgot/reset
+  password, `auth/history`. It is the first group that needs `RequireUser` on a write.
 
 After that: the Leptos frontend, then Tauri for the native apps.
 
@@ -103,7 +111,7 @@ Without credentials the user and admin tiers skip rather than fail, so an anonym
 useful smoke test on its own: 7 pass, 18 skip. Set `UMC_USER_USERNAME` / `UMC_USER_PASSWORD` and
 `UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` to run the rest.
 
-643 tests pass, plus the corpus. Building and running the services is in
+788 tests pass, plus the corpus. Building and running the services is in
 [`running.md`](running.md); the database is in [`two-databases.md`](two-databases.md).
 
 **Adding a sqlx query needs a database to check it against.** sqlx-cli is not in the image; the

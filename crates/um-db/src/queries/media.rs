@@ -206,3 +206,399 @@ pub async fn items_for_request(
     };
     Ok(rows)
 }
+
+// --- The browse surface ------------------------------------------------------------------
+//
+// What `/api/media/items`, `/api/media/items/{id}/similar` and `/api/media/filters` read. The TS
+// reference keeps these in `src/lib/media-server/library.ts`; the ordering and the
+// `type IN ('movie','series')` restrictions below are ported from it rather than reasoned out,
+// because the browse pages depend on the exact order.
+
+/// Items of one type, paginated.
+///
+/// `media_type` is either a concrete `media_items.type` or the pseudo-type `all`, which spans the
+/// two top-level owned types. The two are separate queries because `query_as!` checks a literal.
+///
+/// Sorting is fixed at title-ascending. The reference's `getItemsByType` takes `sort` and `year`
+/// too, but `/api/media/items` passes neither — they are page-level parameters on `/library`,
+/// which queries in-process rather than through this route.
+///
+/// `COALESCE(sort_title, title) COLLATE NOCASE` rather than `title`: a NULL `sort_title` would
+/// otherwise sort as a blank key and pile those rows at the head, and case-sensitive ordering
+/// puts every lowercase title after every uppercase one.
+pub async fn items_by_type(
+    pool: &SqlitePool,
+    media_type: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<MediaItem>> {
+    let rows = if media_type == "all" {
+        sqlx::query_as!(
+            MediaItem,
+            r#"
+            SELECT
+                id                      AS "id!: String",
+                type                    AS "type!: String",
+                title,
+                sort_title,
+                year,
+                overview,
+                runtime_ticks,
+                tmdb_id,
+                tvdb_id,
+                imdb_id,
+                series_id,
+                season_number,
+                episode_number,
+                file_path,
+                poster_path,
+                backdrop_path,
+                added_at,
+                updated_at,
+                scanned_at,
+                episode_title,
+                genres,
+                popularity,
+                vote_average,
+                vote_count,
+                absolute_episode_number,
+                subtitle_numbering
+            FROM media_items
+            WHERE type IN ('movie', 'series')
+            ORDER BY COALESCE(sort_title, title) COLLATE NOCASE ASC
+            LIMIT ? OFFSET ?
+            "#,
+            limit,
+            offset
+        )
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as!(
+            MediaItem,
+            r#"
+            SELECT
+                id                      AS "id!: String",
+                type                    AS "type!: String",
+                title,
+                sort_title,
+                year,
+                overview,
+                runtime_ticks,
+                tmdb_id,
+                tvdb_id,
+                imdb_id,
+                series_id,
+                season_number,
+                episode_number,
+                file_path,
+                poster_path,
+                backdrop_path,
+                added_at,
+                updated_at,
+                scanned_at,
+                episode_title,
+                genres,
+                popularity,
+                vote_average,
+                vote_count,
+                absolute_episode_number,
+                subtitle_numbering
+            FROM media_items
+            WHERE type = ?
+            ORDER BY COALESCE(sort_title, title) COLLATE NOCASE ASC
+            LIMIT ? OFFSET ?
+            "#,
+            media_type,
+            limit,
+            offset
+        )
+        .fetch_all(pool)
+        .await?
+    };
+    Ok(rows)
+}
+
+/// Title search across the top-level owned types.
+///
+/// Two things here are load-bearing, and both were bugs on the TS side first:
+///
+/// * **LIKE wildcards in the query are escaped.** A user typing `%` would otherwise match the
+///   whole library, and `_` would match any single character.
+/// * **Episodes are excluded.** `media_items` holds one row per episode, so an unrestricted search
+///   returns hundreds of episode rows for a show whose title the user typed, in a context that
+///   only knows how to render movie and series cards.
+pub async fn search_items(pool: &SqlitePool, query: &str, limit: i64) -> Result<Vec<MediaItem>> {
+    let like = format!("%{}%", escape_like(query));
+    let rows = sqlx::query_as!(
+        MediaItem,
+        r#"
+        SELECT
+            id                      AS "id!: String",
+            type                    AS "type!: String",
+            title,
+            sort_title,
+            year,
+            overview,
+            runtime_ticks,
+            tmdb_id,
+            tvdb_id,
+            imdb_id,
+            series_id,
+            season_number,
+            episode_number,
+            file_path,
+            poster_path,
+            backdrop_path,
+            added_at,
+            updated_at,
+            scanned_at,
+            episode_title,
+            genres,
+            popularity,
+            vote_average,
+            vote_count,
+            absolute_episode_number,
+            subtitle_numbering
+        FROM media_items
+        WHERE type IN ('movie', 'series')
+          AND (title LIKE ? ESCAPE '\' OR sort_title LIKE ? ESCAPE '\')
+        ORDER BY COALESCE(sort_title, title) COLLATE NOCASE ASC
+        LIMIT ?
+        "#,
+        like,
+        like,
+        limit
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Backslash-escape the two LIKE metacharacters, and the escape character itself.
+///
+/// Paired with `ESCAPE '\'` in the query. Escaping the backslash in a second pass would
+/// double-escape the ones this function itself adds, so all three are handled in one.
+fn escape_like(query: &str) -> String {
+    let mut out = String::with_capacity(query.len());
+    for ch in query.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The most recently scanned top-level items.
+///
+/// `title ASC` breaks ties on `added_at`, which matters more than it looks: a directory scan
+/// stamps everything it finds in one pass with the same millisecond, so without the tie-break the
+/// home page's order is whatever SQLite happens to return.
+pub async fn recently_added(pool: &SqlitePool, limit: i64) -> Result<Vec<MediaItem>> {
+    let rows = sqlx::query_as!(
+        MediaItem,
+        r#"
+        SELECT
+            id                      AS "id!: String",
+            type                    AS "type!: String",
+            title,
+            sort_title,
+            year,
+            overview,
+            runtime_ticks,
+            tmdb_id,
+            tvdb_id,
+            imdb_id,
+            series_id,
+            season_number,
+            episode_number,
+            file_path,
+            poster_path,
+            backdrop_path,
+            added_at,
+            updated_at,
+            scanned_at,
+            episode_title,
+            genres,
+            popularity,
+            vote_average,
+            vote_count,
+            absolute_episode_number,
+            subtitle_numbering
+        FROM media_items
+        WHERE type IN ('movie', 'series')
+        ORDER BY added_at DESC, title ASC
+        LIMIT ?
+        "#,
+        limit
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// What [`crate::queries::media::genred_by_year`] needs to know about the item being matched
+/// against: its type, and its genres as the raw JSON text the column stores.
+///
+/// Parsing that text is the caller's job. This crate hands JSON columns up as strings everywhere
+/// else and does not start decoding them here.
+pub struct SimilarSubject {
+    pub r#type: String,
+    pub genres: Option<String>,
+}
+
+/// The subject of a similar-items lookup, or `None` when the id is unknown.
+pub async fn similar_subject(pool: &SqlitePool, id: &str) -> Result<Option<SimilarSubject>> {
+    let row = sqlx::query_as!(
+        SimilarSubject,
+        r#"SELECT type AS "type!: String", genres FROM media_items WHERE id = ?"#,
+        id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// Same-type candidates, newest first.
+pub async fn same_type_by_year(
+    pool: &SqlitePool,
+    media_type: &str,
+    exclude_id: &str,
+    limit: i64,
+) -> Result<Vec<MediaItem>> {
+    let rows = sqlx::query_as!(
+        MediaItem,
+        r#"
+        SELECT
+            id                      AS "id!: String",
+            type                    AS "type!: String",
+            title,
+            sort_title,
+            year,
+            overview,
+            runtime_ticks,
+            tmdb_id,
+            tvdb_id,
+            imdb_id,
+            series_id,
+            season_number,
+            episode_number,
+            file_path,
+            poster_path,
+            backdrop_path,
+            added_at,
+            updated_at,
+            scanned_at,
+            episode_title,
+            genres,
+            popularity,
+            vote_average,
+            vote_count,
+            absolute_episode_number,
+            subtitle_numbering
+        FROM media_items
+        WHERE type = ? AND id != ?
+        ORDER BY year DESC
+        LIMIT ?
+        "#,
+        media_type,
+        exclude_id,
+        limit
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// [`same_type_by_year`], restricted to rows that actually carry genres — the only ones the genre
+/// filter can ever match.
+pub async fn genred_by_year(
+    pool: &SqlitePool,
+    media_type: &str,
+    exclude_id: &str,
+    limit: i64,
+) -> Result<Vec<MediaItem>> {
+    let rows = sqlx::query_as!(
+        MediaItem,
+        r#"
+        SELECT
+            id                      AS "id!: String",
+            type                    AS "type!: String",
+            title,
+            sort_title,
+            year,
+            overview,
+            runtime_ticks,
+            tmdb_id,
+            tvdb_id,
+            imdb_id,
+            series_id,
+            season_number,
+            episode_number,
+            file_path,
+            poster_path,
+            backdrop_path,
+            added_at,
+            updated_at,
+            scanned_at,
+            episode_title,
+            genres,
+            popularity,
+            vote_average,
+            vote_count,
+            absolute_episode_number,
+            subtitle_numbering
+        FROM media_items
+        WHERE type = ? AND id != ? AND genres IS NOT NULL AND genres != '[]'
+        ORDER BY year DESC
+        LIMIT ?
+        "#,
+        media_type,
+        exclude_id,
+        limit
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// The distinct years present in the library, newest first, optionally scoped to one type.
+///
+/// **Genres are deliberately not collected**, because the reference does not return them. Its
+/// `getAvailableFilters` runs a `SELECT DISTINCT genres`, parses every row into a set — and then
+/// returns a hard-coded `genres: []`, discarding the set it just built. Confirmed against the
+/// running app, which answers `{"genres":[],"years":[…]}` for every type. Nothing reads the field:
+/// `/library` uses only `filters.years`. Collecting genres here would be the sole difference
+/// between the two implementations of this route, for a value no caller reads, so the route
+/// returns the empty list the reference returns and the query is not run at all.
+pub async fn available_years(pool: &SqlitePool, media_type: Option<&str>) -> Result<Vec<i64>> {
+    let years = match media_type {
+        Some(media_type) => {
+            sqlx::query_scalar!(
+                r#"
+                SELECT DISTINCT year AS "year!: i64"
+                FROM media_items
+                WHERE type = ? AND year IS NOT NULL
+                ORDER BY year DESC
+                "#,
+                media_type
+            )
+            .fetch_all(pool)
+            .await?
+        }
+        None => {
+            sqlx::query_scalar!(
+                r#"
+                SELECT DISTINCT year AS "year!: i64"
+                FROM media_items
+                WHERE year IS NOT NULL
+                ORDER BY year DESC
+                "#
+            )
+            .fetch_all(pool)
+            .await?
+        }
+    };
+    Ok(years)
+}

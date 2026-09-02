@@ -1,3 +1,119 @@
 //! Route groups, one module per group in `contracts/openapi.yaml`.
 
 pub mod auth;
+pub mod media;
+pub mod search;
+pub mod tmdb;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+
+/// The `{ "error": … }` body every refusal in the contract uses.
+pub(crate) fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+/// A failed read, logged here and reported as a bare 500.
+///
+/// The message is deliberately not the error: a SQL string or a TMDB URL with a token in it must
+/// not leave the process, and the caller can do nothing with either.
+pub(crate) fn server_error(context: &str, err: impl std::fmt::Display) -> Response {
+    tracing::error!(error = %err, "{context}");
+    error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+}
+
+/// Query-parameter coercion, matching what the TypeScript's `Number()` and `parseInt()` do to a
+/// query string.
+///
+/// The two disagree in ways these routes depend on, so which one a route uses is copied from the
+/// reference rather than chosen. `Number('')` is `0` and `parseInt('')` is `NaN`; `Number('12abc')`
+/// is `NaN` and `parseInt('12abc')` is `12`. `/api/media/items` clamps with `Number`, and
+/// `/api/media/items/{id}/similar` clamps the same-looking parameter with `parseInt`.
+///
+/// Both return `f64` rather than an integer so `NaN` survives to the caller, which is what the
+/// reference's `Number.isFinite` guards actually test.
+pub(crate) mod params {
+    /// `Number(text)`.
+    ///
+    /// An empty or all-whitespace string is `0`, not an error — that is the JavaScript rule, and
+    /// `?limit=` reaching a route as `Some("")` makes it reachable.
+    pub fn js_number(text: &str) -> f64 {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return 0.0;
+        }
+        // Rust's parser accepts `inf`/`nan`, which `Number()` rejects — but both paths end at a
+        // non-finite value, and every caller here treats non-finite as "use the default", so the
+        // two agree on the answer.
+        trimmed.parse::<f64>().unwrap_or(f64::NAN)
+    }
+
+    /// `parseInt(text, 10)` — a leading sign, then digits, then stop.
+    pub fn js_parse_int(text: &str) -> f64 {
+        let mut chars = text.trim_start().chars().peekable();
+        let mut digits = String::new();
+        if matches!(chars.peek(), Some('+' | '-')) {
+            digits.push(chars.next().expect("peeked"));
+        }
+        while chars.peek().is_some_and(char::is_ascii_digit) {
+            digits.push(chars.next().expect("peeked"));
+        }
+        if digits.is_empty() || !digits.ends_with(|c: char| c.is_ascii_digit()) {
+            return f64::NAN;
+        }
+        digits.parse::<f64>().unwrap_or(f64::NAN)
+    }
+
+    /// Clamp a coerced parameter into range, or fall back when it is not a number.
+    ///
+    /// **Truncating is a departure**, and a deliberate one. The reference clamps but never rounds,
+    /// so `?limit=1.5` arrives at SQLite as a float and better-sqlite3 throws — a 500 on a request
+    /// the clamp was added to make safe (its own comment says the clamp exists so bad parameters
+    /// "can't reach LIMIT and 500"). Truncating finishes the job that comment describes.
+    pub fn clamp_or(value: f64, min: i64, max: i64, fallback: i64) -> i64 {
+        if value.is_finite() {
+            value.clamp(min as f64, max as f64) as i64
+        } else {
+            fallback
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn number_reads_an_empty_string_as_zero() {
+            assert_eq!(js_number(""), 0.0);
+            assert_eq!(js_number("   "), 0.0);
+            assert_eq!(js_number("42"), 42.0);
+            assert_eq!(js_number(" 42 "), 42.0);
+            assert_eq!(js_number("1.5"), 1.5);
+        }
+
+        #[test]
+        fn number_rejects_trailing_junk_where_parse_int_accepts_it() {
+            assert!(js_number("12abc").is_nan());
+            assert_eq!(js_parse_int("12abc"), 12.0);
+        }
+
+        #[test]
+        fn parse_int_reads_an_empty_string_as_not_a_number() {
+            assert!(js_parse_int("").is_nan());
+            assert!(js_parse_int("abc").is_nan());
+            assert!(js_parse_int("-").is_nan());
+            assert_eq!(js_parse_int("-5"), -5.0);
+        }
+
+        #[test]
+        fn clamping_falls_back_only_for_a_non_number() {
+            assert_eq!(clamp_or(500.0, 1, 200, 50), 200);
+            assert_eq!(clamp_or(0.0, 1, 200, 50), 1);
+            assert_eq!(clamp_or(f64::NAN, 1, 200, 50), 50);
+            // The departure: a fraction is truncated rather than reaching SQLite and throwing.
+            assert_eq!(clamp_or(1.5, 1, 200, 50), 1);
+        }
+    }
+}

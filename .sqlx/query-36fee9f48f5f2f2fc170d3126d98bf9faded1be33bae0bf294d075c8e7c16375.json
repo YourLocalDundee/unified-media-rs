@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT type AS \"type!: String\", genres FROM media_items WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "type!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "genres",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "36fee9f48f5f2f2fc170d3126d98bf9faded1be33bae0bf294d075c8e7c16375"
+}

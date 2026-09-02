@@ -22,6 +22,9 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .merge(routes::auth::router())
+        .merge(routes::media::router())
+        .merge(routes::search::router())
+        .merge(routes::tmdb::router())
         // Session resolution wraps everything, including /health, so there is one place a
         // cookie is read and one place a rotated one is written back.
         .layer(axum::middleware::from_fn_with_state(

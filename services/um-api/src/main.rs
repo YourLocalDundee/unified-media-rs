@@ -70,7 +70,17 @@ async fn main() -> anyhow::Result<()> {
         "auth configured"
     );
 
-    let state = Arc::new(AppState::new(auth));
+    // Optional: the library reads work without a token, and the TMDB routes answer the way the
+    // reference does when it is unset rather than the whole service refusing to start.
+    let tmdb = match um_clients::tmdb::TmdbClient::from_env(reqwest::Client::new()) {
+        Ok(client) => Some(client),
+        Err(err) => {
+            tracing::warn!(error = %err, "TMDB is not configured; /api/tmdb/* and /api/search will fail");
+            None
+        }
+    };
+
+    let state = Arc::new(AppState::new(auth).with_tmdb(tmdb));
     let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);
     axum::serve(listener, router(state)).await?;

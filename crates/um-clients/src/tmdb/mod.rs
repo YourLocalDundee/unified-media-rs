@@ -1,13 +1,16 @@
 //! TMDB client.
 //!
-//! Covers what the automation service needs: matching a title to a TMDB record, reading the details
-//! it enriches from, listing a season's episodes, and resolving story arcs. The endpoints that only
-//! the web UI uses — trending, discover, genres, the full detail pages — belong with Phase 4 and
-//! are not here.
+//! Two audiences, kept apart. The automation service matches a title to a TMDB record, reads the
+//! details it enriches from, lists a season's episodes and resolves story arcs — that is this
+//! module. The web UI browses: paginated search and the trending feeds live in [`browse`], and the
+//! curated detail projections its pages render live in [`detail`]. `discover` and the genre lists
+//! are still unported.
 //!
 //! Authentication is a bearer token (`TMDB_ACCESS_TOKEN`), not the older API-key query parameter.
 
 pub mod arcs;
+pub mod browse;
+pub mod detail;
 
 use std::collections::HashMap;
 
@@ -18,6 +21,8 @@ use tokio::sync::Mutex;
 use tracing::warn;
 
 pub use arcs::{flatten_arc_groups, select_arc_group, ArcEpisode, SeriesArc};
+pub use browse::{CollectionSearchResult, SearchKind, SearchPage, SearchResult, TrendingCategory};
+pub use detail::{EpisodeDetail, MovieDetail, TvDetail};
 
 const BASE: &str = "https://api.themoviedb.org/3";
 

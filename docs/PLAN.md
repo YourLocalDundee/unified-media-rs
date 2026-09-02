@@ -63,14 +63,19 @@ kill-on-drop, HLS serving with the path-traversal class designed out rather than
 with a cache, and subtitles — embedded extraction to WebVTT, the OpenSubtitles client, and the
 scan/download/recheck passes.
 
-### 4. Core API (`um-api`) — next
+### 4. Core API (`um-api`) — in progress
 
 Everything else server-side: auth, library and metadata endpoints, watch state, the request and
 grab-confirmation flow, availability badges, the Downloads page, WebSocket party play, deep-health.
 
-The long mechanical stretch. `contracts/openapi.yaml` describes all 118 routes and the
+The long mechanical stretch. `contracts/openapi.yaml` describes all 141 operations and the
 `tools/um-contract` runner checks an implementation against it, which is the accept gate per route
 group.
+
+**Done so far:** the contract's auth matrix, the auth core in `crates/um-auth` with `login` /
+`logout` / `me`, and the public read surface — `media/items*`, `media/filters`,
+`media/items/{id}/similar`, `search` and all of `tmdb/*`. [`CONTINUE.md`](CONTINUE.md) has the
+in-flight state and what comes next.
 
 **Auth comes first in this area, not last.** `um-media` serves without checking anything, which is
 fine while nothing outside the compose network reaches it, and is the thing to fix before it ever
@@ -148,10 +153,31 @@ The departures so far, each with its reason:
 * **A request for an audio track a file does not have redirects** to the canonical `aN` URL, rather
   than serving a manifest transcoded under one index while segment requests use another — which
   meant a playlist followed by a permanent 503 on every segment in it.
+* **A malformed pagination parameter does not produce a 500.** The TypeScript clamps
+  `/api/media/items?limit=` into range but never rounds, so `?limit=1.5` reaches SQLite as a float
+  and better-sqlite3 throws — a 500 on precisely the input the clamp was added to prevent, since
+  its own comment says the clamp exists so bad parameters "can't reach LIMIT and 500". Here the
+  clamped value is truncated and the request succeeds. `/api/search?page=abc` is the same shape
+  from the other end: `Math.max(1, Number('abc'))` is `NaN`, which is stringified into the TMDB
+  query as `page=NaN` and comes back a 500; here a non-numeric page falls back to 1. Both are
+  measured against the running app, not inferred.
 * **Claiming a transcode is one locked operation**, and **subtitle extraction dedupes per track
   rather than per concurrency slot.** Both are races the TypeScript has, and both are the normal
   case rather than a rare one: a player asks for the manifest and the first segment together, and
   attaches every subtitle track at once.
+
+Two reference bugs found while porting the read surface are **reproduced rather than fixed**,
+and are recorded here so the next reader does not mistake them for gaps:
+
+* **`/api/media/filters` always answers `genres: []`.** `getAvailableFilters` runs a
+  `SELECT DISTINCT genres`, parses every row into a set, and then returns a hard-coded empty list,
+  discarding it. Nothing reads the field — `/library` uses only `years` — so populating it would
+  be the single difference between the two implementations of the route, for a value no caller
+  looks at. The wasted query is not run here; the empty answer is.
+* **`/api/tmdb/tv/{id}/season/{n}` cannot report a failure.** A TMDB outage, a malformed response
+  and an unset token all answer `200 {"episodes": []}`, indistinguishable from a season with no
+  episodes. Reproduced because the season accordion treats any non-2xx as a hard error and would
+  render a broken page where it currently renders an empty one.
 
 None of this weakens parity testing. The corpora compare parsed and scored output, and
 `um-contract` compares the parts of a response that are the contract — not the fields the Rust

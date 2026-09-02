@@ -30,6 +30,7 @@ use um_auth::middleware::now_ms;
 use um_auth::session::SESSION_TTL;
 use um_auth::{client_ip, password};
 
+use crate::routes::error;
 use crate::state::AppState;
 
 /// Sign-in attempts allowed per address per window.
@@ -69,10 +70,6 @@ struct Identity {
     #[serde(rename = "displayName")]
     display_name: Option<String>,
     role: String,
-}
-
-fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "error": message }))).into_response()
 }
 
 /// The same refusal for an unknown account and a wrong password.

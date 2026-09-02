@@ -24,4 +24,5 @@ reqwest.workspace = true
 [dev-dependencies]
 sqlx.workspace = true
 tower = { version = "0.5", features = ["util"] }
+wiremock.workspace = true
 um-db = { workspace = true, features = ["testing"] }
