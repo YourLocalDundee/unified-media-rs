@@ -264,3 +264,177 @@ pub async fn members(pool: &SqlitePool, party_id: &str) -> Result<Vec<PartyMembe
     .await?;
     Ok(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TestDb;
+
+    const NOW: i64 = 1_760_000_000_000;
+
+    async fn user(pool: &SqlitePool, id: &str, username: &str, display_name: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role, created_at, updated_at,
+                                is_active, display_name)
+             VALUES (?, ?, 'hash', 'user', 0, 0, 1, ?)",
+        )
+        .bind(id)
+        .bind(username)
+        .bind(display_name)
+        .execute(pool)
+        .await
+        .expect("insert user");
+    }
+
+    async fn item(pool: &SqlitePool, id: &str, media_type: &str, file_path: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO media_items (id, type, title, file_path, added_at, updated_at)
+             VALUES (?, ?, ?, ?, 0, 0)",
+        )
+        .bind(id)
+        .bind(media_type)
+        .bind(format!("Title {id}"))
+        .bind(file_path)
+        .execute(pool)
+        .await
+        .expect("insert media item");
+    }
+
+    async fn party(pool: &SqlitePool, id: &str, code: &str, host: &str, status: &str) {
+        sqlx::query(
+            "INSERT INTO watch_parties (id, join_code, host_user_id, media_id, status,
+                                        created_at, updated_at)
+             VALUES (?, ?, ?, 'm1', ?, 0, 0)",
+        )
+        .bind(id)
+        .bind(code)
+        .bind(host)
+        .bind(status)
+        .execute(pool)
+        .await
+        .expect("insert party");
+    }
+
+    async fn member(
+        pool: &SqlitePool,
+        party_id: &str,
+        user_id: &str,
+        joined_at: i64,
+        left_at: Option<i64>,
+        kicked_at: Option<i64>,
+        is_host: i64,
+    ) {
+        sqlx::query(
+            "INSERT INTO watch_party_members (party_id, user_id, joined_at, left_at, kicked_at,
+                                              is_host)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(party_id)
+        .bind(user_id)
+        .bind(joined_at)
+        .bind(left_at)
+        .bind(kicked_at)
+        .bind(is_host)
+        .execute(pool)
+        .await
+        .expect("insert member");
+    }
+
+    #[tokio::test]
+    async fn an_empty_file_path_is_as_unplayable_as_a_missing_one() {
+        let db = TestDb::new().await.unwrap();
+        item(db.pool(), "m1", "movie", Some("/media/film.mkv")).await;
+        item(db.pool(), "s1", "series", None).await;
+        // The reference tests `!item.file_path`, which an empty string fails as surely as a NULL.
+        item(db.pool(), "e0", "episode", Some("")).await;
+
+        assert_eq!(playable(db.pool(), "m1").await.unwrap(), Some(true));
+        assert_eq!(playable(db.pool(), "s1").await.unwrap(), Some(false));
+        assert_eq!(playable(db.pool(), "e0").await.unwrap(), Some(false));
+        // Three answers, not two: a missing item and an unplayable one are different refusals.
+        assert_eq!(playable(db.pool(), "ghost").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_join_code_is_taken_even_by_a_party_that_has_ended() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", None).await;
+        item(db.pool(), "m1", "movie", Some("/media/film.mkv")).await;
+        party(db.pool(), "p1", "AAAAAA", "u1", "active").await;
+        party(db.pool(), "p2", "BBBBBB", "u1", "ended").await;
+
+        assert!(join_code_taken(db.pool(), "AAAAAA").await.unwrap());
+        // The column is UNIQUE across the whole table, so reusing an ended party's code is a
+        // constraint violation rather than a collision worth allowing.
+        assert!(join_code_taken(db.pool(), "BBBBBB").await.unwrap());
+        assert!(!join_code_taken(db.pool(), "CCCCCC").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_party_is_found_by_id_or_code_only_while_it_is_active() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", None).await;
+        item(db.pool(), "m1", "movie", Some("/media/film.mkv")).await;
+        party(db.pool(), "p1", "AAAAAA", "u1", "active").await;
+        party(db.pool(), "p2", "BBBBBB", "u1", "ended").await;
+
+        assert_eq!(
+            active_party_by_id(db.pool(), "p1")
+                .await
+                .unwrap()
+                .map(|p| p.join_code),
+            Some("AAAAAA".to_string())
+        );
+        assert_eq!(active_party_by_id(db.pool(), "p2").await.unwrap(), None);
+
+        // The comparison is exact: codes are stored uppercase and folding case is the caller's
+        // decision, because the reference's two entry points disagree about it.
+        assert!(active_party_by_code(db.pool(), "AAAAAA")
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            active_party_by_code(db.pool(), "aaaaaa").await.unwrap(),
+            None
+        );
+        assert_eq!(
+            active_party_by_code(db.pool(), "BBBBBB").await.unwrap(),
+            None
+        );
+
+        // The host resolves whatever the status is, so ending a party twice can still answer 403
+        // to someone who is not the host rather than 404 to everyone.
+        assert_eq!(
+            party_host(db.pool(), "p2").await.unwrap(),
+            Some("u1".to_string())
+        );
+        assert_eq!(party_host(db.pool(), "gone").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn the_member_list_leaves_out_everyone_who_left_or_was_kicked() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", Some("Joe B")).await;
+        // No display name, so the username is what the panel shows.
+        user(db.pool(), "u2", "ada", None).await;
+        user(db.pool(), "u3", "bob", None).await;
+        user(db.pool(), "u4", "eve", None).await;
+        item(db.pool(), "m1", "movie", Some("/media/film.mkv")).await;
+        party(db.pool(), "p1", "AAAAAA", "u1", "active").await;
+        member(db.pool(), "p1", "u1", 300, None, None, 1).await;
+        member(db.pool(), "p1", "u2", 100, None, None, 0).await;
+        member(db.pool(), "p1", "u3", 200, Some(NOW), None, 0).await;
+        member(db.pool(), "p1", "u4", 150, None, Some(NOW), 0).await;
+
+        let rows = members(db.pool(), "p1").await.unwrap();
+        // In the order they joined, which is what the member panel renders.
+        let names: Vec<&str> = rows.iter().map(|m| m.display_name.as_str()).collect();
+        assert_eq!(names, ["ada", "Joe B"]);
+        assert_eq!(rows[1].is_host, 1);
+
+        assert!(is_active_member(db.pool(), "p1", "u2").await.unwrap());
+        assert!(!is_active_member(db.pool(), "p1", "u3").await.unwrap());
+        assert!(!is_active_member(db.pool(), "p1", "u4").await.unwrap());
+        assert!(!is_active_member(db.pool(), "p1", "nobody").await.unwrap());
+    }
+}

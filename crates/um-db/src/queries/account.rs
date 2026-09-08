@@ -322,3 +322,256 @@ pub async fn pending_registration(
     .await?;
     Ok(row)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TestDb;
+
+    const NOW: i64 = 1_760_000_000_000;
+
+    async fn user(pool: &SqlitePool, id: &str, username: &str, email: Option<&str>, active: i64) {
+        sqlx::query(
+            "INSERT INTO users (id, username, email, password_hash, role, created_at, updated_at,
+                                is_active)
+             VALUES (?, ?, ?, 'hash', 'user', 0, 0, ?)",
+        )
+        .bind(id)
+        .bind(username)
+        .bind(email)
+        .bind(active)
+        .execute(pool)
+        .await
+        .expect("insert user");
+    }
+
+    async fn pending(pool: &SqlitePool, id: &str, username: &str, expires_at: i64) {
+        sqlx::query(
+            "INSERT INTO pending_registrations
+                 (id, email, username, password_hash, code, attempts, expires_at, created_at)
+             VALUES (?, ?, ?, 'hash', '123456', 0, ?, 0)",
+        )
+        .bind(id)
+        .bind(format!("{username}@example.test"))
+        .bind(username)
+        .bind(expires_at)
+        .execute(pool)
+        .await
+        .expect("insert pending registration");
+    }
+
+    async fn session(pool: &SqlitePool, id: &str, user_id: &str, last_seen: i64) {
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen)
+             VALUES (?, ?, 0, ?, ?)",
+        )
+        .bind(id)
+        .bind(user_id)
+        .bind(NOW + 1000)
+        .bind(last_seen)
+        .execute(pool)
+        .await
+        .expect("insert session");
+    }
+
+    async fn event(
+        pool: &SqlitePool,
+        user_id: &str,
+        item_id: &str,
+        item_type: &str,
+        completed: i64,
+        started_at: i64,
+    ) {
+        sqlx::query(
+            "INSERT INTO watch_events
+                 (user_id, item_id, item_title, item_type, completed, started_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(item_id)
+        .bind(format!("Title {item_id}"))
+        .bind(item_type)
+        .bind(completed)
+        .bind(started_at)
+        .execute(pool)
+        .await
+        .expect("insert watch event");
+    }
+
+    #[tokio::test]
+    async fn an_address_is_compared_case_sensitively_and_a_username_is_not() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", Some("joe@example.test"), 1).await;
+
+        // Every write lowercases before storing, so the bare compare is the correct one — and it
+        // is the one that can use the UNIQUE index.
+        assert!(email_registered(db.pool(), "joe@example.test")
+            .await
+            .unwrap());
+        assert!(!email_registered(db.pool(), "JOE@EXAMPLE.TEST")
+            .await
+            .unwrap());
+
+        // Usernames are matched with LOWER() on both sides, because sign-in is case-insensitive.
+        assert!(username_registered(db.pool(), "JOE").await.unwrap());
+        assert!(!username_registered(db.pool(), "ada").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_address_you_already_hold_is_not_held_by_another() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", Some("joe@example.test"), 1).await;
+        user(db.pool(), "u2", "ada", Some("ada@example.test"), 1).await;
+
+        assert!(!email_held_by_other(db.pool(), "joe@example.test", "u1")
+            .await
+            .unwrap());
+        assert!(email_held_by_other(db.pool(), "ada@example.test", "u1")
+            .await
+            .unwrap());
+        assert!(!email_held_by_other(db.pool(), "nobody@example.test", "u1")
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_username_is_taken_by_an_account_or_by_a_live_registration() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", Some("joe@example.test"), 1).await;
+        pending(db.pool(), "p1", "ada", NOW + 1).await;
+        // Abandoned mid-verification: the name is released.
+        pending(db.pool(), "p2", "bob", NOW).await;
+
+        assert!(username_taken(db.pool(), "JOE", NOW).await.unwrap());
+        assert!(username_taken(db.pool(), "ADA", NOW).await.unwrap());
+        // The boundary is strict: `expires_at > now`, so a row expiring exactly now is free.
+        assert!(!username_taken(db.pool(), "bob", NOW).await.unwrap());
+        assert!(!username_taken(db.pool(), "free", NOW).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn only_an_active_account_is_named_for_a_password_reset() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", Some("joe@example.test"), 1).await;
+        user(db.pool(), "u2", "ada", Some("ada@example.test"), 0).await;
+
+        assert_eq!(
+            active_username_by_email(db.pool(), "joe@example.test")
+                .await
+                .unwrap(),
+            Some("joe".to_string())
+        );
+        // Suspended, so nothing to reset. The route answers the same 200 either way.
+        assert_eq!(
+            active_username_by_email(db.pool(), "ada@example.test")
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_quality_profile_is_told_apart_from_a_shared_one() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", None, 1).await;
+        sqlx::query("INSERT INTO quality_profiles (id, name, user_id) VALUES (1, 'Shared', NULL)")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO quality_profiles (id, name, user_id) VALUES (2, 'Joe''s', 'u1')")
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+        // Three answers, and the route turns them into a 404, a success and a 403.
+        assert_eq!(quality_profile_owner(db.pool(), 99).await.unwrap(), None);
+        assert_eq!(
+            quality_profile_owner(db.pool(), 1).await.unwrap(),
+            Some(None)
+        );
+        assert_eq!(
+            quality_profile_owner(db.pool(), 2).await.unwrap(),
+            Some(Some("u1".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn sessions_are_the_users_own_most_recently_used_first() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", None, 1).await;
+        user(db.pool(), "u2", "ada", None, 1).await;
+        session(db.pool(), "a", "u1", 100).await;
+        session(db.pool(), "b", "u1", 300).await;
+        session(db.pool(), "c", "u1", 200).await;
+        session(db.pool(), "hers", "u2", 999).await;
+
+        let rows = sessions_for_user(db.pool(), "u1").await.unwrap();
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "a"]);
+
+        // Scoped, so one account cannot learn whether another's session id exists.
+        assert!(session_belongs_to(db.pool(), "a", "u1").await.unwrap());
+        assert!(!session_belongs_to(db.pool(), "hers", "u1").await.unwrap());
+        assert!(!session_belongs_to(db.pool(), "nothing", "u1")
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_history_filter_is_a_value_comparison_not_four_queries() {
+        let db = TestDb::new().await.unwrap();
+        user(db.pool(), "u1", "joe", None, 1).await;
+        user(db.pool(), "u2", "ada", None, 1).await;
+        event(db.pool(), "u1", "m1", "movie", 0, 10).await;
+        event(db.pool(), "u1", "m2", "movie", 1, 20).await;
+        event(db.pool(), "u1", "e1", "episode", 0, 30).await;
+        event(db.pool(), "u2", "hers", "movie", 1, 40).await;
+
+        // The empty sentinel means "any type", which is what the reference's omitted clause says.
+        for (item_type, completed_only, expected) in [
+            ("", 0, 3),
+            ("movie", 0, 2),
+            ("episode", 0, 1),
+            ("", 1, 1),
+            // No caller combines the two, but the clauses are independent and stay so.
+            ("movie", 1, 1),
+        ] {
+            let count = watch_history_count(db.pool(), "u1", item_type, completed_only)
+                .await
+                .unwrap();
+            assert_eq!(count, expected, "{item_type}/{completed_only}");
+            let rows = watch_history_page(db.pool(), "u1", item_type, completed_only, 30, 0)
+                .await
+                .unwrap();
+            assert_eq!(rows.len() as i64, expected, "{item_type}/{completed_only}");
+        }
+
+        // Newest first, and paginated.
+        let page = watch_history_page(db.pool(), "u1", "", 0, 2, 0)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = page.iter().map(|row| row.item_id.as_str()).collect();
+        assert_eq!(ids, ["e1", "m2"]);
+        let page = watch_history_page(db.pool(), "u1", "", 0, 2, 2)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = page.iter().map(|row| row.item_id.as_str()).collect();
+        assert_eq!(ids, ["m1"]);
+    }
+
+    #[tokio::test]
+    async fn a_pending_registration_reads_back_whole_or_not_at_all() {
+        let db = TestDb::new().await.unwrap();
+        pending(db.pool(), "p1", "ada", NOW).await;
+
+        let row = pending_registration(db.pool(), "p1").await.unwrap();
+        let row = row.expect("the pending row");
+        assert_eq!(row.username, "ada");
+        assert_eq!(row.email, "ada@example.test");
+        assert_eq!(row.code, "123456");
+        assert_eq!(row.attempts, 0);
+        assert_eq!(row.expires_at, NOW);
+
+        assert_eq!(pending_registration(db.pool(), "gone").await.unwrap(), None);
+    }
+}
