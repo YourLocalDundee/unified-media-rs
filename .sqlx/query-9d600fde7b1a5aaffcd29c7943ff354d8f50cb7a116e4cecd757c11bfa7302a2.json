@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users SET default_quality_profile_id = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9d600fde7b1a5aaffcd29c7943ff354d8f50cb7a116e4cecd757c11bfa7302a2"
+}

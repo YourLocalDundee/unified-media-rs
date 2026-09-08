@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT 1 AS \"one!: i64\"\n        FROM watch_party_members\n        WHERE party_id = ? AND user_id = ? AND left_at IS NULL AND kicked_at IS NULL\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "one!: i64",
+        "ordinal": 0,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c0e3c4f32d16b78d9cce196bdb5dacaa0800abbb2f153660eb47307669c6dd9b"
+}

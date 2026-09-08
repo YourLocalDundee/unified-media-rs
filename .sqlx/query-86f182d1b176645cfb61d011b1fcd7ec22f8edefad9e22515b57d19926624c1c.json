@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE watch_party_members\n        SET left_at = ?\n        WHERE party_id = ? AND user_id = ? AND left_at IS NULL\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "86f182d1b176645cfb61d011b1fcd7ec22f8edefad9e22515b57d19926624c1c"
+}

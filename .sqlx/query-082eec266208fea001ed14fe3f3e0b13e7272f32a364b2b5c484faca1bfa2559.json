@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)) AS \"taken!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "taken!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "082eec266208fea001ed14fe3f3e0b13e7272f32a364b2b5c484faca1bfa2559"
+}

@@ -26,6 +26,7 @@
 //! * A column with a DEFAULT but no NOT NULL is genuinely nullable, and is modelled that way
 //!   rather than papered over with a `!`.
 
+pub mod account;
 pub mod collections;
 pub mod grab_blocklist;
 pub mod grab_history;
@@ -36,6 +37,8 @@ pub mod media_requests;
 pub mod monitored_items;
 pub mod pending_upgrades;
 pub mod quality;
+pub mod requests_api;
 pub mod settings;
 pub mod subtitles;
 pub mod users;
+pub mod watch;

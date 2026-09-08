@@ -1,9 +1,14 @@
 //! Route groups, one module per group in `contracts/openapi.yaml`.
 
+pub mod account;
 pub mod auth;
 pub mod media;
+pub mod party;
+pub mod qbit;
+pub mod requests;
 pub mod search;
 pub mod tmdb;
+pub mod watch;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

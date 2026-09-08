@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT COUNT(*) AS \"count!: i64\"\n        FROM watch_events\n        WHERE user_id = ?\n          AND (? = '' OR item_type = ?)\n          AND (? = 0 OR completed = 1)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7ca59d919b572eb08415ee8f7016357993357661f56285a3758302bfa9440719"
+}

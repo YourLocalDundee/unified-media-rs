@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            type            AS \"type!: String\",\n            title           AS \"title!: String\",\n            series_id       AS \"series_id: String\",\n            season_number   AS \"season_number: i64\",\n            episode_number  AS \"episode_number: i64\",\n            runtime_ticks   AS \"runtime_ticks: i64\"\n        FROM media_items\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "type!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_id: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "season_number: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_number: i64",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "runtime_ticks: i64",
+        "ordinal": 5,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "76382c77ee4ee8325a438a64b3da2d4ce754466be9059072b8435123143b5bf9"
+}

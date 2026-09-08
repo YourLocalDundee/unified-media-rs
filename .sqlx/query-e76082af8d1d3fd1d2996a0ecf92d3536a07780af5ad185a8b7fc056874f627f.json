@@ -1,0 +1,80 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id            AS \"id!: String\",\n            email,\n            username,\n            password_hash,\n            code,\n            first_name,\n            last_name,\n            bio,\n            location,\n            attempts,\n            expires_at\n        FROM pending_registrations\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "email",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "username",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "password_hash",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "code",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "first_name",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_name",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "bio",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "location",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "attempts",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "e76082af8d1d3fd1d2996a0ecf92d3536a07780af5ad185a8b7fc056874f627f"
+}

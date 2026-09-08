@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(SELECT 1 FROM users WHERE email = ? AND id <> ?) AS \"taken!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "taken!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6453cde2430e19d9a71c07ae0e7b757d8350d0956229f628ad42d14ab24617b4"
+}

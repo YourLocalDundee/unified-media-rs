@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO watch_party_members (party_id, user_id, joined_at, left_at, is_host)\n        VALUES (?, ?, ?, NULL, 1)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9cf179b660b66a61a769b9a29bb462a651cf09aa849b11ddbe5f4b0deddf20b7"
+}

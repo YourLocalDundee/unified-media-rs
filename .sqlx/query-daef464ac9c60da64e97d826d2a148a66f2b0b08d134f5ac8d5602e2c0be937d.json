@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            m.user_id                               AS \"user_id!: String\",\n            COALESCE(u.display_name, u.username)    AS \"display_name!: String\",\n            m.is_host                               AS \"is_host!: i64\"\n        FROM watch_party_members m\n        JOIN users u ON u.id = m.user_id\n        WHERE m.party_id = ? AND m.left_at IS NULL AND m.kicked_at IS NULL\n        ORDER BY m.joined_at ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name!: String",
+        "ordinal": 1,
+        "type_info": "Null"
+      },
+      {
+        "name": "is_host!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "daef464ac9c60da64e97d826d2a148a66f2b0b08d134f5ac8d5602e2c0be937d"
+}

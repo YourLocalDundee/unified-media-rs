@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO watch_events\n            (user_id, item_id, item_title, series_title, item_type, season_num, episode_num,\n             progress_pct, duration_sec, watched_sec, completed, started_at, ended_at)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ON CONFLICT(user_id, item_id) DO UPDATE SET\n            progress_pct = excluded.progress_pct,\n            duration_sec = excluded.duration_sec,\n            watched_sec  = MAX(watched_sec, excluded.watched_sec),\n            completed    = MAX(completed, excluded.completed),\n            ended_at     = excluded.ended_at\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "28c708913c0c04f3b8dc6e2ceeaf7072a6d6596b16eb90f5eaa3ec95b0bb6349"
+}

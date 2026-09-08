@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO media_watch_state\n                (user_id, media_id, position_ticks, played, play_count, last_played, updated_at)\n            VALUES (?, ?, ?, 1, 1, ?, ?)\n            ON CONFLICT(user_id, media_id) DO UPDATE SET\n                position_ticks = excluded.position_ticks,\n                played         = 1,\n                play_count     = play_count + 1,\n                last_played    = excluded.last_played,\n                updated_at     = excluded.updated_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0174e18084740f417f6fc9612f6e2426efa3bd39fc8773eadbcfd00182916b26"
+}

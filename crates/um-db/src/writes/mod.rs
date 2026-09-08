@@ -4,6 +4,7 @@
 //! side's own database, and each one is written so that losing a race is an ordinary answer rather
 //! than an error.
 
+pub mod account;
 pub mod auth;
 pub mod collections;
 pub mod grab_blocklist;
@@ -17,4 +18,6 @@ pub mod media_requests;
 pub mod monitored_items;
 pub mod pending_upgrades;
 pub mod release_seen;
+pub mod requests_api;
 pub mod sessions;
+pub mod watch;

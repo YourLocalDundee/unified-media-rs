@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            media_items.id                      AS \"id!: String\",\n            media_items.type                    AS \"type!: String\",\n            media_items.title                   AS \"title!: String\",\n            media_items.sort_title              AS \"sort_title: String\",\n            media_items.year                    AS \"year: i64\",\n            media_items.overview                AS \"overview: String\",\n            media_items.runtime_ticks           AS \"runtime_ticks: i64\",\n            media_items.tmdb_id                 AS \"tmdb_id: i64\",\n            media_items.tvdb_id                 AS \"tvdb_id: i64\",\n            media_items.imdb_id                 AS \"imdb_id: String\",\n            media_items.series_id               AS \"series_id: String\",\n            media_items.season_number           AS \"season_number: i64\",\n            media_items.episode_number          AS \"episode_number: i64\",\n            media_items.file_path               AS \"file_path: String\",\n            media_items.poster_path             AS \"poster_path: String\",\n            media_items.backdrop_path           AS \"backdrop_path: String\",\n            media_items.added_at                AS \"added_at!: i64\",\n            media_items.updated_at              AS \"updated_at!: i64\",\n            media_items.scanned_at              AS \"scanned_at: i64\",\n            media_items.episode_title           AS \"episode_title: String\",\n            media_items.genres                  AS \"genres: String\",\n            media_items.popularity              AS \"popularity: f64\",\n            media_items.vote_average            AS \"vote_average: f64\",\n            media_items.vote_count              AS \"vote_count: i64\",\n            media_items.absolute_episode_number AS \"absolute_episode_number: i64\",\n            media_items.subtitle_numbering      AS \"subtitle_numbering: String\"\n        FROM media_items\n        JOIN media_watch_state ON media_items.id = media_watch_state.media_id\n        WHERE media_watch_state.user_id = ?\n          AND media_watch_state.played = 0\n          AND media_watch_state.position_ticks > 0\n          AND media_items.type IN ('movie', 'episode')\n        ORDER BY media_watch_state.updated_at DESC\n        LIMIT ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "type!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "sort_title: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "year: i64",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "overview: String",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "runtime_ticks: i64",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tmdb_id: i64",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "tvdb_id: i64",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "imdb_id: String",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_id: String",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "season_number: i64",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_number: i64",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "file_path: String",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "poster_path: String",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "backdrop_path: String",
+        "ordinal": 15,
+        "type_info": "Text"
+      },
+      {
+        "name": "added_at!: i64",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 17,
+        "type_info": "Integer"
+      },
+      {
+        "name": "scanned_at: i64",
+        "ordinal": 18,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_title: String",
+        "ordinal": 19,
+        "type_info": "Text"
+      },
+      {
+        "name": "genres: String",
+        "ordinal": 20,
+        "type_info": "Text"
+      },
+      {
+        "name": "popularity: f64",
+        "ordinal": 21,
+        "type_info": "Float"
+      },
+      {
+        "name": "vote_average: f64",
+        "ordinal": 22,
+        "type_info": "Float"
+      },
+      {
+        "name": "vote_count: i64",
+        "ordinal": 23,
+        "type_info": "Integer"
+      },
+      {
+        "name": "absolute_episode_number: i64",
+        "ordinal": 24,
+        "type_info": "Integer"
+      },
+      {
+        "name": "subtitle_numbering: String",
+        "ordinal": 25,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "466609e9029e0d68fca6d88c54a10f682796d4852255f227695145a36f37ecc4"
+}

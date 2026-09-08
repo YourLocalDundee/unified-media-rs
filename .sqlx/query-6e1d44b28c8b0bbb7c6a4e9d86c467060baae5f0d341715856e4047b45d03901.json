@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT EXISTS(\n            SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)\n            UNION ALL\n            SELECT 1 FROM pending_registrations\n            WHERE LOWER(username) = LOWER(?) AND expires_at > ?\n        ) AS \"taken!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "taken!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6e1d44b28c8b0bbb7c6a4e9d86c467060baae5f0d341715856e4047b45d03901"
+}
