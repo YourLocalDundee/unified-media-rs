@@ -24,6 +24,32 @@
 //! Nothing is registered at `qbt` here either, so it is this service's own 404 — which, unlike
 //! the reference's, is not an HTML page.
 //!
+//! ### The path a request may address
+//!
+//! The one dangerous move a proxy makes is building an upstream URL out of a caller's string.
+//! `format!("{base}/api/v2/{path}")` handed to a URL parser resolves `..` segments before the
+//! request goes out, so `/api/qbit/%2e%2e%2f%2e%2e%2fadmin` addresses `{base}/admin` and has left
+//! the API namespace entirely. That is not hypothetical here: with the paste in place, the
+//! integration test for this pointed the proxy at a mock and got the mock's answer for `/admin`.
+//!
+//! The reference looks to have the same hole, and what was measured of it is worth separating
+//! from what was not. Measured: `/api/qbit/%2e%2e%2f%2e%2e%2fadmin` reaches its route handler on
+//! the running app, where a raw `../` does not — the Next server collapses one before routing and
+//! leaves the percent-encoded form alone. Not measured, because the route is admin-gated and
+//! those credentials are not available from here: what it does after that. Its own source joins
+//! the decoded segments into `../../admin` and hands the result to `fetch()`, which resolves URLs
+//! by the same rules the `url` crate does.
+//!
+//! `%3F` in a segment is the same shape from the other end: it decodes to a `?` and appends a
+//! query parameter the caller never put in the query string.
+//!
+//! Closed here the way `um-media` closed it for HLS, by construction rather than by a check.
+//! [`ApiPath`] can only be built by parsing, its parser is an allowlist that admits no separator,
+//! dot, percent or question mark, and [`ApiPath::endpoint`] is the only way to get a string back
+//! out. No code path pastes a piece of a request onto the base URL, so the traversal is not
+//! blocked — it cannot be written. A path that does not parse is a 400, where the reference
+//! forwards it and reports whatever UMT made of it; that is a departure, and it is in the report.
+//!
 //! ### What is not shared with `um_clients::download::umt`
 //!
 //! That client holds the same session logic and is the right home for it, but its request path is
@@ -64,6 +90,64 @@ const FORM_CONTENT_TYPE: &str = "application/x-www-form-urlencoded";
 /// release can exceed; the reference inherits Next's much larger limit and so uploads that work
 /// there would fail here for no reason a user could act on.
 const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
+
+/// Longest one path segment may be. UMT's longest is `setPreferences`, at fourteen.
+const MAX_SEGMENT_LEN: usize = 64;
+/// How many segments a UMT endpoint may have. Every one of them is two — `torrents/info`,
+/// `app/preferences`, `sync/maindata` — so this is slack, not a limit anything runs into.
+const MAX_SEGMENTS: usize = 8;
+
+/// A path under UMT's `/api/v2/`, in a form that cannot name anything else.
+///
+/// Built only by [`ApiPath::parse`], whose allowlist is letters, digits, `-` and `_` per segment.
+/// No dot, so `..` is not expressible; no separator or percent, so no segment can smuggle one in;
+/// no `?` or `#`, so a segment cannot reach the query. See the module header for why that is the
+/// design rather than a check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ApiPath(String);
+
+impl ApiPath {
+    /// Parse the wildcard capture. `None` for anything that is not a plain sequence of segments.
+    ///
+    /// The capture arrives percent-decoded, so this sees `../..` where the request said
+    /// `%2e%2e%2f%2e%2e` and refuses both the same way.
+    fn parse(raw: &str) -> Option<Self> {
+        let mut segments = Vec::new();
+        for segment in raw.split('/') {
+            if segment.is_empty() || segment.len() > MAX_SEGMENT_LEN {
+                return None;
+            }
+            if !segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return None;
+            }
+            segments.push(segment);
+            if segments.len() > MAX_SEGMENTS {
+                return None;
+            }
+        }
+        if segments.is_empty() {
+            return None;
+        }
+        Some(Self(segments.join("/")))
+    }
+
+    /// The upstream path, always under `/api/v2/`.
+    fn endpoint(&self) -> String {
+        format!("/api/v2/{}", self.0)
+    }
+}
+
+/// What a path that is not a UMT endpoint gets.
+///
+/// The reference has no equivalent — it forwards whatever it was given and reports UMT's answer,
+/// which for a traversal is UMT's answer to a *different* endpoint. A 400 here says the request
+/// was malformed rather than inventing an upstream failure that did not happen.
+fn not_an_api_path() -> Response {
+    error(StatusCode::BAD_REQUEST, "Not a UMT API path")
+}
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -323,9 +407,14 @@ async fn proxy_get(
     Path(path): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
+    let Some(path) = ApiPath::parse(&path) else {
+        return not_an_api_path();
+    };
     let upstream = Upstream::from_env();
-    let endpoint = format!("/api/v2/{path}");
-    // Preserved verbatim — `?rid=0`, `?hash=…`, `?filter=…` are all load-bearing upstream.
+    // Canonical, so the binary special case below cannot be walked past with a `.` or a `//`.
+    let endpoint = path.endpoint();
+    // The query is preserved verbatim — `?rid=0`, `?hash=…` and `?filter=…` all select what UMT
+    // answers with.
     let search = query.map(|query| format!("?{query}")).unwrap_or_default();
 
     if endpoint == TORRENT_FILE {
@@ -352,8 +441,7 @@ async fn torrent_file(upstream: &Upstream, endpoint: &str, search: &str) -> Resp
 
     let status = response.status();
     if !status.is_success() {
-        let status =
-            StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        // The one path where UMT's status reaches the caller rather than becoming a 500.
         return error(status, &format!("UMT GET {endpoint}: {}", status.as_u16()));
     }
 
@@ -404,10 +492,12 @@ async fn proxy_post(
         return error(StatusCode::FORBIDDEN, "Forbidden");
     }
 
+    let Some(path) = ApiPath::parse(&path) else {
+        return not_an_api_path();
+    };
     let upstream = Upstream::from_env();
-    let endpoint = format!("/api/v2/{path}");
     let search = query.map(|query| format!("?{query}")).unwrap_or_default();
-    let target = format!("{endpoint}{search}");
+    let target = format!("{}{search}", path.endpoint());
     let content_type = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -460,6 +550,62 @@ mod tests {
             session_cookie("SID=abc123; path=/").as_deref(),
             Some("SID=abc123")
         );
+    }
+
+    #[test]
+    fn an_ordinary_umt_endpoint_parses_and_stays_under_the_namespace() {
+        for raw in [
+            "torrents/info",
+            "app/preferences",
+            "sync/maindata",
+            "torrentcreator/torrentFile",
+            "torrents/filePrio",
+            "auth/login",
+        ] {
+            let parsed = ApiPath::parse(raw).unwrap_or_else(|| panic!("{raw} should parse"));
+            assert_eq!(parsed.endpoint(), format!("/api/v2/{raw}"));
+        }
+    }
+
+    #[test]
+    fn nothing_shaped_like_a_traversal_parses() {
+        // The decoded forms of `..`, `%2e%2e`, `%2e%2e%2f`, a trailing slash and a bare dot.
+        for raw in [
+            "..",
+            "../..",
+            "../../admin",
+            "torrents/../../admin",
+            "torrents/./info",
+            "torrents//info",
+            "torrents/info/",
+            "/torrents/info",
+            ".",
+        ] {
+            assert_eq!(ApiPath::parse(raw), None, "{raw} must not parse");
+        }
+    }
+
+    #[test]
+    fn a_segment_cannot_reach_the_query_or_the_fragment() {
+        // `%3F` and `%23` arrive decoded. Appending either to the endpoint would let a path
+        // segment add a query parameter or truncate the URL.
+        for raw in [
+            "torrents/info?filter=all",
+            "torrents/info#x",
+            "torrents/i%2e",
+        ] {
+            assert_eq!(ApiPath::parse(raw), None, "{raw} must not parse");
+        }
+    }
+
+    #[test]
+    fn an_absurd_path_is_refused_rather_than_forwarded() {
+        assert_eq!(ApiPath::parse(&"a".repeat(MAX_SEGMENT_LEN + 1)), None);
+        assert!(ApiPath::parse(&"a".repeat(MAX_SEGMENT_LEN)).is_some());
+        let deep = ["a"; MAX_SEGMENTS + 1].join("/");
+        assert_eq!(ApiPath::parse(&deep), None);
+        assert!(ApiPath::parse(&["a"; MAX_SEGMENTS].join("/")).is_some());
+        assert_eq!(ApiPath::parse(""), None);
     }
 
     #[test]
