@@ -41,6 +41,28 @@
 //!
 //! Every one of these is a refusal in both services and none of them writes a row, so the typed
 //! structs are kept.
+//!
+//! ## The order the four mutating routes refuse in
+//!
+//! `verifyOrigin()` sits above `requireAuth()` in the reference, so a cross-origin request is
+//! refused before it has established whether the browser it came from was signed in. Measured:
+//!
+//! ```text
+//! POST /unified/api/party/join, Origin: https://evil.example, no cookie -> 403 Forbidden
+//! POST /unified/api/party/join, no Origin, no cookie                    -> 307 (redirect to /)
+//! ```
+//!
+//! Taking [`RequireUser`] as an extractor puts the session check first, because an extractor
+//! rejection runs before the handler body ever does — which answers 401 to the first of those and
+//! tells a cross-origin probe whether the browser holds a session. So `create`, `join`, `end` and
+//! `leave` take [`MaybeSession`] and run [`mutating_session`] by hand instead. `detail` is a GET
+//! the reference does not guard with `verifyOrigin()` at all, so it keeps the extractor and adds
+//! only the password-change half; `guest_session` is public and has no session to check.
+//!
+//! [`mutating_session`] also brings the other half of `requireAuth()`, which these routes were
+//! missing entirely: a session owing a password change is funnelled to `/change-password` there
+//! and so can open, join, end or leave nothing. The preamble is `routes/account`'s rather than a
+//! third copy of it — the same one `routes/watch.rs` uses, for the same reason.
 
 use std::sync::Arc;
 
@@ -55,11 +77,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use um_auth::cookie::{self, CookieOptions, SESSION_COOKIE};
-use um_auth::extract::RequireUser;
+use um_auth::extract::{MaybeSession, RequireUser};
 use um_auth::middleware::now_ms;
 use um_auth::rate_limit::Decision;
 use um_auth::{client_ip, device_name};
 
+use crate::routes::account::{mutating_session, Refusal};
 use crate::routes::{error, server_error};
 use crate::state::AppState;
 
@@ -227,13 +250,14 @@ pub struct CreateBody {
 /// here as a 400 rather than a broken session.
 async fn create(
     State(state): State<Arc<AppState>>,
-    RequireUser(session): RequireUser,
     headers: HeaderMap,
+    session: MaybeSession,
     body: Bytes,
 ) -> Response {
-    if !state.auth.origins.permits(&headers) {
-        return error(StatusCode::FORBIDDEN, "Forbidden");
-    }
+    let session = match mutating_session(&state, &headers, session) {
+        Ok(session) => session,
+        Err(refusal) => return refusal.into_response(),
+    };
 
     let now = now_ms();
     let limit = state.rate_limiter.check(
@@ -484,13 +508,14 @@ pub struct JoinBody {
 /// lowercase one entered by hand answers 404 here and works from an invite link. Reproduced.
 async fn join(
     State(state): State<Arc<AppState>>,
-    RequireUser(session): RequireUser,
     headers: HeaderMap,
+    session: MaybeSession,
     body: Bytes,
 ) -> Response {
-    if !state.auth.origins.permits(&headers) {
-        return error(StatusCode::FORBIDDEN, "Forbidden");
-    }
+    let session = match mutating_session(&state, &headers, session) {
+        Ok(session) => session,
+        Err(refusal) => return refusal.into_response(),
+    };
 
     let now = now_ms();
     let limit = state.rate_limiter.check(
@@ -588,6 +613,14 @@ async fn detail(
     RequireUser(session): RequireUser,
     Path(party_id): Path<String>,
 ) -> Response {
+    // The extractor is kept here, and only here, because this is the one route of the five the
+    // reference does not put `verifyOrigin()` above: adding an origin check would refuse a
+    // cross-origin read it serves. `requireAuth()`'s password-change half still applies, so it is
+    // spelled out rather than inherited, exactly as `account::history` does for the same shape.
+    if session.force_pw_change {
+        return Refusal::PasswordChange.into_response();
+    }
+
     let not_found = || error(StatusCode::NOT_FOUND, "Party not found or already ended");
 
     let party = match um_db::queries::watch::active_party_by_id(&state.pool, &party_id).await {
@@ -632,13 +665,14 @@ async fn detail(
 /// user's power over their own party, and admin has nothing to do with it.
 async fn end(
     State(state): State<Arc<AppState>>,
-    RequireUser(session): RequireUser,
     headers: HeaderMap,
+    session: MaybeSession,
     Path(party_id): Path<String>,
 ) -> Response {
-    if !state.auth.origins.permits(&headers) {
-        return error(StatusCode::FORBIDDEN, "Forbidden");
-    }
+    let session = match mutating_session(&state, &headers, session) {
+        Ok(session) => session,
+        Err(refusal) => return refusal.into_response(),
+    };
 
     let host = match um_db::queries::watch::party_host(&state.pool, &party_id).await {
         Ok(Some(host)) => host,
@@ -665,13 +699,14 @@ async fn end(
 /// disclosed by that and nothing is written.
 async fn leave(
     State(state): State<Arc<AppState>>,
-    RequireUser(session): RequireUser,
     headers: HeaderMap,
+    session: MaybeSession,
     Path(party_id): Path<String>,
 ) -> Response {
-    if !state.auth.origins.permits(&headers) {
-        return error(StatusCode::FORBIDDEN, "Forbidden");
-    }
+    let session = match mutating_session(&state, &headers, session) {
+        Ok(session) => session,
+        Err(refusal) => return refusal.into_response(),
+    };
 
     match um_db::writes::watch::leave_and_maybe_end(
         &state.pool,

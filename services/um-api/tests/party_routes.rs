@@ -74,6 +74,17 @@ async fn user(pool: &SqlitePool, id: &str, display_name: &str) -> String {
     format!("unified-session={session_id}")
 }
 
+/// The same, for an account the reference's `requireAuth()` would funnel to `/change-password`.
+async fn user_owing_a_password_change(pool: &SqlitePool, id: &str) -> String {
+    let cookie = user(pool, id, "Owing").await;
+    sqlx::query("UPDATE users SET force_pw_change = 1 WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("set force_pw_change");
+    cookie
+}
+
 /// A playable item, or a container with no file — the distinction a party turns on.
 async fn item(pool: &SqlitePool, id: &str, media_type: &str, file_path: Option<&str>) {
     sqlx::query(
@@ -151,6 +162,21 @@ fn raw_post(
         builder = builder.header("cookie", cookie);
     }
     builder.body(Body::from(body)).expect("build request")
+}
+
+/// A request from an origin the allowlist does not carry, with or without a session, for the
+/// assertion that the origin is what decides the answer.
+fn cross_origin(method: &str, uri: &str, cookie: Option<&str>) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("origin", "https://evil.example")
+        .header("x-forwarded-for", IP)
+        .header("content-type", "application/json");
+    if let Some(cookie) = cookie {
+        builder = builder.header("cookie", cookie);
+    }
+    builder.body(Body::from("{}")).expect("build request")
 }
 
 fn delete(uri: &str, cookie: &str) -> Request<Body> {
@@ -406,6 +432,111 @@ async fn hosting_needs_a_session_and_a_same_origin_request() {
     assert_eq!(
         count(db.pool(), "SELECT COUNT(*) FROM watch_parties").await,
         0
+    );
+}
+
+// ── the preamble the four mutating routes share ───────────────────────────────
+
+#[tokio::test]
+async fn a_cross_origin_request_is_forbidden_before_it_is_unauthorized() {
+    let db = TestDb::new().await.expect("test db");
+    let app = app(db.pool().clone());
+    let host = user(db.pool(), "u1", "Joe").await;
+    item(db.pool(), "m1", "movie", Some("/films/a.mkv")).await;
+    party_row(db.pool(), "p1", "AB12CD", "u1", "m1").await;
+
+    // Measured at the reference: `POST /api/party/join` from a foreign origin with no cookie is
+    // 403, and the same request from a good origin with no cookie is the auth refusal. So the
+    // answer is decided by the origin alone, and a cross-origin probe never learns whether the
+    // browser it came from was signed in. Taking `RequireUser` as an extractor would put the
+    // session check first and answer 401 to half of these.
+    for (method, uri) in [
+        ("POST", "/api/party"),
+        ("POST", "/api/party/join"),
+        ("DELETE", "/api/party/p1"),
+        ("POST", "/api/party/p1/leave"),
+    ] {
+        for cookie in [None, Some(host.as_str())] {
+            let signed_in = cookie.is_some();
+            let (status, body) = send(&app, cross_origin(method, uri, cookie)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri} {signed_in}");
+            assert_eq!(
+                body,
+                json!({ "error": "Forbidden" }),
+                "{method} {uri} {signed_in}"
+            );
+        }
+    }
+
+    // The 401 the anonymous half of that must not be mistaken for.
+    let (status, body) = send(
+        &app,
+        post("/api/party/join", None, json!({ "joinCode": "AB12CD" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body, json!({ "error": "Unauthorized" }));
+
+    // Nothing moved through any of it.
+    assert_eq!(party_status(db.pool(), "p1").await, "active");
+    assert_eq!(
+        count(
+            db.pool(),
+            "SELECT COUNT(*) FROM watch_party_members WHERE left_at IS NULL"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_account_owing_a_password_change_can_do_nothing_with_a_party() {
+    let db = TestDb::new().await.expect("test db");
+    let app = app(db.pool().clone());
+    let host = user(db.pool(), "u1", "Joe").await;
+    item(db.pool(), "m1", "movie", Some("/films/a.mkv")).await;
+    party_row(db.pool(), "p1", "AB12CD", "u1", "m1").await;
+    let owing = user_owing_a_password_change(db.pool(), "u2").await;
+
+    // `requireAuth()` funnels such a session to /change-password, so none of the five gated
+    // routes is reachable until the password is changed — including the GET, which the reference
+    // guards with `requireAuth()` and not with `verifyOrigin()`. Rendered as a 403 rather than
+    // the redirect, under the departure in docs/auth-model.md.
+    let expected = json!({ "error": "Password change required" });
+    let requests = [
+        post("/api/party", Some(&owing), json!({ "mediaId": "m1" })),
+        post(
+            "/api/party/join",
+            Some(&owing),
+            json!({ "joinCode": "AB12CD" }),
+        ),
+        get("/api/party/p1", Some(&owing)),
+        delete("/api/party/p1", &owing),
+        post("/api/party/p1/leave", Some(&owing), json!({})),
+    ];
+    for request in requests {
+        let uri = request.uri().to_string();
+        let method = request.method().to_string();
+        let (status, body) = send(&app, request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+        assert_eq!(body, expected, "{method} {uri}");
+    }
+
+    // An account that owes nothing still gets through, so the gate is the flag and not the route.
+    let (status, _) = send(&app, get("/api/party/p1", Some(&host))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(
+        count(
+            db.pool(),
+            "SELECT COUNT(*) FROM watch_parties WHERE status = 'active'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(db.pool(), "SELECT COUNT(*) FROM watch_party_members").await,
+        1
     );
 }
 
