@@ -253,6 +253,54 @@ async fn a_cross_origin_write_is_refused() {
     assert_eq!(hits(upstream, "/api/v2/auth/login").await, 0);
 }
 
+#[tokio::test]
+async fn a_cross_origin_write_is_forbidden_before_it_is_unauthorized() {
+    let _env = UMT_ENV.lock().await;
+    let db = TestDb::new().await.expect("test db");
+    let upstream = mock_umt().await;
+    point_at(upstream);
+    mount_login(upstream).await;
+    let root = admin(db.pool()).await;
+    let plain = session_for(db.pool(), "u1", "joe", "user").await;
+
+    // The reference puts `verifyOrigin()` above `requireAdmin()`, so the origin alone decides and
+    // all three of these are one answer. Taking `RequireAdmin` as an extractor answered 401 to
+    // the first, which tells a cross-origin probe whether the browser it came from was signed in.
+    for cookie in [None, Some(plain.as_str()), Some(root.as_str())] {
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri("/api/qbit/torrents/delete")
+            .header("x-forwarded-for", ADMIN_IP)
+            .header("origin", "https://evil.example")
+            .header("content-type", "application/x-www-form-urlencoded");
+        if let Some(cookie) = cookie {
+            builder = builder.header("cookie", cookie);
+        }
+        let request = builder
+            .body(Body::from("hashes=abc"))
+            .expect("build request");
+        let (status, body) = send_json(db.pool(), request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{cookie:?}");
+        assert_eq!(body, json!({ "error": "Forbidden" }), "{cookie:?}");
+    }
+
+    // A good origin with no session is the 401 those must not be mistaken for.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/qbit/torrents/delete")
+        .header("x-forwarded-for", ADMIN_IP)
+        .header("origin", ORIGIN)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("hashes=abc"))
+        .expect("build request");
+    let (status, body) = send_json(db.pool(), request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body, json!({ "error": "Unauthorized" }));
+
+    assert_eq!(hits(upstream, "/api/v2/torrents/delete").await, 0);
+    assert_eq!(hits(upstream, "/api/v2/auth/login").await, 0);
+}
+
 // ── the path a request may address ────────────────────────────────────────────
 
 #[tokio::test]
