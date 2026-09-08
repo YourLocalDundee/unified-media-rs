@@ -19,6 +19,10 @@
 //! [`handover_session`] — with the refusal rendered as a 403 rather than a redirect, under the
 //! departure recorded in `docs/auth-model.md`.
 //!
+//! These three are `pub(crate)` rather than private: `routes/watch.rs` sits behind the same
+//! `verifyOrigin()`-then-`requireAuth()` preamble and reads its body the same way, and writing
+//! either of them twice is how the two drift apart.
+//!
 //! **Bodies are parsed as untyped JSON.** The reference reads `await req.json()` into an
 //! unvalidated object and then applies its own `typeof` guards, so a well-formed body carrying a
 //! number where a string belongs is a *field* error with its own message, not a parse failure. A
@@ -118,7 +122,7 @@ pub fn router() -> Router<Arc<AppState>> {
 /// `axum::Response` in an error position and the call sites read better for the distinction
 /// anyway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refusal {
+pub(crate) enum Refusal {
     /// `verifyOrigin()` said no. Checked first, so a cross-origin caller learns nothing else.
     CrossOrigin,
     /// No session at all.
@@ -143,7 +147,7 @@ impl IntoResponse for Refusal {
 ///
 /// The order is the substance: swapping it would let a cross-origin probe distinguish a
 /// signed-in browser from a signed-out one before being refused.
-fn mutating_session(
+pub(crate) fn mutating_session(
     state: &AppState,
     headers: &HeaderMap,
     session: MaybeSession,
@@ -193,7 +197,7 @@ fn rate_limited(decision: Decision, message: &str) -> Response {
 ///
 /// Both cases are one answer here because they are one answer in the reference: `await
 /// req.json()` throws on either, and every route catches that throw with a single 400.
-fn json_body(bytes: &Bytes) -> Option<Value> {
+pub(crate) fn json_body(bytes: &Bytes) -> Option<Value> {
     serde_json::from_slice(bytes).ok()
 }
 
@@ -219,7 +223,7 @@ fn text_field<'a>(body: &'a Value, key: &str) -> Option<Option<&'a str>> {
 
 /// A non-empty string field. The reference tests `!field`, so an empty string is as absent as a
 /// missing key.
-fn required_field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn required_field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
     string_field(body, key).filter(|text| !text.is_empty())
 }
 
@@ -575,7 +579,9 @@ async fn demographics(
         return error(StatusCode::BAD_REQUEST, "Invalid request");
     };
 
-    // Reported in the reference's order, one message per field.
+    // Reported in the reference's order, one message per field. Measured in characters, as the
+    // display name is and for the same reason: JavaScript counts UTF-16 units, and characters is
+    // the closer of the two available answers.
     let too_long = |value: Option<&str>, max: usize| value.is_some_and(|v| v.chars().count() > max);
     if too_long(bio, 256) {
         return error(
