@@ -16,15 +16,42 @@
 //! * **Join codes are case-folded on one route and not the other.** `/api/party/guest-session`
 //!   upper-cases the code before looking it up; `/api/party/join` does not, so a lowercase code
 //!   that works from an invite link fails from the join box. Reproduced, and reported.
+//!
+//! Every POST here reads its body with [`parse_body`] rather than axum's `Json` extractor, and
+//! the reason is measured rather than stylistic. The reference writes
+//! `await req.json().catch(() => null)`, which consults no `Content-Type` and folds every parse
+//! failure into the route's own "field is required" answer. Against the running app, a JSON body
+//! sent as `text/plain` is parsed and a malformed body with `application/json` answers
+//! `400 {"error":"joinCode is required"}`. `Option<Json<T>>` matches neither: it answers 415 for
+//! the first and a plain-text 400 for the second, and a non-JSON refusal body is not in the
+//! contract.
+//!
+//! **Where [`parse_body`] stops matching `req.json()` is a well-formed body carrying the wrong
+//! type in a field**, and that is a departure rather than an oversight. Deserializing into a typed
+//! struct fails on `{"joinCode": 5}` where the reference happily carries the number forward, so:
+//!
+//! * `POST /api/party` with `{"mediaId": 5}` answers `400 mediaId is required` here and
+//!   `400 Media item not found` there — same refusal, different sentence.
+//! * `POST /api/party/join` with `{"joinCode": 5}` answers `400 joinCode or partyId is required`
+//!   here and `404 Party not found or already ended` there.
+//! * `POST /api/party/guest-session` with `{"joinCode": 5}` answers `400 joinCode is required`
+//!   here and **500** there — measured, not inferred: the route reaches `body.joinCode
+//!   .toUpperCase()` on a number and throws. Refusing an input the reference cannot survive is
+//!   the same resolution `routes/watch.rs` records for a non-numeric `positionTicks`.
+//!
+//! Every one of these is a refusal in both services and none of them writes a row, so the typed
+//! structs are kept.
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::header::HOST;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use um_auth::cookie::{self, CookieOptions, SESSION_COOKIE};
@@ -86,6 +113,16 @@ fn rate_limited(decision: Decision, message: &str) -> Response {
         .into_response()
 }
 
+/// A request body as `T`, or `None` for anything that does not parse as one.
+///
+/// `Content-Type` is deliberately not consulted, and neither is the difference between an absent
+/// body, a malformed one and a well-formed one carrying the wrong fields. All four reach the same
+/// place in the reference — the route's own missing-field message — and the caller has the same
+/// thing wrong with it in every case. See the module header.
+fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Option<T> {
+    serde_json::from_slice(body).ok()
+}
+
 /// Characters a join code is drawn from: unambiguous to read aloud is not the criterion, matching
 /// the reference's invite-code alphabet is.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -120,7 +157,19 @@ fn make_join_code() -> String {
 /// reference does not do — `${base}/play/…` against a configured `https://host/` yields a double
 /// slash there.
 fn base_url(headers: &HeaderMap) -> String {
-    if let Ok(configured) = std::env::var("NEXT_PUBLIC_APP_URL") {
+    invite_base(
+        std::env::var("NEXT_PUBLIC_APP_URL").ok().as_deref(),
+        headers,
+    )
+}
+
+/// The decision behind [`base_url`], with the configured value handed in.
+///
+/// Split so it can be tested without writing to the process environment — cargo runs tests in
+/// threads, and another module's test reading a different variable at the same moment would be a
+/// race on the environment block rather than on anything either test owns.
+fn invite_base(configured: Option<&str>, headers: &HeaderMap) -> String {
+    if let Some(configured) = configured {
         let trimmed = configured.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
             return trimmed.to_string();
@@ -165,7 +214,7 @@ async fn audit(
 
 // ── create ────────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct CreateBody {
     #[serde(rename = "mediaId")]
     media_id: Option<String>,
@@ -180,7 +229,7 @@ async fn create(
     State(state): State<Arc<AppState>>,
     RequireUser(session): RequireUser,
     headers: HeaderMap,
-    body: Option<Json<CreateBody>>,
+    body: Bytes,
 ) -> Response {
     if !state.auth.origins.permits(&headers) {
         return error(StatusCode::FORBIDDEN, "Forbidden");
@@ -200,8 +249,8 @@ async fn create(
     // An unparseable body is not distinguished from a missing field on this route. The reference
     // swallows the parse error into `null` and then reports the field, and a caller sending
     // neither has the same thing wrong with it either way.
-    let media_id = body
-        .and_then(|Json(body)| body.media_id)
+    let media_id = parse_body::<CreateBody>(&body)
+        .and_then(|body| body.media_id)
         .filter(|id| !id.is_empty());
     let Some(media_id) = media_id else {
         return error(StatusCode::BAD_REQUEST, "mediaId is required");
@@ -275,7 +324,7 @@ async fn unique_join_code(state: &AppState) -> Result<Option<String>, um_db::DbE
 
 // ── guest session ─────────────────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct GuestBody {
     #[serde(rename = "joinCode")]
     join_code: Option<String>,
@@ -298,7 +347,7 @@ pub struct GuestBody {
 async fn guest_session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    body: Option<Json<GuestBody>>,
+    body: Bytes,
 ) -> Response {
     if !state.auth.origins.permits(&headers) {
         return error(StatusCode::FORBIDDEN, "Forbidden");
@@ -316,9 +365,7 @@ async fn guest_session(
         return rate_limited(limit, "Too many attempts. Try again later.");
     }
 
-    let Some(Json(body)) = body else {
-        return error(StatusCode::BAD_REQUEST, "joinCode is required");
-    };
+    let body = parse_body::<GuestBody>(&body).unwrap_or_default();
     let Some(join_code) = body.join_code.filter(|code| !code.is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "joinCode is required");
     };
@@ -419,7 +466,7 @@ async fn guest_session(
 
 // ── join ──────────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct JoinBody {
     #[serde(rename = "joinCode")]
     join_code: Option<String>,
@@ -439,7 +486,7 @@ async fn join(
     State(state): State<Arc<AppState>>,
     RequireUser(session): RequireUser,
     headers: HeaderMap,
-    body: Option<Json<JoinBody>>,
+    body: Bytes,
 ) -> Response {
     if !state.auth.origins.permits(&headers) {
         return error(StatusCode::FORBIDDEN, "Forbidden");
@@ -456,15 +503,9 @@ async fn join(
         return rate_limited(limit, "Too many join attempts. Try again later.");
     }
 
-    let body = body.map(|Json(body)| body);
-    let join_code = body
-        .as_ref()
-        .and_then(|body| body.join_code.clone())
-        .filter(|code| !code.is_empty());
-    let party_id = body
-        .as_ref()
-        .and_then(|body| body.party_id.clone())
-        .filter(|id| !id.is_empty());
+    let body = parse_body::<JoinBody>(&body).unwrap_or_default();
+    let join_code = body.join_code.filter(|code| !code.is_empty());
+    let party_id = body.party_id.filter(|id| !id.is_empty());
     if join_code.is_none() && party_id.is_none() {
         return error(StatusCode::BAD_REQUEST, "joinCode or partyId is required");
     }
@@ -644,5 +685,85 @@ async fn leave(
         // module header.
         Ok(_ended) => Json(json!({ "ok": true })).into_response(),
         Err(err) => server_error("leaving a watch party", err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_join_code_is_six_characters_from_the_shared_alphabet() {
+        // Rejection sampling over `make_id`'s 62-character alphabet, so a short run is enough to
+        // catch a fold of lowercase onto uppercase or a truncation to the wrong length.
+        for _ in 0..200 {
+            let code = make_join_code();
+            assert_eq!(code.chars().count(), JOIN_CODE_LEN, "{code}");
+            assert!(
+                code.bytes().all(|b| CODE_ALPHABET.contains(&b)),
+                "{code} is outside the invite-code alphabet"
+            );
+        }
+    }
+
+    #[test]
+    fn join_codes_are_not_all_the_same_code() {
+        // A generator stuck on one value would satisfy every assertion above.
+        let first = make_join_code();
+        assert!((0..50).any(|_| make_join_code() != first));
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(
+                axum::http::HeaderName::from_bytes(name.as_bytes()).expect("header name"),
+                value.parse().expect("header value"),
+            );
+        }
+        map
+    }
+
+    #[test]
+    fn a_configured_origin_wins_over_the_request() {
+        // It is the name a link mailed or pasted elsewhere has to use, and the only one that
+        // survives leaving the network the request came in on.
+        let host = headers(&[("host", "10.0.0.5:3001")]);
+        assert_eq!(
+            invite_base(Some("https://app.example.dev"), &host),
+            "https://app.example.dev"
+        );
+
+        // A trailing slash is trimmed, which the reference does not do — `${base}/play/…` on a
+        // configured `https://host/` yields `https://host//play/…` there.
+        assert_eq!(
+            invite_base(Some("https://app.example.dev/"), &HeaderMap::new()),
+            "https://app.example.dev"
+        );
+    }
+
+    #[test]
+    fn without_one_the_link_is_built_from_the_request() {
+        // Unset and set-to-blank both fall through, so a half-configured deployment produces a
+        // usable link rather than one beginning `/play/`.
+        let host = headers(&[("host", "10.0.0.5:3001")]);
+        for configured in [None, Some("   ")] {
+            assert_eq!(invite_base(configured, &host), "http://10.0.0.5:3001");
+        }
+
+        // Behind a proxy the scheme comes from the first hop in `X-Forwarded-Proto`.
+        assert_eq!(
+            invite_base(
+                None,
+                &headers(&[
+                    ("host", "app.example.dev"),
+                    ("x-forwarded-proto", "https, http"),
+                ])
+            ),
+            "https://app.example.dev"
+        );
+
+        // Nothing to go on at all still yields a URL rather than an empty string.
+        assert_eq!(invite_base(None, &HeaderMap::new()), "http://localhost");
     }
 }
