@@ -1617,6 +1617,37 @@ async fn forgot_password_says_the_same_thing_about_every_address() {
 }
 
 #[tokio::test]
+async fn a_breached_forgot_password_limit_is_still_a_two_hundred() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", 0).await;
+    let app = app(db.pool().clone());
+
+    // Five per fifteen minutes, and the sixth is refused — but silently. This is the one
+    // rate-limited route in the service that does not answer 429: a status that changed on
+    // breach would confirm that an address is being targeted, and the threshold with it.
+    let body = json!({ "email": "joe@example.test" }).to_string();
+    for i in 0..8 {
+        let refused = raw(
+            &app,
+            request(
+                "POST",
+                "/api/auth/forgot-password",
+                None,
+                Some(ORIGIN),
+                Some(&body),
+            ),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::OK, "attempt {i}");
+        assert!(
+            !refused.headers().contains_key("retry-after"),
+            "attempt {i}"
+        );
+        assert_eq!(read(refused).await.1, json!({ "ok": true }), "attempt {i}");
+    }
+}
+
+#[tokio::test]
 async fn every_reset_token_is_refused_because_none_can_have_been_issued() {
     let db = TestDb::new().await.unwrap();
 
