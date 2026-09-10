@@ -59,14 +59,31 @@ Where that area stands:
 * **Auth core — done.** `crates/um-auth` holds the whole of it: the password policy, the session
   lifecycle, the cookie, client-IP attribution, the admin-network gate, origin checking, the rate
   limiter, and the three extractors. `services/um-api` serves `login`, `logout` and `me` on it.
-* **Public read surface — done, uncommitted.** Ten operations, all public:
+* **Public read surface — done** (`20e8207`). Ten operations, all public:
   `media/items` (three queries behind one route), `media/items/{id}`, `media/items/{id}/similar`,
   `media/filters`, `search`, and all five of `tmdb/*`. `um-clients::tmdb` grew `browse` (the
   paginated feeds) and `detail` (the projections the detail pages render). Four claims in the
   contract turned out to be wrong when measured against the running app and are now corrected —
   including `MediaItem.genres`, which is JSON text rather than an array.
-* **Next:** the account surface — `profile/*`, sessions list and revoke, change/forgot/reset
-  password, `auth/history`. It is the first group that needs `RequireUser` on a write.
+* **Account surface — done.** `profile/*`, sessions list and revoke, change/forgot/reset
+  password, `auth/history`. The first group that needed a session on a write.
+* **Watch state — done.** `media/progress` and `media/resume`.
+* **Downloads and party play — done.** The qbit proxy, and the durable half of watch parties —
+  who is in a party and what happens when one of them leaves. The realtime socket the reference
+  runs on :3002 is not part of this service.
+* **Next: requests and grab confirmation** — `requests/*`, `grab/*`, `jobs/{id}`,
+  `automation/profiles`, `quality-profiles`. Fifteen route files, and the gap in the middle of
+  the order. Three stub modules are already in the tree and wired into the router, so nothing
+  else has to change to add real routes: `routes/requests.rs`, and `um-db`'s
+  `{queries,writes}/requests_api.rs`. Most of the database layer it needs is already there —
+  `media_requests`, `grab_history`, `grab_blocklist`, `grab_results`, `pending_upgrades`,
+  `quality` and `job_runs`.
+
+  Two things to know before starting it. `/api/quality-profiles/[id]` does its auth in a
+  **module-scope helper** above its handlers — the only file in the reference that does — so a
+  per-handler scan reports it as ungated. And every new gated route belongs in
+  `services/um-api/tests/refusal_ordering.rs`; that table is what stops the origin-before-session
+  ordering from being got wrong a seventh time.
 
 After that: the Leptos frontend, then Tauri for the native apps.
 

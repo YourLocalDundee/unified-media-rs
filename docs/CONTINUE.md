@@ -142,7 +142,7 @@ curl -s 'http://127.0.0.1:3001/unified/api/media/items?limit=2'
 
 ## What is committed
 
-Steps 0 through 4, plus 6 and 7. The whole workspace: **949 tests, zero failures, 22 ignored**,
+Steps 0 through 4, plus 6 and 7. The whole workspace: **952 tests, zero failures, 22 ignored**,
 clippy `-D warnings` clean, fmt clean, every file owned by `joe`.
 
 | Step | Area | Where |
@@ -155,7 +155,13 @@ clippy `-D warnings` clean, fmt clean, every file owned by `joe`.
 | 7 | Party play | `routes/party.rs` — `6a5cd99`..`fc073a4` |
 
 Test files: `services/um-api/tests/{auth,media,tmdb,account,watch,party,qbit}_routes.rs`, at 12,
-18, 15, 43, 20, 29 and 24 cases.
+18, 15, 43, 20, 29 and 24 cases, plus `refusal_ordering.rs` at 3.
+
+`tests/common/mod.rs` holds what was identical across every suite: the app under test, the user
+and session fixtures, and the request and response plumbing. Fixtures that genuinely differ stay
+in the suite that needs them — watch sets a device name, party returns a cookie, auth takes a
+role — and a local definition shadows the glob `use common::*`, so a suite can keep its own
+`send` or `get` beside the shared ones.
 
 ### How steps 3, 4, 6 and 7 actually got here
 
@@ -203,6 +209,12 @@ owing a password change could open, join, end and leave parties and read member 
 **The lesson worth carrying.** All six sites passed `clippy -D warnings` and `fmt --check` with the
 bug in place. The gates cannot see this class. Only tests written against measured reference
 behaviour found it.
+
+**It is checked now.** `services/um-api/tests/refusal_ordering.rs` puts every gated route through
+a cross-origin request and asserts the origin refuses it before the session is considered.
+Inverting the order inside `handover_session` fails two of its three cases, which is how it was
+confirmed to catch the bug rather than merely pass alongside it. **A new gated route belongs in
+that table**; nothing else covers it, and the table is the only place the property is stated.
 
 ## Departures from the reference, all recorded in PLAN.md
 

@@ -72,10 +72,15 @@ The long mechanical stretch. `contracts/openapi.yaml` describes all 141 operatio
 `tools/um-contract` runner checks an implementation against it, which is the accept gate per route
 group.
 
-**Done so far:** the contract's auth matrix, the auth core in `crates/um-auth` with `login` /
-`logout` / `me`, and the public read surface — `media/items*`, `media/filters`,
-`media/items/{id}/similar`, `search` and all of `tmdb/*`. [`CONTINUE.md`](CONTINUE.md) has the
-in-flight state and what comes next.
+**Done so far:** the contract's auth matrix; the auth core in `crates/um-auth` with `login` /
+`logout` / `me`; the public read surface (`media/items*`, `media/filters`,
+`media/items/{id}/similar`, `search`, all of `tmdb/*`); the account surface (`profile/*`,
+sessions, passwords, `auth/history`); watch state (`media/progress`, `media/resume`); the qbit
+download proxy; and party play. The workspace runs 952 tests, clippy `-D warnings` and fmt clean.
+
+**Next:** requests and grab confirmation — the gap in the middle of the order, with its stub
+modules already wired into the router. [`CONTINUE.md`](CONTINUE.md) has the in-flight state, how
+each group actually got here, and the traps.
 
 **Auth comes first in this area, not last.** `um-media` serves without checking anything, which is
 fine while nothing outside the compose network reaches it, and is the thing to fix before it ever
@@ -166,8 +171,32 @@ The departures so far, each with its reason:
   case rather than a rare one: a player asks for the manifest and the first segment together, and
   attaches every subtitle track at once.
 
-Two reference bugs found while porting the read surface are **reproduced rather than fixed**,
-and are recorded here so the next reader does not mistake them for gaps:
+Found while porting the account, watch, party and downloads groups:
+
+* **Wrong-typed fields in the three party POST bodies.** Those routes deserialize into typed
+  structs, and serde refuses what JavaScript carries forward. All three are refusals on both
+  sides and none of them writes a row, so the typed structs were kept:
+
+  | body | reference | `um-api` |
+  | --- | --- | --- |
+  | `/api/party` `{"mediaId": 5}` | 400 Media item not found | 400 mediaId is required |
+  | `/api/party/join` `{"joinCode": 5}` | 404 Party not found | 400 joinCode or partyId is required |
+  | `/api/party/guest-session` `{"joinCode": 5}` | **500** | 400 joinCode is required |
+
+  That 500 is a real TypeError — the route reaches `.toUpperCase()` on a number. Answering 400
+  instead is the same resolution `watch.rs` records for a non-numeric `positionTicks`.
+* **A configured `NEXT_PUBLIC_APP_URL` has its trailing slash trimmed** before an invite link is
+  built. The reference yields `https://host//play/…`.
+* **Lengths are counted in characters rather than UTF-16 code units**, for display names, guest
+  names and the demographics fields. JavaScript counts UTF-16 units; characters is the closer of
+  the two answers available.
+
+Three reference bugs are **reproduced rather than fixed**, and are recorded here so the next
+reader does not mistake them for gaps. The third was found in party play:
+
+* **Join codes are case-folded on one route and not the other.**
+  `/api/party/guest-session` upper-cases the code before looking it up and `/api/party/join` does
+  not, so a lowercase code that works from an invite link fails from the join box.
 
 * **`/api/media/filters` always answers `genres: []`.** `getAvailableFilters` runs a
   `SELECT DISTINCT genres`, parses every row into a set, and then returns a hard-coded empty list,
