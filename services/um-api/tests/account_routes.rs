@@ -12,160 +12,17 @@
 //! a row is checked to be scoped to the **caller's own** user — an id belonging to somebody else
 //! must not be reachable, and must survive the attempt.
 
-use std::sync::{Arc, LazyLock};
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use axum::response::Response;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
-use tower::ServiceExt;
-use um_api::{router, AppState};
-use um_auth::admin_network::AdminNetwork;
-use um_auth::client_ip::ProxyConfig;
-use um_auth::csrf::AllowedOrigins;
-use um_auth::extract::AuthContext;
 use um_db::testing::TestDb;
 
-const ORIGIN: &str = "https://app.example.dev";
-const PASSWORD: &str = "Str0ng!Passphrase";
+use common::*;
+
 const NEW_PASSWORD: &str = "N3w!Passphrase";
-
-/// Hashed once for the whole binary. bcrypt at cost 12 in a debug build is the most expensive
-/// thing in this file, and every account that needs a real password can share one hash.
-static PASSWORD_HASH: LazyLock<String> =
-    LazyLock::new(|| um_auth::password::hash_password(PASSWORD).expect("hash"));
-
-fn app(pool: SqlitePool) -> axum::Router {
-    let auth = AuthContext {
-        pool,
-        proxy: ProxyConfig {
-            trusted_proxy_count: 1,
-        },
-        admin_network: AdminNetwork::from_specs(["10.0.0.0/8"]),
-        origins: AllowedOrigins::new([ORIGIN]),
-        secure_cookies: true,
-    };
-    router(Arc::new(AppState::new(auth)))
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_millis() as i64
-}
-
-/// An account with an unusable password hash — enough for everything but the password routes.
-async fn insert_user(pool: &SqlitePool, id: &str, username: &str, force_pw_change: i64) {
-    insert_user_with_hash(pool, id, username, force_pw_change, "not-a-hash").await;
-}
-
-/// An account whose password is [`PASSWORD`].
-async fn insert_user_with_password(
-    pool: &SqlitePool,
-    id: &str,
-    username: &str,
-    force_pw_change: i64,
-) {
-    insert_user_with_hash(pool, id, username, force_pw_change, &PASSWORD_HASH).await;
-}
-
-async fn insert_user_with_hash(
-    pool: &SqlitePool,
-    id: &str,
-    username: &str,
-    force_pw_change: i64,
-    hash: &str,
-) {
-    sqlx::query(
-        "INSERT INTO users (id, username, email, password_hash, role, created_at, updated_at,
-                            is_active, force_pw_change)
-         VALUES (?, ?, ?, ?, 'user', 0, 0, 1, ?)",
-    )
-    .bind(id)
-    .bind(username)
-    .bind(format!("{username}@example.test"))
-    .bind(hash)
-    .bind(force_pw_change)
-    .execute(pool)
-    .await
-    .expect("insert user");
-}
-
-/// A session that resolves as current, so the id the test holds stays the id the server knows.
-async fn insert_session(pool: &SqlitePool, id: &str, user_id: &str) {
-    insert_session_row(pool, id, user_id, now_ms(), None, "curl/8").await;
-}
-
-async fn insert_session_row(
-    pool: &SqlitePool,
-    id: &str,
-    user_id: &str,
-    last_seen: i64,
-    device_name: Option<&str>,
-    user_agent: &str,
-) {
-    let now = now_ms();
-    sqlx::query(
-        "INSERT INTO sessions (id, user_id, ip_address, user_agent, device_name, created_at,
-                               expires_at, last_seen)
-         VALUES (?, ?, '10.0.0.5', ?, ?, ?, ?, ?)",
-    )
-    .bind(id)
-    .bind(user_id)
-    .bind(user_agent)
-    .bind(device_name)
-    .bind(now)
-    .bind(now + 30 * 24 * 60 * 60 * 1000)
-    .bind(last_seen)
-    .execute(pool)
-    .await
-    .expect("insert session");
-}
-
-/// A request with the knobs every test in this file varies: method, cookie, origin and body.
-fn request(
-    method: &str,
-    uri: &str,
-    cookie: Option<&str>,
-    origin: Option<&str>,
-    body: Option<&str>,
-) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri);
-    if let Some(cookie) = cookie {
-        builder = builder.header("cookie", format!("unified-session={cookie}"));
-    }
-    if let Some(origin) = origin {
-        builder = builder.header("origin", origin);
-    }
-    match body {
-        Some(body) => builder
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .expect("build"),
-        None => builder.body(Body::empty()).expect("build"),
-    }
-}
-
-async fn raw(app: &axum::Router, request: Request<Body>) -> Response {
-    app.clone().oneshot(request).await.expect("route")
-}
-
-async fn read(response: Response) -> (StatusCode, Value) {
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("read body");
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
-}
-
-async fn send(app: &axum::Router, request: Request<Body>) -> (StatusCode, Value) {
-    read(raw(app, request).await).await
-}
 
 /// A signed-in mutation from `s1`, the ordinary case in most of these tests.
 async fn as_user(pool: &SqlitePool, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {

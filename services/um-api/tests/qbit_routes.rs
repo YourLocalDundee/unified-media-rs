@@ -12,23 +12,19 @@
 //! `MockServer` on its own port, so each gets a cache entry nothing else has touched and the
 //! login-count assertions mean what they say.
 
-use std::sync::Arc;
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
-use um_api::{router, AppState};
-use um_auth::admin_network::AdminNetwork;
-use um_auth::client_ip::ProxyConfig;
-use um_auth::csrf::AllowedOrigins;
-use um_auth::extract::AuthContext;
 use um_db::testing::TestDb;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const ORIGIN: &str = "https://app.example.dev";
+use common::*;
+
 /// Inside the admin network the test app is configured with.
 const ADMIN_IP: &str = "10.0.0.5";
 
@@ -52,19 +48,6 @@ fn point_at(upstream: &MockServer) {
     std::env::set_var("UMT_URL", upstream.uri());
     std::env::set_var("UMT_USERNAME", "admin");
     std::env::set_var("UMT_PASSWORD", "hunter2");
-}
-
-fn app(pool: SqlitePool) -> axum::Router {
-    let auth = AuthContext {
-        pool,
-        proxy: ProxyConfig {
-            trusted_proxy_count: 1,
-        },
-        admin_network: AdminNetwork::from_specs(["10.0.0.0/8"]),
-        origins: AllowedOrigins::new([ORIGIN]),
-        secure_cookies: true,
-    };
-    router(Arc::new(AppState::new(auth)))
 }
 
 /// A user and a live session for them, returning the cookie value to present.

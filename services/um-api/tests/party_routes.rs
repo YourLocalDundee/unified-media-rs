@@ -9,37 +9,20 @@
 //! who is in a party, what a member sees, and what happens to everyone else when one of them
 //! leaves or the host ends it.
 
-use std::sync::Arc;
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
-use um_api::{router, AppState};
-use um_auth::admin_network::AdminNetwork;
-use um_auth::client_ip::ProxyConfig;
-use um_auth::csrf::AllowedOrigins;
-use um_auth::extract::AuthContext;
 use um_db::testing::TestDb;
 
-const ORIGIN: &str = "https://app.example.dev";
+use common::*;
+
 const IP: &str = "10.0.0.5";
 /// Eight hours in milliseconds — a guest session's whole life.
 const GUEST_TTL_MS: i64 = 8 * 60 * 60 * 1000;
-
-fn app(pool: SqlitePool) -> axum::Router {
-    let auth = AuthContext {
-        pool,
-        proxy: ProxyConfig {
-            trusted_proxy_count: 1,
-        },
-        admin_network: AdminNetwork::from_specs(["10.0.0.0/8"]),
-        origins: AllowedOrigins::new([ORIGIN]),
-        secure_cookies: true,
-    };
-    router(Arc::new(AppState::new(auth)))
-}
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
 

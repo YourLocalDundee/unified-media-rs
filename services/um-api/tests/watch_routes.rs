@@ -10,43 +10,19 @@
 //! would pass every status-code test in this file and fail
 //! `one_user_cannot_move_another_users_resume_point`.
 
-use std::sync::Arc;
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use tower::ServiceExt;
-use um_api::{router, AppState};
-use um_auth::admin_network::AdminNetwork;
-use um_auth::client_ip::ProxyConfig;
-use um_auth::csrf::AllowedOrigins;
-use um_auth::extract::AuthContext;
 use um_db::testing::TestDb;
 
-const ORIGIN: &str = "https://app.example.dev";
+use common::*;
+
 /// One second of playback, in the 100-nanosecond ticks every position in this app uses.
 const SECOND: i64 = 10_000_000;
-
-fn app(pool: SqlitePool) -> axum::Router {
-    let auth = AuthContext {
-        pool,
-        proxy: ProxyConfig {
-            trusted_proxy_count: 1,
-        },
-        admin_network: AdminNetwork::from_specs(["10.0.0.0/8"]),
-        origins: AllowedOrigins::new([ORIGIN]),
-        secure_cookies: true,
-    };
-    router(Arc::new(AppState::new(auth)))
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_millis() as i64
-}
 
 async fn insert_user(pool: &SqlitePool, id: &str, username: &str, force_pw_change: i64) {
     sqlx::query(
