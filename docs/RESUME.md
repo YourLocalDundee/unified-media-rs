@@ -2,10 +2,14 @@
 
 Start here after a break. Current as of the um-api public read surface.
 
-**There is uncommitted work in flight**, and the host is reachable two ways that are not
-equivalent — `ssh joe@10.10.10.10` writes as the repo's owner, the Tailscale route only admits
-`root`. [`CONTINUE.md`](CONTINUE.md) has the state of the work, both routes, and the traps that
-have already cost time. Read that first if you are picking this up cold.
+**The tree is clean and everything below is committed.** The host is reachable two ways that are
+not equivalent — `ssh joe@10.10.10.10` writes as the repo's owner, the Tailscale route only admits
+`root`. [`CONTINUE.md`](CONTINUE.md) has both routes and the traps that have already cost time.
+Read that first if you are picking this up cold.
+
+Check `git log` and `git status` before believing any of this anyway. A session here tends to end
+when it is cut off, so these notes have historically been written before the last commits rather
+than after.
 
 This repo is a Rust clone of unified-media — see [`PLAN.md`](PLAN.md). **Nothing here has to go
 live.** The TypeScript app keeps running as it is; it is the reference for behaviour, not something
@@ -71,19 +75,34 @@ Where that area stands:
 * **Downloads and party play — done.** The qbit proxy, and the durable half of watch parties —
   who is in a party and what happens when one of them leaves. The realtime socket the reference
   runs on :3002 is not part of this service.
-* **Next: requests and grab confirmation** — `requests/*`, `grab/*`, `jobs/{id}`,
-  `automation/profiles`, `quality-profiles`. Fifteen route files, and the gap in the middle of
-  the order. Three stub modules are already in the tree and wired into the router, so nothing
-  else has to change to add real routes: `routes/requests.rs`, and `um-db`'s
-  `{queries,writes}/requests_api.rs`. Most of the database layer it needs is already there —
-  `media_requests`, `grab_history`, `grab_blocklist`, `grab_results`, `pending_upgrades`,
-  `quality` and `job_runs`.
+* **Requests — done** (`ee70a07`). `/api/requests` and `/api/requests/{id}`: list, read, create,
+  delete. The first group whose behaviour turns on the caller's *role* rather than only on having
+  one. The approval gate is the part worth re-reading before touching it — retention and method
+  are independent, and only quick + auto-pick skips the admin queue. Delete cascades by value to
+  `monitored_items` (there is no foreign key — they share only a `tmdb_id` and a type), guarded so
+  the shared rows go only when it was the last request for the title.
 
-  Two things to know before starting it. `/api/quality-profiles/[id]` does its auth in a
+  Two supporting changes came with it. `writes::monitored_items::create` now carries the scope,
+  language and audio fields, without which an approved request queues an item that searches the
+  whole series in any language. And `AppState` has an optional download client, on the same terms
+  as TMDB.
+
+* **Next: grab confirmation** — `grab/*`, `jobs/{id}`, `automation/profiles`, `quality-profiles`.
+  Eleven route files and 13 operations, all of the lane except the four requests routes. The
+  request approve/decline/grab/progress routes belong with them rather than with the CRUD above,
+  because they are what actually drives a grab.
+
+  Two things to know before starting. `/api/quality-profiles/[id]` does its auth in a
   **module-scope helper** above its handlers — the only file in the reference that does — so a
-  per-handler scan reports it as ungated. And every new gated route belongs in
-  `services/um-api/tests/refusal_ordering.rs`; that table is what stops the origin-before-session
-  ordering from being got wrong a seventh time.
+  per-handler scan reports it as ungated. `contracts/openapi.yaml` already describes that route
+  correctly, including the row-dependent rule (a shared profile needs admin, a user-owned one
+  needs its owner) and the 404 that lands *before* any auth check; `x-auth-level: user` on the
+  PATCH and DELETE is the floor, not the whole rule, so read the description rather than the tag.
+  And every new gated route belongs in `services/um-api/tests/refusal_ordering.rs`; that table is
+  what stops the origin-before-session ordering from being got wrong a seventh time.
+
+  `tryAutoApprove`'s fire-and-forget TMDB alt-title prefetch is deliberately unported — it is
+  enrichment for a later search, and it belongs with the grab routes that consume it.
 
 After that: the Leptos frontend, then Tauri for the native apps.
 
@@ -128,7 +147,7 @@ Without credentials the user and admin tiers skip rather than fail, so an anonym
 useful smoke test on its own: 7 pass, 18 skip. Set `UMC_USER_USERNAME` / `UMC_USER_PASSWORD` and
 `UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` to run the rest.
 
-788 tests pass, plus the corpus. Building and running the services is in
+984 tests pass, plus the corpus. Building and running the services is in
 [`running.md`](running.md); the database is in [`two-databases.md`](two-databases.md).
 
 **Adding a sqlx query needs a database to check it against.** sqlx-cli is not in the image; the

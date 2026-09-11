@@ -76,11 +76,12 @@ group.
 `logout` / `me`; the public read surface (`media/items*`, `media/filters`,
 `media/items/{id}/similar`, `search`, all of `tmdb/*`); the account surface (`profile/*`,
 sessions, passwords, `auth/history`); watch state (`media/progress`, `media/resume`); the qbit
-download proxy; and party play. The workspace runs 952 tests, clippy `-D warnings` and fmt clean.
+download proxy; party play; and the request surface (`requests`, `requests/{id}`). The workspace
+runs 984 tests, clippy `-D warnings` and fmt clean.
 
-**Next:** requests and grab confirmation — the gap in the middle of the order, with its stub
-modules already wired into the router. [`CONTINUE.md`](CONTINUE.md) has the in-flight state, how
-each group actually got here, and the traps.
+**Next:** grab confirmation — `grab/*`, `jobs/{id}`, `automation/profiles`, `quality-profiles`,
+and the request routes that drive a grab (`approve`, `decline`, `grab`, `grab-results`,
+`progress`). [`CONTINUE.md`](CONTINUE.md) has how each group actually got here and the traps.
 
 **Auth comes first in this area, not last.** `um-media` serves without checking anything, which is
 fine while nothing outside the compose network reaches it, and is the thing to fix before it ever
