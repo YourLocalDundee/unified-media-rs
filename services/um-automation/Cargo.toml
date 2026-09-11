@@ -12,6 +12,7 @@ um-jobs.workspace = true
 um-config.workspace = true
 um-clients.workspace = true
 um-rank.workspace = true
+um-grab.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

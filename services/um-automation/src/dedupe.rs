@@ -34,9 +34,9 @@ use um_rank::{
 };
 
 use crate::client::TorrentPurger;
-use crate::context::ProfileContext;
 use crate::import::is_complete;
 use crate::paths::MediaRoots;
+use um_grab::context::ProfileContext;
 use um_jobs::sanitize;
 
 /// One finished download competing to be the release that gets placed.
@@ -317,7 +317,7 @@ async fn resolve_one(
 
     let (picked_hash, picked_title) = user_pick(pool, &item).await?;
     let conditions = um_rank::grabber::parse_conditions(&profile.conditions);
-    let tiers = crate::context::tier_table(pool).await?;
+    let tiers = um_grab::context::tier_table(pool).await?;
 
     let mut candidates: Vec<Candidate> = earliest
         .values()

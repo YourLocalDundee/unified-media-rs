@@ -2906,6 +2906,7 @@ dependencies = [
  "um-clients",
  "um-config",
  "um-db",
+ "um-grab",
  "um-jobs",
  "um-models",
  "um-rank",
@@ -2972,6 +2973,16 @@ dependencies = [
  "tokio",
  "tracing",
  "um-models",
+]
+
+[[package]]
+name = "um-grab"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "um-db",
+ "um-rank",
 ]
 
 [[package]]

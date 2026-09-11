@@ -1,7 +1,7 @@
 //! The grab loop: finding a release for everything that wants one.
 //!
 //! Ported from `grabItem` and `searchAndScoreItem` in `app/src/lib/automation/grabber.ts`. The
-//! decision itself is [`mod@crate::decide`], which is pure and was ported first; this is the loop
+//! decision itself is [`mod@um_grab::decide`], which is pure and was ported first; this is the loop
 //! around it — the claim, the search, the writes, and the one place a torrent is handed to the
 //! download client.
 //!
@@ -29,8 +29,8 @@ use um_clients::indexer::{IndexerService, SearchParams, SearchResult};
 use um_db::{queries, writes, SqlitePool};
 use um_rank::{gate_key, Candidate, MediaType, ScopeItem};
 
-use crate::context::{blocklist, gate_config, tier_table, ProfileContext};
-use crate::decide::{decide, is_degenerate_scope, DecisionInputs, ScoredCandidate, SkipReason};
+use um_grab::context::{blocklist, gate_config, tier_table, ProfileContext};
+use um_grab::decide::{decide, is_degenerate_scope, DecisionInputs, ScoredCandidate, SkipReason};
 use um_jobs::sanitize;
 
 /// A claim is held across a search and a client add — seconds. Anything older than this belongs to

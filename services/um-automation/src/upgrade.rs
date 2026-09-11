@@ -30,7 +30,7 @@ use um_rank::{evaluate_gates, filter_by_scope, ScopeItem};
 use um_rank::{find_best_release, revision_level, score_with_profile, Candidate, TierTable};
 
 use crate::client::TorrentPurger;
-use crate::context::{blocklist, gate_config, tier_table, ProfileContext};
+use um_grab::context::{blocklist, gate_config, tier_table, ProfileContext};
 use um_jobs::sanitize;
 
 /// A PROPER surfaces within days of the release it fixes. Past this, an at-cutoff copy stops being

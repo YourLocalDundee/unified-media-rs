@@ -8,6 +8,7 @@ members = [
     "crates/um-config",
     "crates/um-clients",
     "crates/um-rank",
+    "crates/um-grab",
     "services/um-indexer",
     "services/um-automation",
     "services/um-media",
@@ -55,6 +56,7 @@ um-jobs = { path = "crates/um-jobs" }
 um-config = { path = "crates/um-config" }
 um-clients = { path = "crates/um-clients" }
 um-rank = { path = "crates/um-rank" }
+um-grab = { path = "crates/um-grab" }
 
 [profile.release]
 lto = true

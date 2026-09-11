@@ -1,8 +1,8 @@
 //! um-automation: the grab pipeline, TV arc handling and the background jobs around them.
 //!
-//! Phase 2 territory. [`mod@decide`] is the decision chain — which release to grab for a monitored
-//! item, or why none was grabbed — built on the parse/rank port in `um-rank`. [`context`] is where
-//! its inputs are loaded from the database, so the chain itself stays a pure function. The
+//! Phase 2 territory. The decision chain — which release to grab for a monitored item, or why
+//! none was grabbed — is in the shared `um-grab` crate, along with the queries that load its
+//! inputs; it was here until `um-api`'s grab-confirmation routes needed the same pipeline. The
 //! background runner the pipeline hangs off, and the schedules that say when each job fires, are
 //! in the shared `um-jobs` crate — they were here until `um-media` needed the same machinery.
 //! The job bodies live beside them: [`grab`] is the loop that finds a release for everything that
@@ -18,8 +18,6 @@ pub mod availability;
 pub mod client;
 pub mod collections;
 pub mod config;
-pub mod context;
-pub mod decide;
 pub mod dedupe;
 pub mod grab;
 pub mod import;
@@ -34,8 +32,6 @@ pub use availability::check_availability;
 pub use client::{TorrentLister, TorrentMover, TorrentPurger, TorrentRemover};
 pub use collections::sync_all as sync_collections;
 pub use config::Config;
-pub use context::{blocklist, gate_config, tier_table, ProfileContext};
-pub use decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
 pub use dedupe::pick_winner;
 pub use grab::run as grab_wanted;
 pub use import::Importer;
@@ -44,6 +40,8 @@ pub use notify::NotifySink;
 pub use paths::{MediaKind, MediaRoots};
 pub use reap::{reap, ReapConfig, ReapTarget};
 pub use scan::LibraryScanner;
+pub use um_grab::context::{blocklist, gate_config, tier_table, ProfileContext};
+pub use um_grab::decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
 pub use um_jobs::Schedule;
 pub use um_jobs::{Job, JobHistory, JobRun, Outcome, Scheduler};
 pub use upgrade::{is_upgrade, meets_cutoff, QualitySnapshot, UpgradePlan, UpgradeSkip};
