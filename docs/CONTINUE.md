@@ -80,7 +80,14 @@ python3 /home/joe/rs-wt/mkdevdb.py /home/joe/unified-media-rs   # 5 migrations, 
 ```
 
 Commit the `.sqlx/*.json` files that appear. Stale ones are not pruned, so delete `.sqlx/` first
-if a query was removed.
+if a query was removed — but **recreate the empty directory before building**. A
+`SQLX_OFFLINE_DIR` that does not exist is a hard error, not a fall-back to live checking:
+every macro in the crate fails with `sqlx offline path does not exist`, which reads like 172
+unrelated query errors. `rm -rf .sqlx && mkdir .sqlx` is the whole fix.
+
+A clean regeneration is worth doing whenever an existing query changes, because it also drops
+entries nothing references any more — three went on 2026-09-11, and two of those had been orphaned
+by work from some earlier session.
 
 **`query_as!` checks a literal, so a query with a variable clause has to be written out per
 branch.** `items_by_type` is two near-identical queries because `type = ?` and
