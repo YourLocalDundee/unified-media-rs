@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE quality_profiles SET min_format_score = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7fc201e188e6ca271f6f7e56f8f176df35293fbd85e12a2ba62834aad8058734"
+}

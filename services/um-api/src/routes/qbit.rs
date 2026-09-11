@@ -11,9 +11,9 @@
 //! the role — see `docs/auth-model.md`.
 //!
 //! The `POST` refuses in the reference's order — `verifyOrigin()` above `requireAdmin()` — which
-//! is why it takes [`MaybeSession`] and calls [`admin_refusal`] rather than taking the
+//! is why it takes [`MaybeSession`] and calls [`crate::routes::admin_refusal`] rather than taking the
 //! [`RequireAdmin`] extractor. The `GET` has no `verifyOrigin()` to be above and keeps the
-//! extractor. See [`admin_refusal`] for what the order buys.
+//! extractor. See [`crate::routes::admin_refusal`] for what the order buys.
 //!
 //! ### The `/api/qbt` typo
 //!
@@ -76,10 +76,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::Value;
-use um_auth::client_ip;
-use um_auth::extract::{AuthError, MaybeSession, RequireAdmin};
+use um_auth::extract::{MaybeSession, RequireAdmin};
 
-use crate::routes::error;
+use crate::routes::{admin_refusal, error};
 use crate::state::AppState;
 
 /// How long a session is reused before re-authenticating. Short of UMT's own idle timeout, so a
@@ -153,42 +152,6 @@ impl ApiPath {
 /// was malformed rather than inventing an upstream failure that did not happen.
 fn not_an_api_path() -> Response {
     error(StatusCode::BAD_REQUEST, "Not a UMT API path")
-}
-
-/// `verifyOrigin()` then `requireAdmin()`, in that order. `None` means the request may proceed.
-///
-/// Spelled out rather than taken as a [`RequireAdmin`] extractor, because an extractor rejection
-/// runs before the handler body: a cross-origin request carrying no session answered 401 where
-/// the reference answers 403, which tells a cross-origin probe whether the browser it came from
-/// was signed in. That is the same trap `routes/account.rs` closes with `mutating_session` and
-/// the same one `routes/party.rs` had. Only `POST` is affected — the reference guards its `GET`
-/// with `requireAdmin()` alone, so `proxy_get` keeps the extractor.
-///
-/// The three checks below are [`RequireAdmin`]'s own, in its order, and the duplication is worth
-/// naming: the right home for this is a function beside it in `um-auth`, which is another lane's
-/// crate. In the report rather than in this commit.
-fn admin_refusal(
-    state: &AppState,
-    headers: &HeaderMap,
-    session: MaybeSession,
-) -> Option<AuthError> {
-    if !state.auth.origins.permits(headers) {
-        return Some(AuthError::Forbidden);
-    }
-    let Some(session) = session.0 else {
-        return Some(AuthError::Unauthenticated);
-    };
-    if !session.is_admin() {
-        return Some(AuthError::Forbidden);
-    }
-    // Per request, not once at sign-in: a session minted on the tailnet must stop working the
-    // moment the cookie travels off it.
-    let ip = client_ip(headers, &state.auth.proxy);
-    if !state.auth.admin_network.allows(&ip) {
-        tracing::warn!(%ip, user = %session.username, "admin request from a disallowed network");
-        return Some(AuthError::Forbidden);
-    }
-    None
 }
 
 pub fn router() -> Router<Arc<AppState>> {

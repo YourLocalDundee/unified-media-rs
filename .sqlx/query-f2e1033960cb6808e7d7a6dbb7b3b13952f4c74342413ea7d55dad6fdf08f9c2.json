@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM quality_profile_formats WHERE profile_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "f2e1033960cb6808e7d7a6dbb7b3b13952f4c74342413ea7d55dad6fdf08f9c2"
+}

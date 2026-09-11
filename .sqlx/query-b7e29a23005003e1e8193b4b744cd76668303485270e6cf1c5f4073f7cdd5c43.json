@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            qpf.profile_id  AS \"profile_id!: i64\",\n            qpf.format_id   AS \"format_id!: i64\",\n            cf.name         AS \"name!: String\",\n            cf.specs        AS \"specs!: String\",\n            qpf.score       AS \"score!: i64\"\n        FROM quality_profile_formats qpf\n        JOIN custom_formats cf ON cf.id = qpf.format_id\n        ORDER BY cf.name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "profile_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "format_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "specs!: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "score!: i64",
+        "ordinal": 4,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b7e29a23005003e1e8193b4b744cd76668303485270e6cf1c5f4073f7cdd5c43"
+}

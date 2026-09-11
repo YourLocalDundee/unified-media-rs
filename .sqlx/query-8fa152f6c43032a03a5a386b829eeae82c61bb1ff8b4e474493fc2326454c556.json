@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT default_quality_profile_id AS \"id?: i64\" FROM users WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id?: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8fa152f6c43032a03a5a386b829eeae82c61bb1ff8b4e474493fc2326454c556"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE quality_profiles SET delay_minutes = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "59c05c422b786a082d33f383b4ed95c1bbfafbb9e80e28cac4899734e4498b53"
+}

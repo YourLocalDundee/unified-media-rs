@@ -32,7 +32,9 @@ use common::*;
 /// * `GET /api/party/{id}` — the reference has no `verifyOrigin()` on it, so it serves
 ///   cross-origin reads and adding a check here would refuse something the reference allows.
 /// * `GET /api/qbit/{path}`, `GET /api/auth/history`, `GET /api/auth/profile/sessions`,
-///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}` — reads, same reason.
+///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}`,
+///   `GET /api/quality-profiles`, `GET /api/quality-profiles/{id}`,
+///   `GET /api/automation/profiles` — reads, same reason.
 /// * The public account routes (`register`, `forgot-password`, `reset-password`,
 ///   `verify-email`, `resend-verification`, `check-username`, `register-config`) take no session.
 fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
@@ -99,6 +101,26 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
             Some(json!({ "tmdbId": 1, "mediaType": "movie", "title": "A Film", "year": 1999 })),
         ),
         ("DELETE", "/api/requests/1", None),
+        // Quality profiles. The `{id}` pair is the reason this table is worth keeping honest:
+        // those two check the origin and then read the *row*, so their refusal order differs from
+        // every other entry here after the first step — but the first step is the same, and that
+        // is what is being asserted.
+        (
+            "POST",
+            "/api/quality-profiles",
+            Some(json!({ "name": "Remux" })),
+        ),
+        (
+            "PATCH",
+            "/api/quality-profiles/1",
+            Some(json!({ "name": "Renamed" })),
+        ),
+        ("DELETE", "/api/quality-profiles/1", None),
+        (
+            "POST",
+            "/api/automation/profiles",
+            Some(json!({ "name": "Mine" })),
+        ),
     ]
 }
 

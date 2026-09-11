@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE quality_profiles SET conditions = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "74bb75e760e502a51961afaee7eeeb418584fa305c58f76de8dbcaf18df62609"
+}

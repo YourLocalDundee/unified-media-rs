@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO quality_profile_formats (profile_id, format_id, score) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ba7a839959ef7d4bb8badee60d5a6a480607d18bffdb4fc8d02d59db4dc5139c"
+}

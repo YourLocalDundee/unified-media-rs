@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT user_id AS \"user_id?: String\" FROM quality_profiles WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id?: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "fbac0da88ee7f44d40540367d89bd7d5ffe9b3c6d29d07baea2c78d2f8c7bed9"
+}

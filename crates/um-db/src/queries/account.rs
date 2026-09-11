@@ -323,6 +323,21 @@ pub async fn pending_registration(
     Ok(row)
 }
 
+/// Which profile this user's new requests default to, if they have chosen one.
+///
+/// `Ok(None)` covers both "no such user" and "has not chosen", which the caller cannot tell apart
+/// and does not need to: it holds a live session, so the user exists, and the answer either way is
+/// the same null the reference sends.
+pub async fn default_quality_profile(pool: &SqlitePool, user_id: &str) -> Result<Option<i64>> {
+    let row = sqlx::query_scalar!(
+        r#"SELECT default_quality_profile_id AS "id?: i64" FROM users WHERE id = ?"#,
+        user_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.flatten())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

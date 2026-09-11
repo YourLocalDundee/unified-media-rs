@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO quality_profiles\n            (name, conditions, user_id, upgrade_allowed, min_format_score, cutoff_format_score)\n        VALUES (?, ?, ?, 1, 0, 0)\n        RETURNING id AS \"id!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bdc9bffbc97879efb714c78ecd3c23b917c30c6202d34a6609483e304a824006"
+}

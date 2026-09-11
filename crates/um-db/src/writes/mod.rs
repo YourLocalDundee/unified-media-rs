@@ -17,6 +17,7 @@ pub mod media;
 pub mod media_requests;
 pub mod monitored_items;
 pub mod pending_upgrades;
+pub mod quality;
 pub mod release_seen;
 pub mod requests_api;
 pub mod sessions;

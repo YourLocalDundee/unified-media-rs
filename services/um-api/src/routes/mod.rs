@@ -4,16 +4,21 @@ pub mod account;
 pub mod auth;
 pub mod media;
 pub mod party;
+pub mod profiles;
 pub mod qbit;
 pub mod requests;
 pub mod search;
 pub mod tmdb;
 pub mod watch;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
+use um_auth::client_ip;
+use um_auth::extract::{AuthError, MaybeSession};
+
+use crate::state::AppState;
 
 /// The `{ "error": … }` body every refusal in the contract uses.
 pub(crate) fn error(status: StatusCode, message: &str) -> Response {
@@ -27,6 +32,42 @@ pub(crate) fn error(status: StatusCode, message: &str) -> Response {
 pub(crate) fn server_error(context: &str, err: impl std::fmt::Display) -> Response {
     tracing::error!(error = %err, "{context}");
     error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+}
+
+/// `verifyOrigin()` then `requireAdmin()`, in that order. `None` means the request may proceed.
+///
+/// Spelled out rather than taken as a `RequireAdmin` extractor, because an extractor rejection
+/// runs before the handler body: a cross-origin request carrying no session answered 401 where
+/// the reference answers 403, which tells a cross-origin probe whether the browser it came from
+/// was signed in. That is the same trap [`account::mutating_session`] closes for the user-gated
+/// writes.
+///
+/// The three checks below are `RequireAdmin`'s own, in its order. It lived in `routes/qbit.rs`
+/// until the profile routes needed it too; its note there said the right home is beside the
+/// extractor in `um-auth`, and that is still true — this is one module closer, not the
+/// destination.
+pub(crate) fn admin_refusal(
+    state: &AppState,
+    headers: &HeaderMap,
+    session: MaybeSession,
+) -> Option<AuthError> {
+    if !state.auth.origins.permits(headers) {
+        return Some(AuthError::Forbidden);
+    }
+    let Some(session) = session.0 else {
+        return Some(AuthError::Unauthenticated);
+    };
+    if !session.is_admin() {
+        return Some(AuthError::Forbidden);
+    }
+    // Per request, not once at sign-in: a session minted on the tailnet must stop working the
+    // moment the cookie travels off it.
+    let ip = client_ip(headers, &state.auth.proxy);
+    if !state.auth.admin_network.allows(&ip) {
+        tracing::warn!(%ip, user = %session.username, "admin request from a disallowed network");
+        return Some(AuthError::Forbidden);
+    }
+    None
 }
 
 /// Query-parameter coercion, matching what the TypeScript's `Number()` and `parseInt()` do to a

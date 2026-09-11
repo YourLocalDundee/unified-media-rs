@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO quality_profile_formats (profile_id, format_id, score)\n         VALUES (?, ?, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "1061889c6cbd8572b2959841ef096c8f1f79f4a96c5ff7538d601bd5df37ab07"
+}
