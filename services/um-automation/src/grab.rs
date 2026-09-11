@@ -1,9 +1,9 @@
 //! The grab loop: finding a release for everything that wants one.
 //!
-//! Ported from `grabItem` and `searchAndScoreItem` in `app/src/lib/automation/grabber.ts`. The
-//! decision itself is [`mod@um_grab::decide`], which is pure and was ported first; this is the loop
-//! around it — the claim, the search, the writes, and the one place a torrent is handed to the
-//! download client.
+//! Ported from `grabItem` in `app/src/lib/automation/grabber.ts`. The search and the decision are
+//! both in the shared `um-grab` crate, because `um-api`'s confirmation routes run the same
+//! pipeline; what is left here is the loop around it — the claim, the retry, and the per-item
+//! error handling, all of which belong to a background job rather than to a request.
 //!
 //! Order per item, and each step is there for a reason:
 //!
@@ -20,17 +20,11 @@
 //! A claim is released again on every outcome that is not a grab, so the next tick retries the
 //! item rather than leaving it stuck at `grabbing`.
 
-use std::collections::HashSet;
-
-use serde::Serialize;
 use tracing::{info, warn};
-use um_clients::download::AddTorrentPayload;
-use um_clients::indexer::{IndexerService, SearchParams, SearchResult};
+use um_clients::indexer::IndexerService;
 use um_db::{queries, writes, SqlitePool};
-use um_rank::{gate_key, Candidate, MediaType, ScopeItem};
 
-use um_grab::context::{blocklist, gate_config, tier_table, ProfileContext};
-use um_grab::decide::{decide, is_degenerate_scope, DecisionInputs, ScoredCandidate, SkipReason};
+use um_grab::{commit, record_results, search_candidates_for_item, shared_inputs};
 use um_jobs::sanitize;
 
 /// A claim is held across a search and a client add — seconds. Anything older than this belongs to
@@ -42,9 +36,6 @@ const STALE_CLAIM_MS: i64 = 15 * 60 * 1000;
 /// indexers.
 const MAX_ITEMS_PER_TICK: i64 = 200;
 
-/// How many alternative titles are tried when the primary one finds nothing.
-const MAX_ALTERNATIVE_TITLES: usize = 5;
-
 /// What happened to one item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -53,31 +44,6 @@ pub enum Outcome {
     NotFound,
     /// Something failed; the item keeps its place in the queue.
     Failed,
-}
-
-/// One candidate in the shape `grab_results.candidates` holds and the admin picker reads back.
-///
-/// The TS writes the whole indexer result inside each entry, so the picker can offer a release the
-/// automation declined without searching again. That shape is the contract here.
-#[derive(Debug, Serialize)]
-struct RecordedCandidate<'a> {
-    result: &'a SearchResult,
-    score: i64,
-    selected: bool,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    gates: &'a [um_rank::GateReason],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    upscale_warning: Option<&'a str>,
-}
-
-fn skip_reason_str(reason: SkipReason) -> &'static str {
-    match reason {
-        SkipReason::NoResults => "no_results",
-        SkipReason::ScopeMismatch => "scope_mismatch",
-        SkipReason::NoSeeders => "no_seeders",
-        SkipReason::Gated => "gated",
-        SkipReason::DegenerateScope => "degenerate_scope",
-    }
 }
 
 /// Today in UTC as `YYYY-MM-DD`, which is how the daily-stats date is stored.
@@ -128,18 +94,12 @@ pub async fn run(
     }
     info!(items = wanted.len(), "grab tick");
 
-    let tiers = tier_table(pool).await?;
-    let blocked = blocklist(pool).await?;
-    let capped = capped_indexers(pool).await?;
+    let shared = shared_inputs(pool).await?;
 
     let mut grabbed = 0;
     for item in wanted {
         let title = sanitize(&item.title);
-        match grab_one(
-            pool, indexer, client, &item, &tiers, &blocked, &capped, now_ms,
-        )
-        .await
-        {
+        match grab_one(pool, indexer, client, &item, &shared, now_ms).await {
             Ok(Outcome::Grabbed) => grabbed += 1,
             Ok(outcome) => info!(item_id = item.id, title = %title, ?outcome, "nothing grabbed"),
             Err(err) => {
@@ -152,25 +112,12 @@ pub async fn run(
     Ok(grabbed)
 }
 
-/// The indexers that have used up their daily grab allowance, by name.
-async fn capped_indexers(pool: &SqlitePool) -> anyhow::Result<HashSet<String>> {
-    Ok(queries::indexers::grab_allowances(pool)
-        .await?
-        .into_iter()
-        .filter(|(_, _, allowance)| !allowance.has_room())
-        .map(|(_, name, _)| name)
-        .collect())
-}
-
-#[allow(clippy::too_many_arguments)]
 async fn grab_one(
     pool: &SqlitePool,
     indexer: &IndexerService,
     client: &dyn um_clients::download::DownloadClient,
     item: &um_models::MonitoredItem,
-    tiers: &um_rank::TierTable,
-    blocked: &HashSet<String>,
-    capped: &HashSet<String>,
+    shared: &um_grab::SharedInputs,
     now_ms: i64,
 ) -> anyhow::Result<Outcome> {
     // The claim is the double-grab guard. Losing it is an ordinary outcome: another caller — the
@@ -179,102 +126,28 @@ async fn grab_one(
         return Ok(Outcome::NotFound);
     }
 
-    let scope = ScopeItem {
-        media_type: &item.r#type,
-        title: &item.title,
-        year: item.year.map(|year| year as i32),
-        scope_type: item.scope_type.as_deref(),
-        scope_seasons: item.scope_seasons.as_deref(),
-        scope_episodes: item.scope_episodes.as_deref(),
-    };
-    let media_type = if item.r#type == "movie" {
-        MediaType::Movie
-    } else {
-        MediaType::Tv
-    };
+    // Whichever search shape this item's scope calls for: a season pack, a named arc, or the
+    // general scope-derived query. The confirmation modal runs exactly this, so what a user is
+    // shown there is what this loop would act on.
+    let searched = search_candidates_for_item(
+        pool,
+        indexer,
+        item,
+        &shared.tiers,
+        &shared.blocked,
+        &shared.capped,
+        now_ms,
+    )
+    .await?;
 
-    // A scope with an empty list would fall back to a title-only query and return unrelated
-    // content, so the indexers are never asked.
-    if is_degenerate_scope(&scope) {
-        record_results(
-            pool,
-            item.id,
-            &[],
-            &[],
-            None,
-            Some(SkipReason::DegenerateScope),
-            now_ms,
-        )
-        .await?;
-        writes::monitored_items::release_grab_claim(pool, item.id, now_ms).await?;
-        return Ok(Outcome::NotFound);
-    }
-
-    let (query, cats) = um_rank::grabber::build_search_params(&scope);
-    let mut results = indexer
-        .search(&SearchParams {
-            q: Some(query),
-            cats: Some(cats.clone()),
-            ..SearchParams::default()
-        })
-        .await?;
-
-    // The primary title is whatever TMDB calls it, which for a foreign-language film is often not
-    // what the trackers name it.
-    if results.is_empty() {
-        results = search_alternatives(indexer, item, &cats).await;
-    }
-
-    let profile = ProfileContext::load(pool, item.quality_profile_id).await?;
-    let gates = gate_config(pool, media_type).await?;
-    // Read before the timestamps below are written, so a release being seen for the first time has
-    // waited no time at all rather than appearing to have waited since this moment.
-    let first_seen = writes::release_seen::first_seen(pool, item.id).await?;
-
-    let pool_view: Vec<Candidate<'_>> = results
-        .iter()
-        .map(|result| Candidate {
-            title: &result.title,
-            info_hash: &result.info_hash,
-            size: result.size,
-            seeders: result.seeders,
-        })
-        .collect();
-
-    let grab_limited = |index: usize| capped.contains(&results[index].indexer_name);
-    let decision = decide(
-        &pool_view,
-        &scope,
-        media_type,
-        &DecisionInputs {
-            profile_id: profile.id,
-            profile_conditions: &profile.conditions,
-            delay_minutes: profile.delay_minutes,
-            formats: &profile.formats,
-            tiers,
-            blocked,
-            gate_config: gates,
-            language: &item.language,
-            audio_mode: &item.audio_mode,
-            first_seen: &first_seen,
-            now_ms,
-            grab_limited: &grab_limited,
-        },
-    );
-
-    // Now that the decision has read them, record what was offered. Written for every candidate,
-    // not only the winner, because the delay gate is measured per release.
-    let seen: Vec<String> = pool_view.iter().map(|c| gate_key(c).to_string()).collect();
-    writes::release_seen::mark_seen(pool, item.id, &seen, now_ms).await?;
-
-    let winner = decision.best.map(|index| &results[index]);
+    let winner = searched.decision.best.map(|index| &searched.results[index]);
     record_results(
         pool,
         item.id,
-        &results,
-        &decision.scored,
+        &searched.results,
+        &searched.decision.scored,
         winner,
-        decision.skip_reason,
+        searched.decision.skip_reason,
         now_ms,
     )
     .await?;
@@ -292,130 +165,6 @@ async fn grab_one(
         "grabbed"
     );
     Ok(Outcome::Grabbed)
-}
-
-/// Try the item's stored AKA titles, stopping at the first that finds anything.
-async fn search_alternatives(
-    indexer: &IndexerService,
-    item: &um_models::MonitoredItem,
-    cats: &str,
-) -> Vec<SearchResult> {
-    let Some(raw) = item.alternative_titles.as_deref() else {
-        return Vec::new();
-    };
-    // A malformed column is no alternatives rather than an error: it is a fallback, and failing the
-    // grab over it would be worse than not having it.
-    let Ok(titles) = serde_json::from_str::<Vec<String>>(raw) else {
-        return Vec::new();
-    };
-
-    for title in titles.iter().take(MAX_ALTERNATIVE_TITLES) {
-        let found = indexer
-            .search(&SearchParams {
-                q: Some(title.clone()),
-                cats: Some(cats.to_string()),
-                ..SearchParams::default()
-            })
-            .await;
-        match found {
-            Ok(results) if !results.is_empty() => {
-                info!(item_id = item.id, alternative = %sanitize(title), "found under an alternative title");
-                return results;
-            }
-            Ok(_) => {}
-            // One alternative failing is not worth abandoning the rest.
-            Err(err) => warn!(item_id = item.id, error = %err, "alternative title search failed"),
-        }
-    }
-    Vec::new()
-}
-
-/// Write the search's candidates, whatever the outcome.
-async fn record_results(
-    pool: &SqlitePool,
-    item_id: i64,
-    results: &[SearchResult],
-    scored: &[ScoredCandidate],
-    winner: Option<&SearchResult>,
-    skip_reason: Option<SkipReason>,
-    now_ms: i64,
-) -> anyhow::Result<()> {
-    let candidates: Vec<RecordedCandidate<'_>> = scored
-        .iter()
-        .map(|candidate| RecordedCandidate {
-            result: &results[candidate.index],
-            score: candidate.score,
-            selected: candidate.selected,
-            gates: &candidate.gates,
-            upscale_warning: candidate.upscale_warning.as_deref(),
-        })
-        .collect();
-
-    writes::grab_results::record(
-        pool,
-        item_id,
-        now_ms,
-        &serde_json::to_string(&candidates)?,
-        winner.map(|release| release.info_hash.as_str()),
-        candidates.len() as i64,
-        skip_reason.map(skip_reason_str),
-    )
-    .await?;
-    Ok(())
-}
-
-/// The one place a release is committed: add it, count it, record it, then move the item.
-///
-/// Shared with the upgrade scan, which grabs a replacement through exactly this path and then adds
-/// its own record of what is being replaced.
-///
-/// The order matters. The history row is written before the item's status changes, so a crash
-/// between them leaves a grabbed torrent with a record of what it is rather than an item at
-/// `grabbed` that nothing can be traced back to.
-pub(crate) async fn commit(
-    pool: &SqlitePool,
-    client: &dyn um_clients::download::DownloadClient,
-    item: &um_models::MonitoredItem,
-    release: &SearchResult,
-    now_ms: i64,
-) -> anyhow::Result<()> {
-    // A magnet needs no second fetch and works when the indexer's download endpoint is behind
-    // auth, so it is preferred wherever the indexer offered one.
-    let url = if release.magnet_url.is_empty() {
-        release.download_url.clone()
-    } else {
-        release.magnet_url.clone()
-    };
-    client
-        .add_torrent(&AddTorrentPayload {
-            urls: Some(url),
-            category: Some(item.r#type.clone()),
-            ..AddTorrentPayload::default()
-        })
-        .await?;
-
-    if let Some(indexer_id) = queries::indexers::id_by_name(pool, &release.indexer_name).await? {
-        writes::indexers::increment_daily_grab_count(pool, indexer_id).await?;
-    }
-
-    // The hash the indexer gave, or the one inside the magnet it gave instead. A hashless row would
-    // leave the importer and the reaper unable to find the torrent they are waiting on.
-    let info_hash = um_clients::indexer::infohash::resolve_info_hash(
-        Some(&release.info_hash),
-        &release.magnet_url,
-        &release.guid,
-    );
-    writes::grab_history::record(
-        pool,
-        item.id,
-        &release.indexer_name,
-        &release.title,
-        &info_hash,
-        now_ms,
-    )
-    .await?;
-    writes::monitored_items::set_status(pool, item.id, "grabbed", now_ms).await?;
-    Ok(())
 }
 
 #[cfg(test)]

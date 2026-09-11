@@ -641,3 +641,267 @@ pub fn select_covering_packs<T>(
     covered.sort_unstable();
     (chosen, covered)
 }
+
+// ---------------------------------------------------------------------------
+// Pack searches: findSeasonPackCandidates / findArcPackCandidates
+// ---------------------------------------------------------------------------
+
+/// The query a season-pack search sends: the title and the zero-padded season.
+///
+/// One query, not a fan-out. The narrowing happens afterwards in
+/// [`filter_season_packs`], because the indexers answer a season query with
+/// individual episodes as well as packs.
+pub fn season_pack_query(title: &str, season: i64) -> String {
+    format!("{title} S{season:02}")
+}
+
+/// Keep the releases that name this season and are **not** a single episode.
+///
+/// Two patterns, and the asymmetry between them is the TS's:
+///
+/// * `S{nn}` has no boundary assertion at all, so `S01` matches inside `S010`. Faithful, and it
+///   matters — a looser or tighter boundary here changes which releases a season request sees.
+/// * `Season.?{n}` is followed by `(?!\d)`, which is what stops season 1 matching `Season 10`.
+///   The assertion binds to that alternative only, not to the `S{nn}` branch.
+///
+/// The episode exclusion is the pack preference: a release naming `S01E04` is one episode, and a
+/// season request wants the pack. Mirrors the same preference inside [`filter_by_scope`].
+pub fn filter_season_packs(titles: &[&str], season: i64) -> Vec<usize> {
+    // Built per call: the season number is part of the pattern, so there is nothing to cache
+    // across calls with different seasons.
+    // `(?i:)` rather than `(?i-u:)`, which every other pattern in this file uses: the `.` in
+    // `Season.?N` can match invalid UTF-8 with Unicode mode off, and the `regex` crate rejects
+    // such a pattern outright rather than compiling it. Safe here because the pattern is ASCII
+    // literals throughout, so Unicode and ASCII case folding agree on all of it — the
+    // divergence `js.rs` warns about needs a non-ASCII literal or an ASCII-class escape, and
+    // this pattern has neither.
+    let season_re = re(&format!("(?i:(S{season:02})|(Season.?{season}))"));
+    let episode_re = episode_marker();
+
+    titles
+        .iter()
+        .enumerate()
+        .filter(|(_, title)| {
+            let names_season = captures_asserted(&season_re, title, |caps| {
+                // Only the `Season.?N` branch carries the "not followed by a digit" assertion.
+                match caps.get(2) {
+                    Some(found) => !char_at(title, found.end()).is_some_and(|c| c.is_ascii_digit()),
+                    None => true,
+                }
+            })
+            .is_some();
+            names_season && !episode_re.is_match(title)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// `/S\d{2}E\d{2}/i` — a release naming one episode rather than a pack.
+fn episode_marker() -> Regex {
+    re("(?i-u:S[0-9]{2}E[0-9]{2})")
+}
+
+/// The two queries an arc-pack search sends, in order: the episode range, then the start episode.
+///
+/// Anime arcs are released as absolute-numbered range packs (`One Piece 422-456`), so the range is
+/// asked for first; the start-episode query is what finds a pack whose title names the arc
+/// differently. The caller unions the results and de-duplicates — see
+/// [`arc_pack_dedupe_key`].
+///
+/// Empty when no positive episode number was requested, which is the TS's early return.
+pub fn arc_pack_queries(title: &str, episodes: &[i64]) -> Vec<String> {
+    let mut nums: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
+    nums.sort_unstable();
+    let (Some(&start), Some(&end)) = (nums.first(), nums.last()) else {
+        return Vec::new();
+    };
+    vec![format!("{title} {start}-{end}"), format!("{title} {start}")]
+}
+
+/// How two indexer results are told apart when the arc's two queries are unioned.
+///
+/// The info hash when there is one, the title otherwise — the same identity `gate_key` uses, and
+/// the same fallback, because a magnet-less indexer result has no hash to key on.
+pub fn arc_pack_dedupe_key<'a>(info_hash: &'a str, title: &'a str) -> &'a str {
+    if info_hash.is_empty() {
+        title
+    } else {
+        info_hash
+    }
+}
+
+/// Narrow an arc search to the releases worth scoring.
+///
+/// **Preferred:** a release whose title names a numeric range overlapping the arc — a real pack.
+/// **Fallback, only when nothing does:** any release whose title contains one of the arc's episode
+/// numbers as a bare number.
+///
+/// The fallback's `(?![0-9a-fA-F])` is doing real work: release names carry a CRC32 tail in
+/// brackets (`[A1B2C3D4]`), and without it episode 422 would match the `422` inside a hex hash and
+/// pull in an unrelated release.
+///
+/// The range pattern here is `[-–]`, **not** [`PACK_RANGE_RE`]'s `[-–~]`. The two are different
+/// patterns in the TS and are kept different: this one decides what an arc search looked at, and
+/// that one decides which packs cover which episodes.
+pub fn filter_arc_packs(titles: &[&str], episodes: &[i64]) -> Vec<usize> {
+    let mut nums: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
+    nums.sort_unstable();
+    nums.dedup();
+    let (Some(&start), Some(&end)) = (nums.first(), nums.last()) else {
+        return Vec::new();
+    };
+
+    let overlapping: Vec<usize> = titles
+        .iter()
+        .enumerate()
+        .filter(|(_, title)| names_overlapping_range(title, start, end))
+        .map(|(index, _)| index)
+        .collect();
+    if !overlapping.is_empty() {
+        return overlapping;
+    }
+
+    titles
+        .iter()
+        .enumerate()
+        .filter(|(_, title)| nums.iter().any(|&n| names_bare_number(title, n)))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Does this title name a numeric range that overlaps `start..=end`?
+fn names_overlapping_range(title: &str, start: i64, end: i64) -> bool {
+    static ARC_RANGE_RE: LazyLock<Regex> =
+        LazyLock::new(|| re("([0-9]{2,4})\\s*[-–]\\s*([0-9]{2,4})"));
+
+    captures_asserted(&ARC_RANGE_RE, title, |caps| {
+        // `(?<![0-9])` … `(?![0-9])`: a longer digit run is not a range.
+        let whole = caps.get(0).expect("group 0");
+        if char_before(title, whole.start()).is_some_and(|c| c.is_ascii_digit())
+            || char_at(title, whole.end()).is_some_and(|c| c.is_ascii_digit())
+        {
+            return false;
+        }
+        let (Ok(low), Ok(high)) = (caps[1].parse::<i64>(), caps[2].parse::<i64>()) else {
+            return false;
+        };
+        low <= end && high >= start
+    })
+    .is_some()
+}
+
+/// Does this title contain `number` as a bare number, not part of a longer run or a hex tail?
+fn names_bare_number(title: &str, number: i64) -> bool {
+    let pattern = re(&format!("{number}"));
+    captures_asserted(&pattern, title, |caps| {
+        let whole = caps.get(0).expect("group 0");
+        !char_before(title, whole.start()).is_some_and(|c| c.is_ascii_digit())
+            // `(?![0-9a-fA-F])`: wider than the leading assertion on purpose, so a CRC32 tail
+            // cannot be read as an episode number.
+            && !char_at(title, whole.end()).is_some_and(|c| c.is_ascii_hexdigit())
+    })
+    .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── Pack searches ──────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_season_query_pads_the_season() {
+        assert_eq!(season_pack_query("The Bear", 2), "The Bear S02");
+        assert_eq!(season_pack_query("The Bear", 12), "The Bear S12");
+    }
+
+    #[test]
+    fn a_season_filter_keeps_packs_and_drops_single_episodes() {
+        let titles = [
+            "The Bear S02 1080p WEB-DL",
+            "The Bear Season 2 COMPLETE",
+            "The Bear S02E04 1080p",
+            "The Bear S03 1080p",
+            "Some Other Show S02",
+        ];
+        let kept = filter_season_packs(&titles, 2);
+        // The pack and the spelled-out season; not the single episode, not another season.
+        assert_eq!(kept, vec![0, 1, 4]);
+    }
+
+    #[test]
+    fn a_spelled_out_season_does_not_match_a_longer_number() {
+        // `Season.?1` is followed by `(?!\d)` in the TS, which is what keeps season 1 out of
+        // "Season 10".
+        let titles = ["Show Season 10 COMPLETE"];
+        assert!(filter_season_packs(&titles, 1).is_empty());
+        assert_eq!(filter_season_packs(&titles, 10), vec![0]);
+    }
+
+    #[test]
+    fn the_padded_season_branch_has_no_boundary_assertion() {
+        // Faithful to the TS: `S01` carries no lookahead, so it matches inside a longer run.
+        // Asserted rather than fixed — changing it would change which releases a request sees.
+        let titles = ["Show S010 weird"];
+        assert_eq!(filter_season_packs(&titles, 1), vec![0]);
+    }
+
+    #[test]
+    fn an_arc_search_asks_for_the_range_then_the_start() {
+        assert_eq!(
+            arc_pack_queries("One Piece", &[430, 422, 456]),
+            vec!["One Piece 422-456".to_string(), "One Piece 422".to_string()]
+        );
+        // No positive episode number is no search at all.
+        assert!(arc_pack_queries("One Piece", &[]).is_empty());
+        assert!(arc_pack_queries("One Piece", &[0, -3]).is_empty());
+    }
+
+    #[test]
+    fn arc_results_are_told_apart_by_hash_then_title() {
+        assert_eq!(arc_pack_dedupe_key("abc123", "A Title"), "abc123");
+        assert_eq!(arc_pack_dedupe_key("", "A Title"), "A Title");
+    }
+
+    #[test]
+    fn an_arc_filter_prefers_a_range_that_overlaps() {
+        let titles = [
+            "One Piece 420-460 [1080p]",
+            "One Piece 500-540 [1080p]",
+            "One Piece 422 [1080p]",
+        ];
+        // Only the overlapping range; the non-overlapping one and the single are left out while
+        // any range matches.
+        assert_eq!(filter_arc_packs(&titles, &[422, 456]), vec![0]);
+    }
+
+    #[test]
+    fn an_arc_filter_falls_back_to_bare_episode_numbers() {
+        let titles = ["One Piece 422 [1080p]", "One Piece 999 [1080p]"];
+        assert_eq!(filter_arc_packs(&titles, &[422, 423]), vec![0]);
+    }
+
+    #[test]
+    fn the_bare_number_fallback_ignores_a_crc_tail() {
+        // The reason for `(?![0-9a-fA-F])`: 422 appears inside this CRC32 tail and must not count.
+        let titles = ["One Piece 999 [422A1B2C]"];
+        assert!(filter_arc_packs(&titles, &[422]).is_empty());
+    }
+
+    #[test]
+    fn a_longer_digit_run_is_not_a_range() {
+        // Bracketed by `(?<![0-9])`/`(?![0-9])` in the TS.
+        let titles = ["Show 1422-4567 something"];
+        assert!(filter_arc_packs(&titles, &[422, 456]).is_empty());
+    }
+
+    #[test]
+    fn an_arc_range_does_not_accept_a_tilde() {
+        // `PACK_RANGE_RE` allows `~` and this pattern does not. They are different patterns in the
+        // TS and are kept different.
+        let titles = ["One Piece 420~460 [1080p]"];
+        assert!(filter_arc_packs(&titles, &[999]).is_empty());
+        // Falls through to the bare-number pass, which finds nothing either.
+        assert!(filter_arc_packs(&titles, &[422]).is_empty());
+    }
+}

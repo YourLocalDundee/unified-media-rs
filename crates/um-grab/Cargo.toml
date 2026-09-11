@@ -8,5 +8,12 @@ publish.workspace = true
 [dependencies]
 um-db.workspace = true
 um-rank.workspace = true
+um-clients.workspace = true
+um-models.workspace = true
+# For `sanitize` only: a title a tracker chose the text of must not be able to forge log lines,
+# and that helper lives beside the jobs because every job that logs one needs it.
+um-jobs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true

@@ -458,7 +458,7 @@ async fn scan_one(
     // this names are the only record of what it replaced.
     let old_paths = queries::media::movie_file_paths(pool, tmdb_id).await?;
 
-    crate::grab::commit(pool, client, item, release, now_ms).await?;
+    um_grab::commit(pool, client, item, release, now_ms).await?;
     let info_hash = um_clients::indexer::infohash::resolve_info_hash(
         Some(&release.info_hash),
         &release.magnet_url,

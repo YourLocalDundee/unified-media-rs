@@ -2980,9 +2980,14 @@ dependencies = [
 name = "um-grab"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "serde",
  "serde_json",
+ "tracing",
+ "um-clients",
  "um-db",
+ "um-jobs",
+ "um-models",
  "um-rank",
 ]
 

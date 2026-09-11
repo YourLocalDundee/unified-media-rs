@@ -22,9 +22,16 @@
 
 pub mod context;
 pub mod decide;
+pub mod packs;
+pub mod search;
 
 pub use context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use decide::{
     decide, fallback_profile, is_degenerate_scope, Decision, DecisionInputs, ScoredCandidate,
     SkipReason,
+};
+pub use packs::{search_candidates_for_item, search_shape, SearchShape};
+pub use search::{
+    commit, general_search_and_score, record_results, shared_inputs, SearchedCandidates,
+    SharedInputs,
 };
