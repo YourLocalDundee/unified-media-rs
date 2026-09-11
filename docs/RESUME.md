@@ -88,7 +88,7 @@ Where that area stands:
   as TMDB.
 
 * **Next: grab confirmation** — `grab/*`, `jobs/{id}`, `automation/profiles`, `quality-profiles`.
-  Eleven route files and 13 operations, all of the lane except the four requests routes. The
+  Thirteen route files and 17 operations, all of the lane except the four requests routes. The
   request approve/decline/grab/progress routes belong with them rather than with the CRUD above,
   because they are what actually drives a grab.
 
