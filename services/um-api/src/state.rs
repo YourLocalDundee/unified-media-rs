@@ -1,7 +1,10 @@
 //! What every handler shares.
 
+use std::sync::Arc;
 use um_auth::extract::{AuthContext, HasAuth};
 use um_auth::rate_limit::RateLimiter;
+
+use um_clients::download::DownloadClient;
 use um_clients::tmdb::TmdbClient;
 use um_db::SqlitePool;
 
@@ -15,6 +18,13 @@ pub struct AppState {
     /// the library reads work without it, and the reference behaves the same way: it fails the
     /// individual TMDB route and serves the rest.
     pub tmdb: Option<TmdbClient>,
+    /// The torrent client, behind the trait so nothing here knows which one is configured.
+    ///
+    /// `None` when `UMT_URL` is unset, and optional for the same reason `tmdb` is: the routes that
+    /// do not need it keep working. What a `None` costs is narrow and worth naming — deleting a
+    /// request still removes every row, and only the torrents are left in the client. That is the
+    /// reference's behaviour when its own client call throws, which it logs and carries on from.
+    pub downloads: Option<Arc<dyn DownloadClient>>,
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
@@ -28,6 +38,7 @@ impl AppState {
             pool: auth.pool.clone(),
             auth,
             tmdb: None,
+            downloads: None,
             rate_limiter: RateLimiter::new(),
         }
     }
@@ -35,6 +46,12 @@ impl AppState {
     /// Attach a TMDB client.
     pub fn with_tmdb(mut self, tmdb: Option<TmdbClient>) -> Self {
         self.tmdb = tmdb;
+        self
+    }
+
+    /// Attach a download client.
+    pub fn with_downloads(mut self, downloads: Option<Arc<dyn DownloadClient>>) -> Self {
+        self.downloads = downloads;
         self
     }
 }

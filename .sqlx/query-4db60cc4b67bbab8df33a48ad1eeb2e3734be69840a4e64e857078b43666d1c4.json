@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT DISTINCT gh.info_hash AS \"info_hash!: String\"\n        FROM grab_history gh\n        JOIN monitored_items mi ON mi.id = gh.item_id\n        WHERE mi.tmdb_id = ? AND mi.type = ? AND gh.info_hash IS NOT NULL AND gh.info_hash != ''\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "info_hash!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4db60cc4b67bbab8df33a48ad1eeb2e3734be69840a4e64e857078b43666d1c4"
+}

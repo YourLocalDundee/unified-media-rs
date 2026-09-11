@@ -80,7 +80,31 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let state = Arc::new(AppState::new(auth).with_tmdb(tmdb));
+    // Optional on the same terms as TMDB. Without it a request delete still clears every row it
+    // owns and logs what it could not reach in the download client.
+    let downloads: Option<Arc<dyn um_clients::download::DownloadClient>> =
+        match std::env::var("UMT_URL") {
+            Ok(url) if !url.trim().is_empty() => {
+                Some(Arc::new(um_clients::download::UmtClient::new(
+                    url,
+                    std::env::var("UMT_USERNAME").ok(),
+                    std::env::var("UMT_PASSWORD").ok(),
+                    reqwest::Client::new(),
+                )))
+            }
+            _ => {
+                tracing::warn!(
+                    "UMT_URL is not set; deleting a request will not remove its torrents"
+                );
+                None
+            }
+        };
+
+    let state = Arc::new(
+        AppState::new(auth)
+            .with_tmdb(tmdb)
+            .with_downloads(downloads),
+    );
     let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);
     axum::serve(listener, router(state)).await?;

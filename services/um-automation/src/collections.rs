@@ -78,6 +78,8 @@ pub async fn sync_one(
                 scope_type: "movie",
                 // A movie has one scope and `compute_scope_key` always answers `movie` for it.
                 scope_key: "movie",
+                // A collection import narrows nothing and constrains nothing.
+                ..Default::default()
             },
             now_ms,
         )

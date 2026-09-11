@@ -11,6 +11,7 @@ um-db.workspace = true
 um-auth.workspace = true
 um-config.workspace = true
 um-clients.workspace = true
+um-rank.workspace = true
 tokio.workspace = true
 axum.workspace = true
 tracing.workspace = true

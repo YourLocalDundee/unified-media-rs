@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM monitored_items WHERE tmdb_id = ? AND type = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6fa03645e9172514f567e0ea5687695ed7fa8caf3479422a6403bd1f4e0e8e76"
+}

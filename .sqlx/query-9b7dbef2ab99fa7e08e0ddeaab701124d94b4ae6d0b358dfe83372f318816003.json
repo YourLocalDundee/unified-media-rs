@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO media_requests\n            (user_id, tmdb_id, media_type, title, year, poster_path, overview, seasons,\n             status, request_type, scope_type, scope_seasons, scope_episodes, scope_label,\n             monitor_future, created_at, updated_at)\n        VALUES\n            (?, ?, ?, ?, ?, ?, ?, ?,\n             'pending', ?, ?, ?, ?, ?,\n             ?, ?, ?)\n        RETURNING id AS \"id!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 16
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9b7dbef2ab99fa7e08e0ddeaab701124d94b4ae6d0b358dfe83372f318816003"
+}

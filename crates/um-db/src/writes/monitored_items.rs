@@ -64,6 +64,38 @@ pub struct NewItem<'a> {
     /// Precomputed by the caller with `um_rank::compute_scope_key`, which owns that shape.
     pub scope_type: &'a str,
     pub scope_key: &'a str,
+    /// JSON text, or `None` for a scope that names no seasons.
+    pub scope_seasons: Option<&'a str>,
+    /// JSON text, or `None` for a scope that names no episodes.
+    pub scope_episodes: Option<&'a str>,
+    /// Keep watching for new episodes after the first grab.
+    pub monitor_future: bool,
+    /// ISO 639-1 code, or `any` for no constraint. A hard filter on the grab path.
+    pub language: &'a str,
+    /// `any`, `dub` or `sub`. A soft preference on the grab path, never a hard reject.
+    pub audio_mode: &'a str,
+}
+
+impl Default for NewItem<'_> {
+    /// The shape a list-driven create wants: a whole title, no scope narrowing, no language or
+    /// audio constraint. A request-driven create overrides the last five from what the user asked
+    /// for, which is the only reason they are on this struct at all.
+    fn default() -> Self {
+        Self {
+            media_type: "movie",
+            title: "",
+            tmdb_id: None,
+            year: None,
+            quality_profile_id: 1,
+            scope_type: "movie",
+            scope_key: "movie",
+            scope_seasons: None,
+            scope_episodes: None,
+            monitor_future: false,
+            language: "any",
+            audio_mode: "any",
+        }
+    }
 }
 
 /// Whether a create found the item or made it.
@@ -101,8 +133,9 @@ pub async fn create(pool: &SqlitePool, item: &NewItem<'_>, now: i64) -> Result<C
         r#"
         INSERT INTO monitored_items
             (type, title, tmdb_id, year, quality_profile_id, root_path, monitored, status,
-             scope_type, scope_key, language, audio_mode, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, '', 1, 'wanted', ?, ?, 'any', 'any', ?, ?)
+             scope_type, scope_key, scope_seasons, scope_episodes, monitor_future,
+             language, audio_mode, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, '', 1, 'wanted', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(tmdb_id, type, scope_key) DO NOTHING
         RETURNING id AS "id!: i64"
         "#,
@@ -113,6 +146,11 @@ pub async fn create(pool: &SqlitePool, item: &NewItem<'_>, now: i64) -> Result<C
         item.quality_profile_id,
         item.scope_type,
         item.scope_key,
+        item.scope_seasons,
+        item.scope_episodes,
+        item.monitor_future,
+        item.language,
+        item.audio_mode,
         now,
         now
     )

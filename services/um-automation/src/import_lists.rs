@@ -244,6 +244,8 @@ pub async fn sync_one(
                 },
                 scope_key: um_rank::compute_scope_key(candidate.media_type, None, None, None)
                     .as_str(),
+                // A list import narrows nothing and constrains nothing.
+                ..Default::default()
             },
             now_ms,
         )

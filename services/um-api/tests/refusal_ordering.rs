@@ -32,7 +32,7 @@ use common::*;
 /// * `GET /api/party/{id}` — the reference has no `verifyOrigin()` on it, so it serves
 ///   cross-origin reads and adding a check here would refuse something the reference allows.
 /// * `GET /api/qbit/{path}`, `GET /api/auth/history`, `GET /api/auth/profile/sessions`,
-///   `GET /api/media/resume` — reads, same reason.
+///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}` — reads, same reason.
 /// * The public account routes (`register`, `forgot-password`, `reset-password`,
 ///   `verify-email`, `resend-verification`, `check-username`, `register-config`) take no session.
 fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
@@ -91,6 +91,14 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ("POST", "/api/party/p1/leave", Some(json!({}))),
         // The download proxy, behind the admin gate rather than the user one.
         ("POST", "/api/qbit/api/v2/torrents/delete", Some(json!({}))),
+        // Requests. The body is one the route would otherwise accept, so a 403 here can only be
+        // the origin check and not a validation failure standing in for it.
+        (
+            "POST",
+            "/api/requests",
+            Some(json!({ "tmdbId": 1, "mediaType": "movie", "title": "A Film", "year": 1999 })),
+        ),
+        ("DELETE", "/api/requests/1", None),
     ]
 }
 

@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT COUNT(*) AS \"count!: i64\"\n        FROM media_requests\n        WHERE user_id = ? AND media_type = ? AND request_type = 'quick'\n          AND status IN ('approved', 'available')\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f949e1d5b56e2fdb056a086987098e2f0d7033075d324ea74644cd6a22c29c15"
+}

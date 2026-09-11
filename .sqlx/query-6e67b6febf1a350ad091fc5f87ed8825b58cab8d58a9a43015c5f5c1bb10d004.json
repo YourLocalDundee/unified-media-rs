@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_requests SET status = 'approved', auto_approved = 1, updated_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6e67b6febf1a350ad091fc5f87ed8825b58cab8d58a9a43015c5f5c1bb10d004"
+}

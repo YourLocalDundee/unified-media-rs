@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_requests\n         SET request_method = ?, language = ?, audio_mode = ?, quality_profile_id = ?, updated_at = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "206c0be9201c31d128b653587cd66c7809d597b06f21202071a73fbc33b8b238"
+}

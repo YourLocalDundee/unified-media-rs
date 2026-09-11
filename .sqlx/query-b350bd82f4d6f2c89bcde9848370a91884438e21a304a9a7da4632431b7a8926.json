@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM grab_results WHERE monitored_item_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b350bd82f4d6f2c89bcde9848370a91884438e21a304a9a7da4632431b7a8926"
+}

@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            r.id                    AS \"id!: i64\",\n            r.user_id               AS \"user_id!: String\",\n            r.tmdb_id               AS \"tmdb_id!: i64\",\n            r.media_type            AS \"media_type!: String\",\n            r.title                 AS \"title!: String\",\n            r.year                  AS \"year?: i64\",\n            r.poster_path           AS \"poster_path?: String\",\n            r.overview              AS \"overview?: String\",\n            r.seasons               AS \"seasons?: String\",\n            r.status                AS \"status!: String\",\n            r.created_at            AS \"created_at!: i64\",\n            r.updated_at            AS \"updated_at!: i64\",\n            r.request_type          AS \"request_type?: String\",\n            r.auto_approved         AS \"auto_approved?: i64\",\n            r.auto_delete_at        AS \"auto_delete_at?: i64\",\n            r.available_at          AS \"available_at?: i64\",\n            r.release_date          AS \"release_date?: String\",\n            r.preferred_release     AS \"preferred_release?: String\",\n            r.request_method        AS \"request_method!: String\",\n            r.language              AS \"language!: String\",\n            r.audio_mode            AS \"audio_mode!: String\",\n            r.scope_type            AS \"scope_type?: String\",\n            r.scope_seasons         AS \"scope_seasons?: String\",\n            r.scope_episodes        AS \"scope_episodes?: String\",\n            r.monitor_future        AS \"monitor_future?: i64\",\n            r.scope_label           AS \"scope_label?: String\",\n            r.quality_profile_id    AS \"quality_profile_id?: i64\",\n            u.username              AS \"username!: String\"\n        FROM media_requests r\n        JOIN users u ON r.user_id = u.id\n        WHERE r.user_id = ?1 AND (?2 IS NULL OR r.status = ?2)\n        ORDER BY r.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "user_id!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "tmdb_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_type!: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "year?: i64",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "poster_path?: String",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "overview?: String",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "seasons?: String",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "status!: String",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "request_type?: String",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "auto_approved?: i64",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "auto_delete_at?: i64",
+        "ordinal": 14,
+        "type_info": "Integer"
+      },
+      {
+        "name": "available_at?: i64",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "release_date?: String",
+        "ordinal": 16,
+        "type_info": "Text"
+      },
+      {
+        "name": "preferred_release?: String",
+        "ordinal": 17,
+        "type_info": "Text"
+      },
+      {
+        "name": "request_method!: String",
+        "ordinal": 18,
+        "type_info": "Text"
+      },
+      {
+        "name": "language!: String",
+        "ordinal": 19,
+        "type_info": "Text"
+      },
+      {
+        "name": "audio_mode!: String",
+        "ordinal": 20,
+        "type_info": "Text"
+      },
+      {
+        "name": "scope_type?: String",
+        "ordinal": 21,
+        "type_info": "Text"
+      },
+      {
+        "name": "scope_seasons?: String",
+        "ordinal": 22,
+        "type_info": "Text"
+      },
+      {
+        "name": "scope_episodes?: String",
+        "ordinal": 23,
+        "type_info": "Text"
+      },
+      {
+        "name": "monitor_future?: i64",
+        "ordinal": 24,
+        "type_info": "Integer"
+      },
+      {
+        "name": "scope_label?: String",
+        "ordinal": 25,
+        "type_info": "Text"
+      },
+      {
+        "name": "quality_profile_id?: i64",
+        "ordinal": 26,
+        "type_info": "Integer"
+      },
+      {
+        "name": "username!: String",
+        "ordinal": 27,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "c55c8dea3f0efe7386a851b0f2c8dbb54dbd56ce061a16a8e865233d735698a9"
+}
