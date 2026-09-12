@@ -10,8 +10,10 @@ at 18:19 and the commit came at 20:50 the same evening. Sessions here tend to en
 out of budget rather than at a tidy stopping point, so the doc gets written before the last
 commits rather than after. `git log --oneline`, `git status`, and file mtimes are the truth.
 
-State as of 2026-09-08: `main` is at `3b3414c`, **15 commits ahead of `origin/main`**, working
-tree clean, nothing pushed.
+State as of 2026-09-11: `main` is at `ccbe76d`, **11 commits ahead of `origin/main`**, working
+tree clean, nothing pushed. The requests lane closed that day — all 21 operations — so this file
+and [`RESUME.md`](RESUME.md) were written *after* the work rather than before it for once. Check
+them against `git log` anyway.
 
 ---
 
@@ -149,8 +151,8 @@ curl -s 'http://127.0.0.1:3001/unified/api/media/items?limit=2'
 
 ## What is committed
 
-Steps 0 through 4, plus 6 and 7. The whole workspace: **952 tests, zero failures, 22 ignored**,
-clippy `-D warnings` clean, fmt clean, every file owned by `joe`.
+Steps 0 through 8. The whole workspace: **1083 tests, zero failures, 22 ignored**, clippy
+`-D warnings` clean, fmt clean, every file owned by `joe`.
 
 | Step | Area | Where |
 | --- | --- | --- |
@@ -160,9 +162,11 @@ clippy `-D warnings` clean, fmt clean, every file owned by `joe`.
 | 4 | Watch state | `routes/watch.rs`, `um-db` `{queries,writes}/watch.rs` — same range |
 | 6 | Downloads (qbit proxy) | `routes/qbit.rs` — `94280e7`, `3b3414c` |
 | 7 | Party play | `routes/party.rs` — `6a5cd99`..`fc073a4` |
+| 8 | Requests lane, all 21 ops | `routes/{requests,profiles,grab,jobs,season}.rs` — `ee70a07`..`770fb82` |
 
-Test files: `services/um-api/tests/{auth,media,tmdb,account,watch,party,qbit}_routes.rs`, at 12,
-18, 15, 43, 20, 29 and 24 cases, plus `refusal_ordering.rs` at 3.
+Test files under `services/um-api/tests/`: `auth` 12, `media` 18, `tmdb` 15, `account` 43,
+`watch` 20, `party` 29, `qbit` 24, `requests` 28, `profiles` 18, `grab` 14, `approval` 19,
+`season` 11, plus `refusal_ordering.rs` at 3.
 
 `tests/common/mod.rs` holds what was identical across every suite: the app under test, the user
 and session fixtures, and the request and response plumbing. Fixtures that genuinely differ stay
@@ -260,12 +264,9 @@ Settled. Reopen deliberately if at all.
 ## What is next
 
 7. ~~Party play~~ — done.
-8. **Step 5, requests and grab confirmation — the gap in the middle.** `requests/*`, `grab/*`,
-   `jobs/{id}`, `automation/profiles`, `quality-profiles` (which has an admin-vs-user split inside
-   one file). **Three stub files are already in the tree and wired into the router**:
-   `services/um-api/src/routes/requests.rs` returns an empty `Router`, and
-   `crates/um-db/src/{queries,writes}/requests_api.rs` are comments. Nothing else needs changing to
-   wire real routes up. This is the next thing to build.
+8. ~~Requests and grab confirmation~~ — done, all 21 operations, `ee70a07`..`770fb82`. What it
+   is and the five rules inside it are in [`RESUME.md`](RESUME.md); the pipeline it runs on is
+   `crates/um-grab`.
 9. **Admin** — 75 operations, the long mechanical stretch, all behind the network gate.
 10. **Deep-health and Web Push.** Push is the known-unported piece: it needs VAPID signing and a
     subscription table.
@@ -308,10 +309,37 @@ Settled. Reopen deliberately if at all.
   fails occasionally under the full parallel suite, passes when run alone. It predates all of this
   work. Worth fixing or marking; do not let it eat a debugging session.
 
+### Gotchas found while porting the requests lane
+
+* **A crate must be listed twice in all three Dockerfiles**, not once: in the `COPY` block *and*
+  in the loop that writes a stub `src/lib.rs`. `crates/um-auth` was in the first and not the
+  second from the day it was created, so every service image had been failing to build since —
+  `failed to load manifest for workspace member /build/crates/um-auth`, at the dependency-cache
+  layer. Fixed in `1fd1033` and verified by building all three images to completion. **Build one
+  image after adding a crate**; nothing else catches this.
+* **`(?i-u:…)` cannot hold an unescaped `.`.** The `regex` crate rejects the pattern outright
+  rather than compiling it, because with Unicode mode off a `.` can match invalid UTF-8.
+  `crates/um-rank/src/js.rs` says so at the top and it still cost three failing tests. Use
+  `(?i:…)` when the pattern needs a `.` and its literals are all ASCII — folding is identical
+  there, and the divergence that module warns about needs a non-ASCII literal or an ASCII-class
+  escape.
+* **`clippy::result_large_err` rejects an `axum::Response` in an error position.** `Refusal` is a
+  one-byte enum for exactly this reason. Where there is no small enum to return — a refusal
+  carrying a computed `Retry-After`, say — box it: `Result<T, Box<Response>>`.
+* **An `#[allow(...)]` inserted by line number lands inside the doc comment** and compiles
+  anyway, because doc comments are attributes too. It reads as a broken comment. Put it directly
+  above the `fn`.
+* **A test that asserts a row's status after a fire-and-forget grab is racing it.** The background
+  task releases the claim when it fails, which under the test router it always does, so the row
+  goes back to `wanted` at an unpredictable moment. Assert the response's `pickGrabbed` instead —
+  it is set only when the synchronous claim succeeded, which is the property worth pinning.
+
 ## Open threads worth a look
 
-* **`qbit::admin_refusal` duplicates `RequireAdmin`.** Its right home is beside `RequireAdmin` in
-  `um-auth`, so that it and `account::mutating_session` differ only in which gate they run.
+* **`routes::admin_refusal` still duplicates `RequireAdmin`.** It moved out of `routes/qbit.rs`
+  into `routes/mod.rs` when the profile routes needed it too, which is one module closer to the
+  right home and not the right home: that is beside `RequireAdmin` in `um-auth`, so that it and
+  `account::mutating_session` differ only in which gate they run.
 * **`party::parse_body` and `account::json_body` are not the same function.** `json_body` returns
   untyped `Value` and lets each route apply its own `typeof` guards, which is what makes account
   and watch match the reference on wrong-typed fields; `parse_body` deserializes into a typed
@@ -330,4 +358,13 @@ Settled. Reopen deliberately if at all.
   unit and route tests, but the harness compares a *live* implementation against the contract, and
   pointing it at `um-api` needs the service running with a seeded database. That is the gap
   between "our tests pass" and "it answers what the contract says".
-* **Nothing is pushed.** `main` is 15 commits ahead of `origin/main`.
+* **`um-media`'s `session::tests::the_concurrency_cap_bounds_encoding_not_spawning` is flaky under
+  load.** It failed twice during full-workspace runs on 2026-09-11 and passed every time in
+  isolation and on a clean re-run. It is timing-dependent rather than broken, it predates the
+  requests lane, and it will redden CI at random until someone makes it wait on a condition
+  instead of a duration.
+* **Nothing machine-checks `um-api` against the contract yet**, and the requests lane did not
+  change that. Every group has unit and route tests; none has `um-contract` cases, because the
+  harness compares a *live* service against the YAML and pointing it at `um-api` needs the service
+  up with a seeded database. That gap is now 21 operations wider than it was.
+* **Nothing is pushed.** `main` is 11 commits ahead of `origin/main`.
