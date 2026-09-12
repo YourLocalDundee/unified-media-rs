@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE media_requests\n         SET scope_type = ?, scope_seasons = ?, scope_episodes = ?, scope_label = ?, updated_at = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "f3b67e993bb561ac148155422bafa3bdf55a2ea212007e16b228671c953ea24f"
+}

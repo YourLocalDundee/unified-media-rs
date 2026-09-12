@@ -10,6 +10,7 @@ pub mod profiles;
 pub mod qbit;
 pub mod requests;
 pub mod search;
+pub mod season;
 pub mod tmdb;
 pub mod watch;
 

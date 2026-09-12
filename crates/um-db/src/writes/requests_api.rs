@@ -235,3 +235,34 @@ pub async fn approve_auto(pool: &SqlitePool, id: i64, now: i64) -> Result<()> {
     .await?;
     Ok(())
 }
+
+/// Point an existing request at the scope that was just grabbed.
+///
+/// An admin grabbing a season for a title somebody already requested updates that row rather than
+/// failing on `UNIQUE(user_id, tmdb_id, media_type)`. The scope is replaced rather than merged
+/// with what was there: the row now describes what was actually grabbed, which is the thing the
+/// Requests page is showing.
+pub async fn set_scope(
+    pool: &SqlitePool,
+    id: i64,
+    scope_type: &str,
+    scope_seasons: Option<&str>,
+    scope_episodes: Option<&str>,
+    scope_label: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    sqlx::query!(
+        "UPDATE media_requests
+         SET scope_type = ?, scope_seasons = ?, scope_episodes = ?, scope_label = ?, updated_at = ?
+         WHERE id = ?",
+        scope_type,
+        scope_seasons,
+        scope_episodes,
+        scope_label,
+        now,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}

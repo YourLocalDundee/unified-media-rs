@@ -316,6 +316,84 @@ async fn score_pack_pool(
     })
 }
 
+/// The packs worth grabbing to cover a run of episodes, and which episodes they cover.
+///
+/// Ported from `findCoveringPacks`. The search is the arc search — the same two queries and the
+/// same de-duplication — but what happens to the results is different, and the difference matters:
+///
+/// * **Hard gates are applied first.** A covering pack is committed without anyone confirming it,
+///   so a sample, an oversized release, a dead one or a blocklisted hash must never be chosen.
+///   That is the opposite of [`score_pack_pool`], which keeps gated candidates so the
+///   confirmation modal can offer them behind an override.
+/// * **The pool is not narrowed by title.** `select_covering_packs` reads the range out of each
+///   title itself, so pre-filtering would only hide packs from it.
+///
+/// Returns the chosen packs and the episode numbers they cover between them; the caller fans out
+/// per-episode singles for whatever is left.
+#[allow(clippy::too_many_arguments)]
+pub async fn find_covering_packs(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    title: &str,
+    episodes: &[i64],
+    quality_profile_id: i64,
+    language: &str,
+    audio_mode: &str,
+    tiers: &TierTable,
+) -> anyhow::Result<(Vec<um_rank::ChosenPack<SearchResult>>, Vec<i64>)> {
+    let mut wanted: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    if wanted.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    let results = arc_pack_search(indexer, title, &wanted).await;
+    if results.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    let profile = ProfileContext::load(pool, quality_profile_id).await?;
+    let gates = gate_config(pool, MediaType::Tv).await?;
+    let conditions = parse_conditions(&profile.conditions);
+    let scoring = ProfileScoring {
+        formats: &profile.formats,
+        tiers,
+    };
+    // The blocklist is consulted here, unlike the preview path: nothing confirms these.
+    let blocked = crate::context::blocklist(pool).await?;
+
+    let candidates: Vec<um_rank::PackCandidate<'_, SearchResult>> = results
+        .iter()
+        .filter_map(|result| {
+            let candidate = Candidate {
+                title: &result.title,
+                info_hash: &result.info_hash,
+                size: result.size,
+                seeders: result.seeders,
+            };
+            if !evaluate_gates(&candidate, gates, &blocked).is_empty() {
+                return None;
+            }
+            Some(um_rank::PackCandidate {
+                title: &result.title,
+                seeders: result.seeders,
+                score: auto_pick_score(
+                    &candidate,
+                    &conditions,
+                    scoring,
+                    language,
+                    audio_mode,
+                    Some(MediaType::Tv),
+                ),
+                release: result.clone(),
+            })
+        })
+        .collect();
+
+    Ok(um_rank::select_covering_packs(&wanted, candidates))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

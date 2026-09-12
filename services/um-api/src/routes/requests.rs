@@ -647,7 +647,7 @@ fn current_year(now_ms: i64) -> i64 {
 const ADMIN_DECISION_LIMIT: u32 = 60;
 /// `30` grab triggers every five minutes, per admin. Tighter, because each one costs an external
 /// fan-out across every indexer rather than a row.
-const ADMIN_GRAB_LIMIT: u32 = 30;
+pub(crate) const ADMIN_GRAB_LIMIT: u32 = 30;
 const ADMIN_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// Approve a pending request: queue the item, and grab a pre-picked release if there is one.
@@ -677,7 +677,7 @@ async fn approve(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    let session = match admin_decision(
+    let session = match admin_gate(
         &state,
         &headers,
         session,
@@ -903,7 +903,7 @@ async fn decline(
     session: MaybeSession,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(refusal) = admin_decision(
+    if let Err(refusal) = admin_gate(
         &state,
         &headers,
         session,
@@ -1084,8 +1084,7 @@ async fn regrab(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    if let Err(refusal) = admin_decision(&state, &headers, session, "admin-grab", ADMIN_GRAB_LIMIT)
-    {
+    if let Err(refusal) = admin_gate(&state, &headers, session, "admin-grab", ADMIN_GRAB_LIMIT) {
         return *refusal;
     }
 
@@ -1260,7 +1259,7 @@ async fn re_search(state: &AppState, item: &um_models::MonitoredItem) -> Respons
 /// The refusal is boxed because `clippy::result_large_err` rejects an `axum::Response` in an
 /// error position — the same lint [`Refusal`] is a one-byte enum for. There is no small enum to
 /// return here, since the rate-limited answer carries a `Retry-After` computed per call.
-fn admin_decision(
+pub(crate) fn admin_gate(
     state: &AppState,
     headers: &HeaderMap,
     session: MaybeSession,

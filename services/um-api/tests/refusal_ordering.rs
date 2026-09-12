@@ -36,7 +36,7 @@ use common::*;
 ///   `GET /api/quality-profiles`, `GET /api/quality-profiles/{id}`,
 ///   `GET /api/automation/profiles`, `GET /api/grab/candidates`,
 ///   `GET /api/requests/{id}/grab-results`, `GET /api/requests/{id}/progress`,
-///   `GET /api/jobs/{id}` — reads, same reason.
+///   `GET /api/jobs/{id}`, `GET /api/grab/season/status` — reads, same reason.
 /// * The public account routes (`register`, `forgot-password`, `reset-password`,
 ///   `verify-email`, `resend-verification`, `check-username`, `register-config`) take no session.
 fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
@@ -125,7 +125,12 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ),
         // Grab confirmation — the only route here where a non-admin can reach the download
         // client, so the order it refuses in is worth pinning twice.
-        // The admin queue.
+        // The admin queue, and the direct season grab that bypasses it entirely.
+        (
+            "POST",
+            "/api/grab/season",
+            Some(json!({ "tmdbId": 55, "title": "A Show", "seasonNumber": 2 })),
+        ),
         ("POST", "/api/requests/1/approve", Some(json!({}))),
         ("POST", "/api/requests/1/decline", None),
         ("POST", "/api/requests/1/grab", Some(json!({}))),
