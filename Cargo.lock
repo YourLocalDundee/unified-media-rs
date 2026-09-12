@@ -2866,6 +2866,7 @@ dependencies = [
  "um-clients",
  "um-config",
  "um-db",
+ "um-grab",
  "um-models",
  "um-rank",
  "wiremock",

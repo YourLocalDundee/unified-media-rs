@@ -5,6 +5,7 @@ use um_auth::extract::{AuthContext, HasAuth};
 use um_auth::rate_limit::RateLimiter;
 
 use um_clients::download::DownloadClient;
+use um_clients::indexer::IndexerService;
 use um_clients::tmdb::TmdbClient;
 use um_db::SqlitePool;
 
@@ -25,6 +26,13 @@ pub struct AppState {
     /// request still removes every row, and only the torrents are left in the client. That is the
     /// reference's behaviour when its own client call throws, which it logs and carries on from.
     pub downloads: Option<Arc<dyn DownloadClient>>,
+    /// The indexer fan-out, reached over HTTP rather than duplicated: `um-indexer` owns the
+    /// adapters, the circuit breaker and the rate limits, and this service asks it.
+    ///
+    /// `None` when `UM_INDEXER_URL` is unset, on the same terms as the other two. The grab
+    /// routes are the only thing that needs it, and they answer 503 rather than 500 when it is
+    /// missing — an unconfigured dependency is not a bug in the request.
+    pub indexer: Option<IndexerService>,
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
@@ -39,6 +47,7 @@ impl AppState {
             auth,
             tmdb: None,
             downloads: None,
+            indexer: None,
             rate_limiter: RateLimiter::new(),
         }
     }
@@ -52,6 +61,12 @@ impl AppState {
     /// Attach a download client.
     pub fn with_downloads(mut self, downloads: Option<Arc<dyn DownloadClient>>) -> Self {
         self.downloads = downloads;
+        self
+    }
+
+    /// Attach the indexer service.
+    pub fn with_indexer(mut self, indexer: Option<IndexerService>) -> Self {
+        self.indexer = indexer;
         self
     }
 }

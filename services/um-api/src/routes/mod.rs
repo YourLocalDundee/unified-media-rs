@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod auth;
+pub mod grab;
 pub mod media;
 pub mod party;
 pub mod profiles;

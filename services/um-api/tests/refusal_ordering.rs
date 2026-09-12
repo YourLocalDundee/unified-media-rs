@@ -34,7 +34,7 @@ use common::*;
 /// * `GET /api/qbit/{path}`, `GET /api/auth/history`, `GET /api/auth/profile/sessions`,
 ///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}`,
 ///   `GET /api/quality-profiles`, `GET /api/quality-profiles/{id}`,
-///   `GET /api/automation/profiles` — reads, same reason.
+///   `GET /api/automation/profiles`, `GET /api/grab/candidates` — reads, same reason.
 /// * The public account routes (`register`, `forgot-password`, `reset-password`,
 ///   `verify-email`, `resend-verification`, `check-username`, `register-config`) take no session.
 fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
@@ -120,6 +120,24 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
             "POST",
             "/api/automation/profiles",
             Some(json!({ "name": "Mine" })),
+        ),
+        // Grab confirmation — the only route here where a non-admin can reach the download
+        // client, so the order it refuses in is worth pinning twice.
+        (
+            "POST",
+            "/api/grab/confirm",
+            Some(json!({
+                "itemId": 1,
+                "release": {
+                    "title": "A.Film.1999.1080p",
+                    "infoHash": "abc123",
+                    "magnetUrl": "magnet:?xt=1",
+                    "downloadUrl": "",
+                    "size": 1024,
+                    "seeders": 5,
+                    "indexerName": "Some Indexer",
+                },
+            })),
         ),
     ]
 }

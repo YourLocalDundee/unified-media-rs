@@ -100,10 +100,24 @@ async fn main() -> anyhow::Result<()> {
             }
         };
 
+    // Optional on the same terms. Only the grab routes need it, and they say so plainly rather
+    // than failing as if the request were at fault.
+    let indexer = match std::env::var("UM_INDEXER_URL") {
+        Ok(url) if !url.trim().is_empty() => Some(um_clients::indexer::IndexerService::new(
+            url,
+            reqwest::Client::new(),
+        )),
+        _ => {
+            tracing::warn!("UM_INDEXER_URL is not set; /api/grab/* will report it unavailable");
+            None
+        }
+    };
+
     let state = Arc::new(
         AppState::new(auth)
             .with_tmdb(tmdb)
-            .with_downloads(downloads),
+            .with_downloads(downloads)
+            .with_indexer(indexer),
     );
     let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);

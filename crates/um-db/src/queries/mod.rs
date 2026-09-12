@@ -30,6 +30,7 @@ pub mod account;
 pub mod collections;
 pub mod grab_blocklist;
 pub mod grab_history;
+pub mod grab_results;
 pub mod import_lists;
 pub mod indexers;
 pub mod media;

@@ -31,6 +31,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(routes::qbit::router())
         .merge(routes::requests::router())
         .merge(routes::profiles::router())
+        .merge(routes::grab::router())
         // Session resolution wraps everything, including /health, so there is one place a
         // cookie is read and one place a rotated one is written back.
         .layer(axum::middleware::from_fn_with_state(

@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id                  AS \"id!: i64\",\n            monitored_item_id   AS \"monitored_item_id!: i64\",\n            searched_at         AS \"searched_at!: i64\",\n            candidates          AS \"candidates!: String\",\n            selected_hash       AS \"selected_hash?: String\",\n            total_found         AS \"total_found!: i64\",\n            skip_reason         AS \"skip_reason?: String\"\n        FROM grab_results\n        WHERE monitored_item_id = ?\n        ORDER BY searched_at DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "monitored_item_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "searched_at!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "candidates!: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "selected_hash?: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "total_found!: i64",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "skip_reason?: String",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "9790b9ae32ca81d9ca86e390373528fb374cdd951e19f04d43dc3f48e9c3114c"
+}

@@ -259,3 +259,52 @@ pub async fn by_scope(
     .await?;
     Ok(row)
 }
+
+/// Every monitored item for a title, unranked.
+///
+/// A TV series can have several — a whole-series container plus one row per episode of an arc
+/// grab. Which of them a request is actually about is
+/// [`um_grab::resolve::pick_for_request`]'s job, and it is separate so the ordering can be tested
+/// without a database.
+pub async fn by_tmdb(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<Vec<MonitoredItem>> {
+    let rows = sqlx::query_as!(
+        MonitoredItem,
+        r#"
+        SELECT
+            id                    AS "id!: i64",
+            tmdb_id,
+            tvdb_id,
+            type                  AS "type!: String",
+            title,
+            year,
+            quality_profile_id,
+            root_path,
+            monitored,
+            status,
+            created_at,
+            updated_at,
+            download_completed_at,
+            scope_type,
+            scope_seasons,
+            scope_episodes,
+            monitor_future,
+            language,
+            scope_label,
+            scope_key,
+            audio_mode,
+            last_upgrade_scan_at,
+            alternative_titles
+        FROM monitored_items
+        WHERE tmdb_id = ? AND type = ?
+        "#,
+        tmdb_id,
+        media_type
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
