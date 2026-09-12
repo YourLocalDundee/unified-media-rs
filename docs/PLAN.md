@@ -76,12 +76,18 @@ group.
 `logout` / `me`; the public read surface (`media/items*`, `media/filters`,
 `media/items/{id}/similar`, `search`, all of `tmdb/*`); the account surface (`profile/*`,
 sessions, passwords, `auth/history`); watch state (`media/progress`, `media/resume`); the qbit
-download proxy; party play; and the request surface (`requests`, `requests/{id}`). The workspace
-runs 984 tests, clippy `-D warnings` and fmt clean.
+download proxy; party play; and the whole requests lane — `requests/*`, `grab/*`, `jobs/{id}`,
+`automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
+clippy `-D warnings` and fmt clean.
 
-**Next:** grab confirmation — `grab/*`, `jobs/{id}`, `automation/profiles`, `quality-profiles`,
-and the request routes that drive a grab (`approve`, `decline`, `grab`, `grab-results`,
-`progress`). [`CONTINUE.md`](CONTINUE.md) has how each group actually got here and the traps.
+**Next:** the route groups outside the requests lane — the admin surface, media scan,
+subtitles, deep-health and the rest of what `contracts/openapi.yaml` lists.
+[`CONTINUE.md`](CONTINUE.md) has how each group actually got here and the traps.
+
+The grab pipeline moved to `crates/um-grab` so `um-api` and `um-automation` share one
+implementation of what would be grabbed. That move also closed a real gap: the reference sends a
+TV grab down one of three search shapes and this port had only implemented the general one, so
+season- and arc-scoped requests were being searched as plain titles.
 
 **Auth comes first in this area, not last.** `um-media` serves without checking anything, which is
 fine while nothing outside the compose network reaches it, and is the thing to fix before it ever

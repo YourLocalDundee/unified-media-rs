@@ -75,34 +75,51 @@ Where that area stands:
 * **Downloads and party play — done.** The qbit proxy, and the durable half of watch parties —
   who is in a party and what happens when one of them leaves. The realtime socket the reference
   runs on :3002 is not part of this service.
-* **Requests — done** (`ee70a07`). `/api/requests` and `/api/requests/{id}`: list, read, create,
-  delete. The first group whose behaviour turns on the caller's *role* rather than only on having
-  one. The approval gate is the part worth re-reading before touching it — retention and method
-  are independent, and only quick + auto-pick skips the admin queue. Delete cascades by value to
-  `monitored_items` (there is no foreign key — they share only a `tmdb_id` and a type), guarded so
-  the shared rows go only when it was the last request for the title.
+* **The requests lane — done.** All 21 operations: `requests/*`, `grab/*`, `jobs/{id}`,
+  `automation/profiles` and `quality-profiles`. Five things in it are worth knowing before
+  touching any of them.
 
-  Two supporting changes came with it. `writes::monitored_items::create` now carries the scope,
-  language and audio fields, without which an approved request queues an item that searches the
-  whole series in any language. And `AppState` has an optional download client, on the same terms
-  as TMDB.
+  **The approval gate.** Retention and method are independent, and only quick + auto-pick skips
+  the admin queue. An interactive pick is queued at either retention, because the shortcut that
+  used to grab it immediately also skipped the slot accounting.
 
-* **Next: grab confirmation** — `grab/*`, `jobs/{id}`, `automation/profiles`, `quality-profiles`.
-  Thirteen route files and 17 operations, all of the lane except the four requests routes. The
-  request approve/decline/grab/progress routes belong with them rather than with the CRUD above,
-  because they are what actually drives a grab.
+  **Only a pending request can be approved.** Re-approving an `available` quick request resets
+  its status, which frees it from the auto-delete sweep, and the user's 48-hour slot never comes
+  back. Re-grabbing something already approved is `POST /api/requests/{id}/grab`, which is open
+  to any status on purpose.
 
-  Two things to know before starting. `/api/quality-profiles/[id]` does its auth in a
-  **module-scope helper** above its handlers — the only file in the reference that does — so a
-  per-handler scan reports it as ungated. `contracts/openapi.yaml` already describes that route
-  correctly, including the row-dependent rule (a shared profile needs admin, a user-owned one
-  needs its owner) and the 404 that lands *before* any auth check; `x-auth-level: user` on the
-  PATCH and DELETE is the floor, not the whole rule, so read the description rather than the tag.
-  And every new gated route belongs in `services/um-api/tests/refusal_ordering.rs`; that table is
-  what stops the origin-before-session ordering from being got wrong a seventh time.
+  **`quality-profiles/{id}` checks the row before the caller.** Origin, then a 404 for an unknown
+  id *before any auth check*, then admin for a shared profile or the owner for an owned one. The
+  contract describes this fully; `x-auth-level` on it is the floor, not the rule.
 
-  `tryAutoApprove`'s fire-and-forget TMDB alt-title prefetch is deliberately unported — it is
-  enrichment for a later search, and it belongs with the grab routes that consume it.
+  **`grab/confirm` is the only route here a non-admin can reach the download client through.**
+  Four guards, in order: origin-then-session, 20/hour, ownership of a request for the title, and
+  one-release-per-item. The release is re-scored against a fresh search rather than trusted from
+  the body.
+
+  **A TV grab's search depends on its scope** — see below.
+
+* **The pack searches were missing, and are not any more.** The reference dispatches a TV grab to
+  three search shapes, and this port implemented one until 2026-09-11. An arc (`scope_label` plus
+  `scope_episodes`) runs two queries and keeps releases naming an overlapping range; a
+  single-season scope runs one and keeps releases naming the season but not one episode;
+  everything else takes the general path. The tell was `scope_label`: stored, read, carried
+  through six files, and branched on nowhere.
+
+  The narrowing lives in `um-rank` beside `filter_by_scope`, under the same JavaScript-regex
+  parity rules — three of its assertions need `captures_asserted`, and the bare-number fallback's
+  `(?![0-9a-fA-F])` is load-bearing, because release names carry a CRC32 tail. The pack paths
+  gate less than the general one, which is the reference's shape and is reproduced rather than
+  tightened.
+
+* **`um-grab` is where the pipeline lives now.** The decision, the search, the pack dispatch and
+  the commit, so the grab job and the API's confirmation routes cannot drift. `um-automation`
+  keeps only what is job-shaped: the claim, the retry, the per-item error handling.
+
+**Next: the Leptos frontend** — step 5, and the first thing in the plan that is not server-side.
+`um-api` still has route groups outside this lane (the admin surface, media scan, subtitles,
+deep-health among them); `contracts/openapi.yaml` is the list, and `tools/um-contract` is the
+accept gate per group.
 
 After that: the Leptos frontend, then Tauri for the native apps.
 
@@ -147,7 +164,7 @@ Without credentials the user and admin tiers skip rather than fail, so an anonym
 useful smoke test on its own: 7 pass, 18 skip. Set `UMC_USER_USERNAME` / `UMC_USER_PASSWORD` and
 `UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` to run the rest.
 
-984 tests pass, plus the corpus. Building and running the services is in
+1083 tests pass, plus the corpus. Building and running the services is in
 [`running.md`](running.md); the database is in [`two-databases.md`](two-databases.md).
 
 **Adding a sqlx query needs a database to check it against.** sqlx-cli is not in the image; the
