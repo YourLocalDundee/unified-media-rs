@@ -163,3 +163,40 @@ pub async fn live_for_grabbed_items(pool: &SqlitePool) -> Result<Vec<GrabHistory
     .await?;
     Ok(rows)
 }
+
+/// What was most recently grabbed for a title, across every one of its monitored items.
+///
+/// Keyed on the title rather than one item because a series fans out: the progress a requester
+/// wants is whatever is downloading now, whichever scope row it hangs off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestGrab {
+    pub info_hash: String,
+    pub indexer: String,
+    pub release_title: String,
+}
+
+pub async fn latest_for_title(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<Option<LatestGrab>> {
+    let row = sqlx::query_as!(
+        LatestGrab,
+        r#"
+        SELECT
+            gh.info_hash        AS "info_hash!: String",
+            gh.indexer          AS "indexer!: String",
+            gh.release_title    AS "release_title!: String"
+        FROM grab_history gh
+        JOIN monitored_items mi ON mi.id = gh.item_id
+        WHERE mi.tmdb_id = ? AND mi.type = ?
+        ORDER BY gh.grabbed_at DESC
+        LIMIT 1
+        "#,
+        tmdb_id,
+        media_type
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}

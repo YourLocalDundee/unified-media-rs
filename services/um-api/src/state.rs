@@ -4,7 +4,7 @@ use std::sync::Arc;
 use um_auth::extract::{AuthContext, HasAuth};
 use um_auth::rate_limit::RateLimiter;
 
-use um_clients::download::DownloadClient;
+use um_clients::download::TorrentDetail;
 use um_clients::indexer::IndexerService;
 use um_clients::tmdb::TmdbClient;
 use um_db::SqlitePool;
@@ -25,7 +25,7 @@ pub struct AppState {
     /// do not need it keep working. What a `None` costs is narrow and worth naming — deleting a
     /// request still removes every row, and only the torrents are left in the client. That is the
     /// reference's behaviour when its own client call throws, which it logs and carries on from.
-    pub downloads: Option<Arc<dyn DownloadClient>>,
+    pub downloads: Option<Arc<dyn TorrentDetail>>,
     /// The indexer fan-out, reached over HTTP rather than duplicated: `um-indexer` owns the
     /// adapters, the circuit breaker and the rate limits, and this service asks it.
     ///
@@ -33,6 +33,9 @@ pub struct AppState {
     /// routes are the only thing that needs it, and they answer 503 rather than 500 when it is
     /// missing — an unconfigured dependency is not a bug in the request.
     pub indexer: Option<IndexerService>,
+    /// Background jobs somebody started and is watching. In-process and unpersisted, which is
+    /// what the reference's is — see [`crate::routes::jobs`].
+    pub jobs: crate::routes::jobs::JobRegistry,
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
@@ -48,6 +51,7 @@ impl AppState {
             tmdb: None,
             downloads: None,
             indexer: None,
+            jobs: crate::routes::jobs::JobRegistry::new(),
             rate_limiter: RateLimiter::new(),
         }
     }
@@ -59,7 +63,7 @@ impl AppState {
     }
 
     /// Attach a download client.
-    pub fn with_downloads(mut self, downloads: Option<Arc<dyn DownloadClient>>) -> Self {
+    pub fn with_downloads(mut self, downloads: Option<Arc<dyn TorrentDetail>>) -> Self {
         self.downloads = downloads;
         self
     }

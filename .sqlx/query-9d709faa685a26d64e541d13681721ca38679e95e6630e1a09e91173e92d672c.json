@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            gh.info_hash        AS \"info_hash!: String\",\n            gh.indexer          AS \"indexer!: String\",\n            gh.release_title    AS \"release_title!: String\"\n        FROM grab_history gh\n        JOIN monitored_items mi ON mi.id = gh.item_id\n        WHERE mi.tmdb_id = ? AND mi.type = ?\n        ORDER BY gh.grabbed_at DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "info_hash!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "indexer!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "release_title!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9d709faa685a26d64e541d13681721ca38679e95e6630e1a09e91173e92d672c"
+}

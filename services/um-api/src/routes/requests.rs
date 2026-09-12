@@ -37,19 +37,20 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use um_auth::extract::{MaybeSession, RequireUser};
+use um_auth::extract::{MaybeSession, RequireAdmin, RequireUser};
 use um_auth::middleware::now_ms;
 use um_auth::session::SessionData;
+use um_clients::download::AddTorrentPayload;
 use um_db::queries::requests_api::RequestRecord;
 use um_db::writes::monitored_items::NewItem;
 use um_db::writes::requests_api::NewRequest;
 
 use crate::routes::account::{json_body, mutating_session, Refusal};
-use crate::routes::{error, server_error};
+use crate::routes::{admin_refusal, error, server_error};
 use crate::state::AppState;
 
 /// Concurrent quick-retention slots, per user, per media type.
@@ -70,6 +71,11 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/requests", get(list).post(create))
         .route("/api/requests/{id}", get(detail).delete(remove))
+        .route("/api/requests/{id}/approve", post(approve))
+        .route("/api/requests/{id}/decline", post(decline))
+        .route("/api/requests/{id}/grab", post(regrab))
+        .route("/api/requests/{id}/grab-results", get(grab_results))
+        .route("/api/requests/{id}/progress", get(progress))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -633,6 +639,694 @@ fn json_text(body: &Value, key: &str) -> Option<String> {
 fn current_year(now_ms: i64) -> i64 {
     let days = now_ms / 86_400_000;
     1970 + (days * 400) / 146_097
+}
+
+// ── The admin queue ────────────────────────────────────────────────────────────────────────────
+
+/// `60` approvals or declines every five minutes, per admin — a database write each.
+const ADMIN_DECISION_LIMIT: u32 = 60;
+/// `30` grab triggers every five minutes, per admin. Tighter, because each one costs an external
+/// fan-out across every indexer rather than a row.
+const ADMIN_GRAB_LIMIT: u32 = 30;
+const ADMIN_WINDOW_MS: i64 = 5 * 60 * 1000;
+
+/// Approve a pending request: queue the item, and grab a pre-picked release if there is one.
+///
+/// **Only a pending request can be approved.** Re-approving one that is already approved,
+/// available, declined or expired would re-create the monitored item, reset the status — freeing
+/// an `available` quick request from the auto-delete sweep and leaking the user's slot — and fire a
+/// second grab. Re-grabbing something already approved is what `POST /api/requests/{id}/grab` is
+/// for.
+///
+/// ### Exactly one dispatch
+///
+/// A pre-picked release is grabbed only if this handler can claim the item itself — `wanted` to
+/// `grabbing`, in one statement, **before the response is sent**. That ordering is the whole point.
+/// The claim used to live inside the fire-and-forget grab, which left a real window: the row was
+/// inserted `wanted`, the response returned, and the five-minute grab tick could pick it up and
+/// auto-pick its own release while the preferred grab was still starting. Claiming here means the
+/// row is never visible to the tick as `wanted` after approval.
+///
+/// A claim that fails means another path already owns this grab, so this one stands down rather
+/// than adding a second torrent — and says so with `pickGrabbed: false` rather than leaving a
+/// silently un-grabbed pick to be discovered later.
+async fn approve(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let session = match admin_decision(
+        &state,
+        &headers,
+        session,
+        "admin-approve",
+        ADMIN_DECISION_LIMIT,
+    ) {
+        Ok(session) => session,
+        Err(refusal) => return *refusal,
+    };
+    let _ = &session;
+
+    let Some(id) = request_id(&id) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid id");
+    };
+    // An unreadable body is an empty one here, not a 400: the reference's `.catch(() => ({}))`,
+    // and every field it might carry is optional.
+    let body = json_body(&body).unwrap_or_else(|| json!({}));
+
+    let request = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
+        Ok(Some(request)) => request,
+        Ok(None) => return not_found(),
+        Err(err) => return server_error("reading a request", err),
+    };
+
+    if request.status != "pending" {
+        return error(
+            StatusCode::CONFLICT,
+            &format!(
+                "Request is already {}; only pending requests can be approved.",
+                request.status
+            ),
+        );
+    }
+
+    let now = now_ms();
+    let scope_key = scope_key_for(&request);
+    let item = um_db::writes::monitored_items::create(
+        &state.pool,
+        &NewItem {
+            media_type: &request.media_type,
+            title: &request.title,
+            tmdb_id: Some(request.tmdb_id),
+            year: request.year,
+            quality_profile_id: request
+                .quality_profile_id
+                .filter(|id| *id > 0)
+                .unwrap_or(DEFAULT_QUALITY_PROFILE),
+            scope_type: request.scope_type.as_deref().unwrap_or("full"),
+            scope_key: &scope_key,
+            scope_seasons: request.scope_seasons.as_deref(),
+            scope_episodes: request.scope_episodes.as_deref(),
+            monitor_future: request.monitor_future.unwrap_or(0) != 0,
+            language: &request.language,
+            audio_mode: &request.audio_mode,
+        },
+        now,
+    )
+    .await;
+    let item_id = match item {
+        Ok(created) => created.id(),
+        Err(err) => return server_error("queueing an approved request", err),
+    };
+
+    if let Err(err) =
+        um_db::writes::media_requests::set_status(&state.pool, id, "approved", now).await
+    {
+        return server_error("approving a request", err);
+    }
+    // A quick request approved by hand needs the flag as well as the status, or its slot leaks.
+    if request.request_type.as_deref() == Some("quick") {
+        if let Err(err) = um_db::writes::media_requests::mark_auto_approved(&state.pool, id).await {
+            return server_error("flagging an auto-approved request", err);
+        }
+    }
+
+    // The admin's own override wins over whatever the user picked; `ignorePreferred` drops both.
+    let preferred = request
+        .preferred_release
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let ignore_preferred = body.get("ignorePreferred").and_then(Value::as_bool) == Some(true);
+    let pick = body
+        .get("overrideRelease")
+        .filter(|value| !value.is_null())
+        .cloned()
+        .or_else(|| {
+            if ignore_preferred {
+                None
+            } else {
+                preferred.clone()
+            }
+        });
+
+    let mut extra = serde_json::Map::new();
+    extra.insert(
+        "preferredRelease".to_string(),
+        preferred.clone().unwrap_or(Value::Null),
+    );
+
+    match pick {
+        Some(pick) => {
+            // The claim decides whether this response owns the grab. Nothing is dispatched if it
+            // does not.
+            let claimed =
+                match um_db::writes::monitored_items::claim_for_grab(&state.pool, item_id, now)
+                    .await
+                {
+                    Ok(claimed) => claimed,
+                    Err(err) => return server_error("claiming an item for a preferred grab", err),
+                };
+            if claimed {
+                dispatch_preferred_grab(state.clone(), item_id, request.media_type.clone(), pick);
+            } else {
+                tracing::info!(
+                    request_id = id,
+                    item_id,
+                    "preferred grab skipped; the item is not claimable"
+                );
+            }
+            extra.insert("pickGrabbed".to_string(), json!(claimed));
+        }
+        // No confirmed pick, so nothing is searched or grabbed here — the client opens the
+        // confirmation modal against this item instead.
+        None => {
+            extra.insert("itemId".to_string(), json!(item_id));
+        }
+    }
+
+    reread_with(&state, id, extra).await
+}
+
+/// Grab a pre-picked release in the background, releasing the claim if it fails.
+///
+/// Fire-and-forget, as the reference is: the admin's answer does not wait on the download client,
+/// and a failure is not their problem to see. Releasing the claim back to `wanted` is what lets the
+/// five-minute tick retry — scoped to this item by id, because the earlier `tmdb_id + type` form
+/// could release a different scope's row.
+fn dispatch_preferred_grab(state: Arc<AppState>, item_id: i64, media_type: String, pick: Value) {
+    tokio::spawn(async move {
+        let now = now_ms();
+        let result = place_preferred(&state, item_id, &media_type, &pick, now).await;
+        if let Err(err) = result {
+            tracing::warn!(item_id, error = %err, "preferred grab failed; the tick will retry");
+            if let Err(err) =
+                um_db::writes::monitored_items::release_grab_claim(&state.pool, item_id, now).await
+            {
+                tracing::warn!(item_id, error = %err, "could not release a grab claim");
+            }
+        }
+    });
+}
+
+async fn place_preferred(
+    state: &AppState,
+    item_id: i64,
+    media_type: &str,
+    pick: &Value,
+    now: i64,
+) -> anyhow::Result<()> {
+    let field = |key: &str| {
+        pick.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let magnet_url = field("magnetUrl");
+    let download_url = field("downloadUrl");
+    let url = if magnet_url.is_empty() {
+        download_url.clone()
+    } else {
+        magnet_url.clone()
+    };
+    if url.is_empty() {
+        anyhow::bail!("the picked release carries no usable URL");
+    }
+
+    let client = state
+        .downloads
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("no download client is configured"))?;
+    client
+        .add_torrent(&AddTorrentPayload {
+            urls: Some(url),
+            category: Some(media_type.to_string()),
+            ..AddTorrentPayload::default()
+        })
+        .await?;
+
+    let info_hash = field("infoHash");
+    let release_title = field("releaseTitle");
+    let indexer_name = field("indexerName");
+    um_db::writes::grab_history::record(
+        &state.pool,
+        item_id,
+        &indexer_name,
+        &release_title,
+        &info_hash,
+        now,
+    )
+    .await?;
+    um_db::writes::monitored_items::set_status(&state.pool, item_id, "grabbed", now).await?;
+
+    // Recorded as a one-candidate search, so the admin history shows what was taken even though
+    // nothing was searched for.
+    let candidates = json!([{ "result": pick, "score": 0, "selected": true }]).to_string();
+    um_db::writes::grab_results::record(
+        &state.pool,
+        item_id,
+        now,
+        &candidates,
+        Some(info_hash.as_str()).filter(|hash| !hash.is_empty()),
+        1,
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Decline a request.
+async fn decline(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(refusal) = admin_decision(
+        &state,
+        &headers,
+        session,
+        "admin-decline",
+        ADMIN_DECISION_LIMIT,
+    ) {
+        return *refusal;
+    }
+
+    let Some(id) = request_id(&id) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid id");
+    };
+
+    match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(err) => return server_error("reading a request", err),
+    }
+
+    // Any status may be declined — the reference has no guard here, and an admin declining
+    // something already available is them deciding, not a mistake to catch.
+    if let Err(err) =
+        um_db::writes::media_requests::set_status(&state.pool, id, "declined", now_ms()).await
+    {
+        return server_error("declining a request", err);
+    }
+
+    reread_with(&state, id, serde_json::Map::new()).await
+}
+
+/// What the last search found for this request's item.
+async fn grab_results(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(id) = request_id(&id) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid id");
+    };
+
+    let request = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
+        Ok(Some(request)) => request,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("reading a request", err),
+    };
+
+    // Resolved exactly as the re-search route resolves it, so an admin looking at candidates and
+    // an admin re-searching are looking at the same item.
+    let item = match um_db::queries::monitored_items::by_tmdb(
+        &state.pool,
+        request.tmdb_id,
+        &request.media_type,
+    )
+    .await
+    {
+        Ok(items) => um_grab::pick_for_request(items),
+        Err(err) => return server_error("resolving a monitored item", err),
+    };
+
+    let Some(item) = item else {
+        return Json(json!({ "results": null, "message": "No grab attempted yet" }))
+            .into_response();
+    };
+
+    match um_db::queries::grab_results::latest(&state.pool, item.id).await {
+        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Err(err) => server_error("reading the last search", err),
+    }
+}
+
+/// How the download for this request is going.
+///
+/// Owner-or-admin, and a request belonging to somebody else is the same 404 a missing one gets —
+/// the rule the whole group follows.
+async fn progress(
+    State(state): State<Arc<AppState>>,
+    RequireUser(session): RequireUser,
+    Path(id): Path<String>,
+) -> Response {
+    if session.force_pw_change {
+        return Refusal::PasswordChange.into_response();
+    }
+    let Some(id) = request_id(&id) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid id");
+    };
+
+    let request = match visible_request(&state, &session, id).await {
+        Ok(Ok(request)) => request,
+        Ok(Err(_)) => return error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("reading a request", err),
+    };
+
+    let grab = match um_db::queries::grab_history::latest_for_title(
+        &state.pool,
+        request.tmdb_id,
+        &request.media_type,
+    )
+    .await
+    {
+        Ok(grab) => grab,
+        Err(err) => return server_error("reading the grab history", err),
+    };
+
+    let Some(grab) = grab.filter(|grab| !grab.info_hash.is_empty()) else {
+        return Json(json!({
+            "grabbed": false, "hash": null, "progress": null, "state": null,
+            "dlspeed": null, "eta": null, "indexer": null, "releaseTitle": null,
+        }))
+        .into_response();
+    };
+
+    // Grabbed, but nothing known about it yet. The two cases below both land here: the client is
+    // unreachable, and the client no longer holds the hash. They differ only in `state`, and the
+    // difference matters to the UI — "searching" versus "already imported".
+    let grabbed = |state_value: Value| {
+        Json(json!({
+            "grabbed": true,
+            "hash": grab.info_hash,
+            "progress": null,
+            "state": state_value,
+            "dlspeed": null,
+            "eta": null,
+            "indexer": grab.indexer,
+            "releaseTitle": grab.release_title,
+        }))
+        .into_response()
+    };
+
+    let Some(client) = state.downloads.as_ref() else {
+        return grabbed(Value::Null);
+    };
+    let torrents = match client.detailed_torrents().await {
+        Ok(torrents) => torrents,
+        // Unreachable: grabbed with nothing known, so the UI shows "grabbed / searching" rather
+        // than pretending the download does not exist.
+        Err(err) => {
+            tracing::warn!(error = %err, "could not read torrents for a progress report");
+            return grabbed(Value::Null);
+        }
+    };
+
+    let found = torrents
+        .into_iter()
+        .find(|torrent| torrent.hash.eq_ignore_ascii_case(&grab.info_hash));
+    let Some(torrent) = found else {
+        // The client has forgotten it, which for a finished download means it was imported and
+        // removed. A synthetic state, because the client has none to report.
+        return grabbed(json!("imported"));
+    };
+
+    Json(json!({
+        "grabbed": true,
+        "hash": torrent.hash,
+        "progress": torrent.progress,
+        "state": torrent.state,
+        "dlspeed": torrent.dlspeed,
+        // The client's unknown-ETA sentinel means "no idea", which is a null rather than a number
+        // a hundred days out.
+        "eta": if torrent.eta == UNKNOWN_ETA { Value::Null } else { json!(torrent.eta) },
+        "indexer": grab.indexer,
+        "releaseTitle": grab.release_title,
+    }))
+    .into_response()
+}
+
+/// qBittorrent's "I do not know" ETA, in seconds — a hundred days.
+const UNKNOWN_ETA: i64 = 8_640_000;
+
+/// Re-search, or place a release an admin named outright.
+///
+/// Admin-gated whatever the request's status, deliberately: a request that reads `available`
+/// because an arc never actually grabbed still needs a way to be retried, and an `approved`-only
+/// guard left that action dead.
+async fn regrab(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Err(refusal) = admin_decision(&state, &headers, session, "admin-grab", ADMIN_GRAB_LIMIT)
+    {
+        return *refusal;
+    }
+
+    let Some(id) = request_id(&id) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid id");
+    };
+    let body = json_body(&body).unwrap_or_else(|| json!({}));
+
+    let request = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
+        Ok(Some(request)) => request,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("reading a request", err),
+    };
+
+    let item = match um_db::queries::monitored_items::by_tmdb(
+        &state.pool,
+        request.tmdb_id,
+        &request.media_type,
+    )
+    .await
+    {
+        Ok(items) => um_grab::pick_for_request(items),
+        Err(err) => return server_error("resolving a monitored item", err),
+    };
+    let Some(item) = item else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "No monitored item found for this request",
+        );
+    };
+
+    match body.get("magnetUrl").and_then(Value::as_str) {
+        Some(raw) => place_override(&state, &item, &body, raw).await,
+        None => re_search(&state, &item).await,
+    }
+}
+
+/// Hand the download client a URL an admin supplied.
+///
+/// **The URL is validated even though this route is admin-gated.** An unchecked `urls` value lets
+/// any scheme reach the download client, and the client will act on schemes that are not torrents
+/// at all. Only a magnet link or an http(s) URL is accepted.
+async fn place_override(
+    state: &AppState,
+    item: &um_models::MonitoredItem,
+    body: &Value,
+    raw_url: &str,
+) -> Response {
+    let url = raw_url.trim();
+    let lowered = url.to_ascii_lowercase();
+    if !(lowered.starts_with("magnet:?")
+        || lowered.starts_with("http://")
+        || lowered.starts_with("https://"))
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Override URL must be a magnet link or http(s) URL",
+        );
+    }
+
+    let Some(client) = state.downloads.as_ref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No download client is configured",
+        );
+    };
+    if let Err(err) = client
+        .add_torrent(&AddTorrentPayload {
+            urls: Some(url.to_string()),
+            category: Some(item.r#type.clone()),
+            ..AddTorrentPayload::default()
+        })
+        .await
+    {
+        return server_error("adding an override torrent", err);
+    }
+
+    let now = now_ms();
+    let text = |key: &str, fallback: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
+    };
+    if let Err(err) = um_db::writes::grab_history::record(
+        &state.pool,
+        item.id,
+        &text("indexerName", "manual"),
+        &text("title", "manual override"),
+        &text("infoHash", ""),
+        now,
+    )
+    .await
+    {
+        return server_error("recording an override grab", err);
+    }
+    if let Err(err) =
+        um_db::writes::monitored_items::set_status(&state.pool, item.id, "grabbed", now).await
+    {
+        return server_error("marking an item grabbed", err);
+    }
+
+    Json(json!({ "status": "grabbed" })).into_response()
+}
+
+/// Search again and take the winner, bypassing the `wanted` claim.
+///
+/// The claim is skipped on purpose: this is an explicit admin re-search of an item that is already
+/// `approved` or `grabbed` rather than `wanted`, so the claim the tick relies on would refuse it.
+async fn re_search(state: &AppState, item: &um_models::MonitoredItem) -> Response {
+    let Some(indexer) = state.indexer.as_ref() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "No indexer is configured");
+    };
+
+    let now = now_ms();
+    let shared = match um_grab::shared_inputs(&state.pool).await {
+        Ok(shared) => shared,
+        Err(err) => return server_error("loading the grab inputs", err),
+    };
+    let searched = match um_grab::search_candidates_for_item(
+        &state.pool,
+        indexer,
+        item,
+        &shared.tiers,
+        &shared.blocked,
+        &shared.capped,
+        now,
+    )
+    .await
+    {
+        Ok(searched) => searched,
+        Err(err) => return server_error("searching for a release", err),
+    };
+
+    let winner = searched.decision.best.map(|index| &searched.results[index]);
+    if let Err(err) = um_grab::record_results(
+        &state.pool,
+        item.id,
+        &searched.results,
+        &searched.decision.scored,
+        winner,
+        searched.decision.skip_reason,
+        now,
+    )
+    .await
+    {
+        return server_error("recording a re-search", err);
+    }
+
+    let Some(release) = winner else {
+        return Json(json!({ "status": "not_found" })).into_response();
+    };
+
+    let Some(client) = state.downloads.as_ref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No download client is configured",
+        );
+    };
+    if let Err(err) = um_grab::commit(&state.pool, client.as_ref(), item, release, now).await {
+        return server_error("grabbing a release", err);
+    }
+    Json(json!({ "status": "grabbed" })).into_response()
+}
+
+/// `verifyOrigin()`, `requireAdmin()`, then the acting admin's rate limit.
+///
+/// The limit is keyed on **who is acting, not where from**: an admin behind a shared address must
+/// not be throttled by a colleague's work, and an admin is trusted enough that the ceiling is a
+/// runaway-script guard rather than an abuse one.
+/// The refusal is boxed because `clippy::result_large_err` rejects an `axum::Response` in an
+/// error position — the same lint [`Refusal`] is a one-byte enum for. There is no small enum to
+/// return here, since the rate-limited answer carries a `Retry-After` computed per call.
+fn admin_decision(
+    state: &AppState,
+    headers: &HeaderMap,
+    session: MaybeSession,
+    bucket: &str,
+    limit: u32,
+) -> Result<SessionData, Box<Response>> {
+    // The session is read before the gate so the key can name the admin; `admin_refusal` consumes
+    // it, so it is cloned out first.
+    let identity = session.0.clone();
+    if let Some(refusal) = admin_refusal(state, headers, session) {
+        return Err(Box::new(refusal.into_response()));
+    }
+    let session = identity.expect("admin_refusal accepted a request with no session");
+
+    let decision = state.rate_limiter.check(
+        &format!("{bucket}:{}", session.user_id),
+        limit,
+        ADMIN_WINDOW_MS,
+        now_ms(),
+    );
+    if !decision.allowed {
+        return Err(Box::new(
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(
+                    "retry-after",
+                    (decision.retry_after_ms / 1000).max(1).to_string(),
+                )],
+                Json(json!({ "error": "Too many requests" })),
+            )
+                .into_response(),
+        ));
+    }
+    Ok(session)
+}
+
+/// The request as it now stands, with whatever the handler wants to say alongside it.
+async fn reread_with(state: &AppState, id: i64, extra: serde_json::Map<String, Value>) -> Response {
+    let row = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found(),
+        Err(err) => return server_error("re-reading a request", err),
+    };
+    let Ok(Value::Object(mut body)) = serde_json::to_value(&row) else {
+        return server_error("rendering a request", "not an object");
+    };
+    body.extend(extra);
+    Json(Value::Object(body)).into_response()
+}
+
+/// The scope key an approved request's item is keyed by.
+fn scope_key_for(request: &um_db::queries::requests_api::RequestRecord) -> String {
+    let seasons: Option<Value> = request
+        .scope_seasons
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok());
+    let episodes: Option<Value> = request
+        .scope_episodes
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok());
+    um_rank::compute_scope_key(
+        &request.media_type,
+        request.scope_type.as_deref(),
+        seasons.as_ref(),
+        episodes.as_ref(),
+    )
 }
 
 #[cfg(test)]

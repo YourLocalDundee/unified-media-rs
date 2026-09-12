@@ -69,6 +69,8 @@ fn finished(hash: &str, save_path: &str) -> DetailedTorrent {
         name: "Arrival".to_string(),
         state: "uploading".to_string(),
         added_on: (NOW_MS - 6 * HOUR_MS) / 1000,
+        dlspeed: 0,
+        eta: 0,
         num_seeds: 5,
         num_leechs: 1,
         num_complete: 20,

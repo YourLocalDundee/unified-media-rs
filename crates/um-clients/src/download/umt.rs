@@ -120,6 +120,8 @@ fn detailed_torrent(raw: RawTorrent) -> DetailedTorrent {
         num_leechs: raw.num_leechs.unwrap_or(0),
         num_complete: raw.num_complete.unwrap_or(0),
         progress: raw.progress.unwrap_or(0.0),
+        dlspeed: raw.dlspeed.unwrap_or(0),
+        eta: raw.eta.unwrap_or(0),
         size: raw.size.unwrap_or(0),
         save_path: raw.save_path.unwrap_or_default(),
         content_path: raw.content_path.unwrap_or_default(),

@@ -62,6 +62,11 @@ pub struct DetailedTorrent {
     pub num_complete: i64,
     /// 0.0 to 1.0.
     pub progress: f64,
+    /// Bytes per second.
+    pub dlspeed: i64,
+    /// Seconds. The client's own value, including its 8640000 unknown-ETA sentinel — callers that
+    /// show this to someone normalise it, because what "unknown" should look like is theirs.
+    pub eta: i64,
     pub size: i64,
     /// Where the client is storing this torrent.
     pub save_path: String,

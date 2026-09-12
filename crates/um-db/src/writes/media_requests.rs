@@ -73,3 +73,36 @@ pub async fn mark_available_now(
     .await?;
     Ok(result.rows_affected())
 }
+
+/// Move a request to a new status.
+///
+/// The API's counterpart to the automation's guarded transitions above. Unguarded on purpose: an
+/// admin approving or declining is deciding, not racing, and the routes check the current status
+/// themselves where it matters.
+pub async fn set_status(pool: &SqlitePool, id: i64, status: &str, now: i64) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE media_requests SET status = ?, updated_at = ? WHERE id = ?",
+        status,
+        now,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Flag a request as auto-approved without touching its status.
+///
+/// A quick request approved by an admin needs this too, and the reason is a slot leak: the
+/// availability sweep sets `auto_delete_at` from `request_type = 'quick'`, while the auto-delete
+/// job keys on `auto_approved = 1`. Without the flag the 48-hour timer is set, the file is never
+/// deleted, and the user's quick slot is never given back.
+pub async fn mark_auto_approved(pool: &SqlitePool, id: i64) -> Result<()> {
+    sqlx::query!(
+        "UPDATE media_requests SET auto_approved = 1 WHERE id = ?",
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
