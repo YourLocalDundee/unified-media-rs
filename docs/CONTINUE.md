@@ -10,10 +10,13 @@ at 18:19 and the commit came at 20:50 the same evening. Sessions here tend to en
 out of budget rather than at a tidy stopping point, so the doc gets written before the last
 commits rather than after. `git log --oneline`, `git status`, and file mtimes are the truth.
 
-State as of 2026-09-11: `main` is at `ccbe76d`, **11 commits ahead of `origin/main`**, working
-tree clean, nothing pushed. The requests lane closed that day — all 21 operations — so this file
-and [`RESUME.md`](RESUME.md) were written *after* the work rather than before it for once. Check
-them against `git log` anyway.
+State as of 2026-09-11: the requests lane closed that day — all 21 operations — and `main` is
+some way ahead of `origin/main` with nothing pushed. `git log --oneline origin/main..HEAD` is the
+count; a number written here is wrong the moment the commit carrying it lands, which is half of
+why this file drifts.
+
+This file and [`RESUME.md`](RESUME.md) were written *after* the work that session rather than
+before it, for once. Check them against `git log` anyway.
 
 ---
 
