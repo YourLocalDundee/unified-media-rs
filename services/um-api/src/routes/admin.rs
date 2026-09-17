@@ -2,7 +2,7 @@
 //! the headline stats, the monitoring roster, the activity and audit feeds, and the two CSV
 //! exports.
 //!
-//! Fourteen operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
+//! Seventeen operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
 //! the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the
@@ -89,6 +89,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/admin/activity/export", get(activity_export))
         .route("/api/admin/audit", get(audit_feed))
         .route("/api/admin/audit/export", get(audit_export))
+        .route("/api/admin/settings", get(settings).put(put_settings))
+        .route("/api/admin/sessions/revoke-all", post(revoke_all_sessions))
 }
 
 #[derive(Debug, Deserialize)]
@@ -938,6 +940,146 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+// ── settings, and the panic button ─────────────────────────────────────────────────────────────
+
+/// The keys `PUT /api/admin/settings` will store.
+///
+/// An allowlist rather than a free-form table, so a typo is a 400 naming the key rather than a row
+/// nothing ever reads. The list is the reference's `KNOWN_SETTING_KEYS`, and every entry has a
+/// consumer: the gates and the reaper in `um-automation`, the notification channels, and the
+/// Trakt client id the import lists need.
+const KNOWN_SETTING_KEYS: [&str; 11] = [
+    "auto_approve",
+    "gate_min_seeders",
+    "gate_max_size_movie_gb",
+    "gate_max_size_tv_gb",
+    "reaper_metadata_minutes",
+    "reaper_stall_minutes",
+    "reaper_max_grab_attempts",
+    "notify_on_available",
+    "notify_discord_webhook",
+    "notify_ntfy_url",
+    "trakt_client_id",
+];
+
+/// `GET /api/admin/settings` — every stored setting, as text.
+async fn settings(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    match um_db::queries::settings::all(&state.pool).await {
+        Ok(settings) => Json(settings_object(settings)).into_response(),
+        Err(err) => server_error("reading app settings", err),
+    }
+}
+
+/// `PUT /api/admin/settings` — store what was sent, and answer with the whole table.
+///
+/// Two behaviours worth naming, both the reference's:
+///
+/// * **An unknown key fails the whole request**, naming every key it did not recognise, rather
+///   than being dropped quietly. A settings page that silently discarded a typo would leave an
+///   admin believing they had turned something on.
+/// * **A known key whose value is not a string is skipped, and the request still succeeds.** The
+///   column is text, and the reference's `typeof value === 'string'` guard drops anything else
+///   after the allowlist has already passed it. So `{"auto_approve": true}` is a 200 that changed
+///   nothing — surprising, reproduced, and the reason the response is the stored state rather
+///   than an echo of the request.
+async fn put_settings(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    body: Bytes,
+) -> Response {
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+
+    let Some(body) = json_body(&body) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+    // A body that is not an object has no entries to take. The reference reaches
+    // `Object.entries()` with it, which yields index keys for an array or a string — every one of
+    // them unknown — and throws on null. Both end in a refusal; this one is a 400 rather than a
+    // 500 for the null case, which is the same departure as the other NaN-shaped ones.
+    let Some(entries) = body.as_object() else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+
+    let unknown: Vec<&str> = entries
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !KNOWN_SETTING_KEYS.contains(key))
+        .collect();
+    if !unknown.is_empty() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            &format!("Unknown setting key(s): {}", unknown.join(", ")),
+        );
+    }
+
+    for (key, value) in entries {
+        if let Some(value) = value.as_str() {
+            if let Err(err) = um_db::writes::settings::set(&state.pool, key, value).await {
+                return server_error("storing an app setting", err);
+            }
+        }
+    }
+
+    match um_db::queries::settings::all(&state.pool).await {
+        Ok(settings) => Json(settings_object(settings)).into_response(),
+        Err(err) => server_error("reading app settings back", err),
+    }
+}
+
+/// Key-value pairs as the `{ "key": "value" }` object both settings routes answer with.
+fn settings_object(settings: Vec<(String, String)>) -> Value {
+    Value::Object(
+        settings
+            .into_iter()
+            .map(|(key, value)| (key, Value::String(value)))
+            .collect(),
+    )
+}
+
+/// `POST /api/admin/sessions/revoke-all` — sign everybody out except the admin doing it.
+///
+/// Keeping the caller's own session is the whole point. A mass revoke is reached for after a
+/// suspected compromise or a bulk password reset, and one that also signed the admin out would
+/// leave nobody able to act on what happens next.
+async fn revoke_all_sessions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+) -> Response {
+    let acting = session.0.clone();
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let acting = acting.expect("admin_refusal accepted a request with no session");
+
+    let revoked =
+        match um_db::writes::admin::revoke_all_sessions_except(&state.pool, &acting.session_id)
+            .await
+        {
+            Ok(revoked) => revoked,
+            Err(err) => return server_error("revoking every session", err),
+        };
+
+    audit(
+        &state,
+        "admin_revoke_all_sessions",
+        json!({ "revoked": revoked }),
+        Some(&acting.user_id),
+        Some(&acting.username),
+        None,
+        now_ms(),
+    )
+    .await;
+
+    Json(json!({ "ok": true, "revoked": revoked })).into_response()
 }
 
 #[cfg(test)]

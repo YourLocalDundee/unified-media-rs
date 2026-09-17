@@ -80,7 +80,7 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-The **admin surface** is the group outside that lane, and 14 of its 26 operations are served:
+The **admin surface** is the group outside that lane, and 17 of its 26 operations are served:
 all eight of `/api/admin/users` — the per-user detail page, the handover-credential flow that
 replaced invite codes, and the three protections that keep an admin from locking themselves or the
 deployment out — and the six dashboard reads: stats, the monitoring roster, the activity and audit
@@ -93,17 +93,24 @@ doubles the quote properly. Both neutralise formula injection first — a cell b
 `-`, `@`, tab or CR is executed by Excel and Sheets, and a display name somebody chose is in that
 file — and the neutralisation runs *before* the quoting, because quoting does not disarm a formula.
 
-**Next in the group:** `admin/settings` (GET and PUT, against the reference's
-`KNOWN_SETTING_KEYS` allowlist), `sessions/revoke-all`, collections CRUD and sync,
-`indexers/compare`, `notify/test`, `admin/media/{id}`, and `server-status`. The last four each
-need something outside the database — the indexer fan-out, a notification channel, the purge path,
-and process introspection — so they are the ones to cost before starting rather than during.
-`server-status` in particular reports `app.nodeVersion`, which this port has to answer for a
-runtime that is not Node.
+Settings (GET and PUT, against the reference's `KNOWN_SETTING_KEYS` allowlist) and
+`sessions/revoke-all` are served too, which is the end of what this group can do from the database
+alone. The settings allowlist has one behaviour worth knowing before touching it: an **unknown key
+fails the whole request** and names itself, while a **known key carrying a non-string value is
+skipped and the request still succeeds** — the reference's `typeof` guard drops it after the
+allowlist has already passed it, so `{"auto_approve": true}` is a 200 that changed nothing. Both
+are reproduced and both are pinned.
+
+**Next in the group, and all of it needs something outside the database:** collections CRUD and
+their sync (TMDB), `indexers/compare` (the indexer fan-out), `notify/test` (a real Discord or ntfy
+webhook), `admin/media/{id}` (the purge path — disk, download client and rows), and
+`server-status` (process introspection plus a live call to the download client). Cost these before
+starting rather than during. `server-status` in particular reports `app.nodeVersion`, which this
+port has to answer for a runtime that is not Node — a decision rather than a port.
 
 Then media scan, subtitles, the indexer and subtitle CRUD groups, push and deep-health.
 
-**75 of the contract's 141 operations are served** as of the admin dashboard. Do not trust that
+**78 of the contract's 141 operations are served** as of the settings routes. Do not trust that
 number: it is wrong the moment the next group lands. It is measured by diffing the `paths` of
 `contracts/openapi.yaml` against the `.route(` calls in `services/um-api/src/routes/*.rs`,
 normalising `/api` and `{param}` away — a dozen lines of Python, and worth rewriting rather than

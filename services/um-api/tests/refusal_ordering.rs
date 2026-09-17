@@ -174,6 +174,12 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ("POST", "/api/admin/users/u1/activate", None),
         ("POST", "/api/admin/users/u1/suspend", None),
         ("POST", "/api/admin/users/u1/reset-password", None),
+        (
+            "PUT",
+            "/api/admin/settings",
+            Some(json!({ "auto_approve": "1" })),
+        ),
+        ("POST", "/api/admin/sessions/revoke-all", None),
     ]
 }
 

@@ -58,6 +58,22 @@ fn js_parse_int(raw: &str) -> Option<i64> {
     digits[..end].parse::<i64>().ok().map(|n| sign * n)
 }
 
+/// Every stored setting, for the admin settings page.
+///
+/// Returns whatever the table holds rather than only the allowlisted keys, as the reference's
+/// `getSettings()` does — a key written before it left the allowlist is still visible to the page
+/// that has to clear it.
+///
+/// Ordered by key where the reference leaves SQLite's row order. Nothing depends on the order and
+/// a stable one is worth more than reproducing an accident.
+pub async fn all(pool: &SqlitePool) -> Result<Vec<(String, String)>> {
+    let rows =
+        sqlx::query!(r#"SELECT key AS "key!: String", value FROM app_settings ORDER BY key"#)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|row| (row.key, row.value)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::js_parse_int;

@@ -22,4 +22,5 @@ pub mod quality;
 pub mod release_seen;
 pub mod requests_api;
 pub mod sessions;
+pub mod settings;
 pub mod watch;
