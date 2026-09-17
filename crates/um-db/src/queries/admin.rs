@@ -385,3 +385,332 @@ pub async fn email_taken(pool: &SqlitePool, email: &str) -> Result<bool> {
         .await?;
     Ok(row.is_some())
 }
+
+// ── the dashboard ──────────────────────────────────────────────────────────────────────────────
+
+/// A watch as `GET /api/admin/activity` lists it: the whole row plus the watcher's name.
+///
+/// The join is inner, so a watch whose account has since been deleted disappears from the feed
+/// rather than appearing without a name. That is the reference's `JOIN`, and it agrees with the
+/// deletion path — `writes::admin::delete_user` removes the events too, so the case only arises
+/// for rows orphaned some other way.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AdminActivityEvent {
+    pub id: i64,
+    pub user_id: String,
+    pub item_id: String,
+    pub item_title: String,
+    pub series_title: Option<String>,
+    pub item_type: String,
+    pub season_num: Option<i64>,
+    pub episode_num: Option<i64>,
+    pub progress_pct: Option<f64>,
+    pub duration_sec: Option<i64>,
+    pub watched_sec: Option<i64>,
+    pub completed: Option<i64>,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub position_ticks: Option<i64>,
+    pub username: String,
+}
+
+/// How many watches the activity feed has, for its page count.
+///
+/// Counted over `watch_events` alone, without the join the page itself makes — which is the
+/// reference's own `SELECT COUNT(*) FROM watch_events`, and means an orphaned row is counted in
+/// the total while never appearing on a page. Reproduced rather than corrected: fixing the count
+/// and not the feed, or the feed and not the count, would each be worse than matching.
+pub async fn activity_total(pool: &SqlitePool) -> Result<i64> {
+    let total = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: i64" FROM watch_events"#)
+        .fetch_one(pool)
+        .await?;
+    Ok(total)
+}
+
+/// One page of the activity feed, newest first.
+pub async fn activity_page(
+    pool: &SqlitePool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<AdminActivityEvent>> {
+    let rows = sqlx::query_as!(
+        AdminActivityEvent,
+        r#"
+        SELECT
+            we.id           AS "id!: i64",
+            we.user_id,
+            we.item_id,
+            we.item_title,
+            we.series_title,
+            we.item_type,
+            we.season_num,
+            we.episode_num,
+            we.progress_pct,
+            we.duration_sec,
+            we.watched_sec,
+            we.completed,
+            we.started_at,
+            we.ended_at,
+            we.position_ticks,
+            u.username      AS "username!: String"
+        FROM watch_events we
+        JOIN users u ON we.user_id = u.id
+        ORDER BY started_at DESC
+        LIMIT ? OFFSET ?
+        "#,
+        limit,
+        offset
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// An audit row as `GET /api/admin/audit` lists it — the whole table, which is what the reference
+/// selects there. Wider than [`AdminAuditEntry`], which is the per-account projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminAuditRow {
+    pub id: i64,
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub event_type: String,
+    pub details: Option<String>,
+    pub ip_address: Option<String>,
+    pub country: Option<String>,
+    pub city: Option<String>,
+    pub created_at: i64,
+}
+
+pub async fn audit_total(pool: &SqlitePool) -> Result<i64> {
+    let total = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: i64" FROM audit_log"#)
+        .fetch_one(pool)
+        .await?;
+    Ok(total)
+}
+
+/// One page of the audit trail, newest first.
+pub async fn audit_page(pool: &SqlitePool, limit: i64, offset: i64) -> Result<Vec<AdminAuditRow>> {
+    let rows = sqlx::query_as!(
+        AdminAuditRow,
+        r#"
+        SELECT
+            id  AS "id!: i64",
+            user_id,
+            username,
+            event_type,
+            details,
+            ip_address,
+            country,
+            city,
+            created_at
+        FROM audit_log
+        ORDER BY created_at DESC
+        LIMIT ? OFFSET ?
+        "#,
+        limit,
+        offset
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// The three headline numbers on the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminStats {
+    /// Non-admin accounts only, so the number means "people using this".
+    #[serde(rename = "totalUsers")]
+    pub total_users: i64,
+    /// Distinct accounts whose session was seen in the last day. Distinct because one person with
+    /// a phone and a TV is one person.
+    #[serde(rename = "activeToday")]
+    pub active_today: i64,
+    #[serde(rename = "totalWatchHours")]
+    pub total_watch_hours: i64,
+}
+
+/// The dashboard's headline numbers. `now_ms` is passed rather than read so the day boundary is
+/// the caller's clock and the query stays testable.
+pub async fn stats(pool: &SqlitePool, now_ms: i64) -> Result<AdminStats> {
+    let day_ago = now_ms - 86_400_000;
+    let total_users =
+        sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: i64" FROM users WHERE role = 'user'"#)
+            .fetch_one(pool)
+            .await?;
+    let active_today = sqlx::query_scalar!(
+        r#"SELECT COUNT(DISTINCT user_id) AS "count!: i64" FROM sessions WHERE last_seen > ?"#,
+        day_ago
+    )
+    .fetch_one(pool)
+    .await?;
+    // COALESCE outside the SUM, so an empty table is 0 seconds rather than NULL.
+    let watched_sec = sqlx::query_scalar!(
+        r#"SELECT COALESCE(SUM(watched_sec), 0) AS "total!: i64" FROM watch_events"#
+    )
+    .fetch_one(pool)
+    .await?;
+
+    Ok(AdminStats {
+        total_users,
+        active_today,
+        // `Math.round`, which for a non-negative total is the same as rounding half up.
+        total_watch_hours: (watched_sec as f64 / 3600.0).round() as i64,
+    })
+}
+
+/// A row of `GET /api/admin/monitoring`: the account plus five per-user aggregates.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AdminMonitoredUser {
+    pub id: String,
+    pub username: String,
+    pub email: Option<String>,
+    pub role: String,
+    pub is_active: i64,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub location: Option<String>,
+    pub created_at: i64,
+    pub last_login: Option<i64>,
+    pub watch_count: i64,
+    pub last_watch: Option<i64>,
+    pub last_watch_title: Option<String>,
+    pub last_ip: Option<String>,
+    pub last_country: Option<String>,
+    pub active_sessions: i64,
+}
+
+/// The whole roster with its aggregates, in one pass.
+///
+/// Six correlated subqueries rather than six round trips per user: the page renders every account
+/// at once, and the N+1 it replaces was the reference's stated reason for writing it this way.
+/// `last_country` comes from `audit_log` because `sessions` stores no geolocation.
+pub async fn monitoring_roster(pool: &SqlitePool, now_ms: i64) -> Result<Vec<AdminMonitoredUser>> {
+    let rows = sqlx::query_as!(
+        AdminMonitoredUser,
+        r#"
+        SELECT
+            u.id            AS "id!: String",
+            u.username,
+            u.email,
+            u.role,
+            u.is_active,
+            u.first_name,
+            u.last_name,
+            u.location,
+            u.created_at,
+            u.last_login,
+            (SELECT COUNT(*) FROM watch_events WHERE user_id = u.id)
+                AS "watch_count!: i64",
+            (SELECT MAX(started_at) FROM watch_events WHERE user_id = u.id)
+                AS "last_watch: i64",
+            (SELECT item_title FROM watch_events WHERE user_id = u.id
+              ORDER BY started_at DESC LIMIT 1)
+                AS "last_watch_title: String",
+            (SELECT ip_address FROM sessions WHERE user_id = u.id
+              ORDER BY last_seen DESC LIMIT 1)
+                AS "last_ip: String",
+            (SELECT country FROM audit_log WHERE user_id = u.id AND ip_address IS NOT NULL
+              ORDER BY created_at DESC LIMIT 1)
+                AS "last_country: String",
+            (SELECT COUNT(*) FROM sessions WHERE user_id = u.id AND expires_at > ?)
+                AS "active_sessions!: i64"
+        FROM users u
+        ORDER BY u.created_at DESC
+        "#,
+        now_ms
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// A row of the activity CSV. Narrower than the feed, and in the order the columns are written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityExportRow {
+    pub username: String,
+    pub item_title: String,
+    pub item_type: String,
+    pub series_title: Option<String>,
+    pub season_num: Option<i64>,
+    pub episode_num: Option<i64>,
+    pub progress_pct: Option<f64>,
+    pub watched_sec: Option<i64>,
+    pub duration_sec: Option<i64>,
+    pub completed: Option<i64>,
+    pub started_at: i64,
+}
+
+/// Every watch, for the CSV. Deliberately unpaginated — the export is a full dump.
+pub async fn activity_export(pool: &SqlitePool) -> Result<Vec<ActivityExportRow>> {
+    let rows = sqlx::query_as!(
+        ActivityExportRow,
+        r#"
+        SELECT
+            u.username      AS "username!: String",
+            we.item_title,
+            we.item_type,
+            we.series_title,
+            we.season_num,
+            we.episode_num,
+            we.progress_pct,
+            we.watched_sec,
+            we.duration_sec,
+            we.completed,
+            we.started_at
+        FROM watch_events we
+        JOIN users u ON we.user_id = u.id
+        ORDER BY started_at DESC
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// A row of the audit CSV.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditExportRow {
+    pub id: i64,
+    pub event_type: String,
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub ip_address: Option<String>,
+    pub details: Option<String>,
+    pub created_at: i64,
+}
+
+/// The audit trail between two instants, **oldest first** — the opposite of the paged view, and
+/// the right order for a file somebody reads top to bottom.
+///
+/// The join is left, where the activity export's is inner: an audit row whose account is gone is
+/// still a record of something that happened, and loses only the name. The caller always has a
+/// range, because an absent `from` is the epoch and an absent `to` is `Number.MAX_SAFE_INTEGER` —
+/// which is what the reference substitutes, so the unfiltered case is the same query.
+pub async fn audit_export(
+    pool: &SqlitePool,
+    from_ms: i64,
+    to_ms: i64,
+) -> Result<Vec<AuditExportRow>> {
+    let rows = sqlx::query_as!(
+        AuditExportRow,
+        r#"
+        SELECT
+            a.id        AS "id!: i64",
+            a.event_type,
+            a.user_id,
+            u.username  AS "username: String",
+            a.ip_address,
+            a.details,
+            a.created_at
+        FROM audit_log a
+        LEFT JOIN users u ON u.id = a.user_id
+        WHERE a.created_at >= ? AND a.created_at <= ?
+        ORDER BY a.created_at ASC
+        "#,
+        from_ms,
+        to_ms
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}

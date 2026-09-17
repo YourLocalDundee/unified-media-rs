@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            u.id            AS \"id!: String\",\n            u.username,\n            u.email,\n            u.role,\n            u.is_active,\n            u.first_name,\n            u.last_name,\n            u.location,\n            u.created_at,\n            u.last_login,\n            (SELECT COUNT(*) FROM watch_events WHERE user_id = u.id)\n                AS \"watch_count!: i64\",\n            (SELECT MAX(started_at) FROM watch_events WHERE user_id = u.id)\n                AS \"last_watch: i64\",\n            (SELECT item_title FROM watch_events WHERE user_id = u.id\n              ORDER BY started_at DESC LIMIT 1)\n                AS \"last_watch_title: String\",\n            (SELECT ip_address FROM sessions WHERE user_id = u.id\n              ORDER BY last_seen DESC LIMIT 1)\n                AS \"last_ip: String\",\n            (SELECT country FROM audit_log WHERE user_id = u.id AND ip_address IS NOT NULL\n              ORDER BY created_at DESC LIMIT 1)\n                AS \"last_country: String\",\n            (SELECT COUNT(*) FROM sessions WHERE user_id = u.id AND expires_at > ?)\n                AS \"active_sessions!: i64\"\n        FROM users u\n        ORDER BY u.created_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "username",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "email",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "role",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "is_active",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "first_name",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_name",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "location",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_login",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "watch_count!: i64",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_watch: i64",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_watch_title: String",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_ip: String",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_country: String",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "active_sessions!: i64",
+        "ordinal": 15,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "e34959de6d8f4e8aa7ccc51fbd7062d183c4ba134abd338a9580beac20202869"
+}

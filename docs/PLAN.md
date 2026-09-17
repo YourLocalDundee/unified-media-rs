@@ -80,21 +80,34 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-The **admin user surface** is the first of the groups outside that lane: all eight operations of
-`/api/admin/users`, including the per-user detail page, the handover-credential flow that replaced
-invite codes, and the three protections that keep an admin from locking themselves or the
-deployment out.
+The **admin surface** is the group outside that lane, and 14 of its 26 operations are served:
+all eight of `/api/admin/users` — the per-user detail page, the handover-credential flow that
+replaced invite codes, and the three protections that keep an admin from locking themselves or the
+deployment out — and the six dashboard reads: stats, the monitoring roster, the activity and audit
+feeds, and the two CSV exports.
 
-**Next:** the rest of the admin surface — settings, stats, monitoring, server-status, activity and
-audit with their exports, collections, `indexers/compare`, `notify/test`, `sessions/revoke-all` and
-`admin/media/{id}` — then media scan, subtitles, the indexer and subtitle CRUD groups, push and
-deep-health.
+**The exports do not share an encoder, and that is the reference's shape rather than an
+oversight.** The activity export quotes every cell with `JSON.stringify`, so an internal quote
+comes out `\"` where CSV specifies `""`; the audit export quotes only cells that need it and
+doubles the quote properly. Both neutralise formula injection first — a cell beginning `=`, `+`,
+`-`, `@`, tab or CR is executed by Excel and Sheets, and a display name somebody chose is in that
+file — and the neutralisation runs *before* the quoting, because quoting does not disarm a formula.
 
-**69 of the contract's 141 operations are served** as of the admin user surface, which is the
-first count this file has carried. Do not trust it: it is wrong the moment the next group lands.
-It is measured by diffing the `paths` of `contracts/openapi.yaml` against the `.route(` calls in
-`services/um-api/src/routes/*.rs`, normalising `/api` and `{param}` away — a dozen lines of
-Python, and worth rewriting rather than believing the number.
+**Next in the group:** `admin/settings` (GET and PUT, against the reference's
+`KNOWN_SETTING_KEYS` allowlist), `sessions/revoke-all`, collections CRUD and sync,
+`indexers/compare`, `notify/test`, `admin/media/{id}`, and `server-status`. The last four each
+need something outside the database — the indexer fan-out, a notification channel, the purge path,
+and process introspection — so they are the ones to cost before starting rather than during.
+`server-status` in particular reports `app.nodeVersion`, which this port has to answer for a
+runtime that is not Node.
+
+Then media scan, subtitles, the indexer and subtitle CRUD groups, push and deep-health.
+
+**75 of the contract's 141 operations are served** as of the admin dashboard. Do not trust that
+number: it is wrong the moment the next group lands. It is measured by diffing the `paths` of
+`contracts/openapi.yaml` against the `.route(` calls in `services/um-api/src/routes/*.rs`,
+normalising `/api` and `{param}` away — a dozen lines of Python, and worth rewriting rather than
+believing what is written here.
 [`CONTINUE.md`](CONTINUE.md) has how each group actually got here and the traps.
 
 The grab pipeline moved to `crates/um-grab` so `um-api` and `um-automation` share one
@@ -189,6 +202,9 @@ The departures so far, each with its reason:
   shape — `Math.max(1, parseInt('abc'))` is `NaN`, which reaches `LIMIT ? OFFSET ?` as a float —
   and takes the same fallback. That one is read off the reference rather than measured, because
   reaching it needs admin credentials and the measurement rule here is refusal paths only.
+  `/api/admin/audit/export?from=yesterday` is the fourth: an unparseable date is `NaN` through
+  `new Date(...).getTime()`, which better-sqlite3 refuses to bind. Here an unreadable date opens
+  that end of the range instead, so the export succeeds over everything rather than failing.
 * **The admin user roster does not serve password hashes.** `GET /api/admin/users` selects `u.*`
   in the TypeScript, so every account's bcrypt hash is in the JSON behind the admin user list.
   Nothing renders it, `contracts/openapi.yaml` does not name it among `AdminUserSummary`'s

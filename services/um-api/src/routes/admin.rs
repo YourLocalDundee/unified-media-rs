@@ -1,6 +1,8 @@
-//! The admin user surface: `/api/admin/users` and everything under it.
+//! The admin surface: `/api/admin/users` and everything under it, plus the dashboard reads —
+//! the headline stats, the monitoring roster, the activity and audit feeds, and the two CSV
+//! exports.
 //!
-//! Eight operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
+//! Fourteen operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
 //! the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the
@@ -81,6 +83,12 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/admin/users/{id}/suspend", post(suspend))
         .route("/api/admin/users/{id}/reset-password", post(reset_password))
         .route("/api/admin/users/{id}/monitoring", get(user_monitoring))
+        .route("/api/admin/stats", get(stats))
+        .route("/api/admin/monitoring", get(monitoring))
+        .route("/api/admin/activity", get(activity))
+        .route("/api/admin/activity/export", get(activity_export))
+        .route("/api/admin/audit", get(audit_feed))
+        .route("/api/admin/audit/export", get(audit_export))
 }
 
 #[derive(Debug, Deserialize)]
@@ -576,5 +584,446 @@ async fn audit(
     .await
     {
         tracing::warn!(%err, event_type, "could not record an audit event");
+    }
+}
+
+// ── the dashboard ──────────────────────────────────────────────────────────────────────────────
+
+/// The page size both feeds are fixed at.
+const FEED_PAGE_SIZE: i64 = 50;
+
+const MAX_FEED_PAGE: i64 = 9_007_199_254_740_991 / FEED_PAGE_SIZE;
+
+/// `GET /api/admin/stats` — the three numbers the dashboard widgets read.
+async fn stats(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    match um_db::queries::admin::stats(&state.pool, now_ms()).await {
+        Ok(stats) => Json(stats).into_response(),
+        Err(err) => server_error("reading admin stats", err),
+    }
+}
+
+/// `GET /api/admin/monitoring` — the whole roster with its per-user aggregates.
+async fn monitoring(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    match um_db::queries::admin::monitoring_roster(&state.pool, now_ms()).await {
+        Ok(users) => Json(json!({ "users": users })).into_response(),
+        Err(err) => server_error("reading the monitoring roster", err),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    page: Option<String>,
+}
+
+/// `GET /api/admin/activity` — every watch by every account, fifty to a page.
+async fn activity(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let page = feed_page(query.page.as_deref());
+    let total = match um_db::queries::admin::activity_total(&state.pool).await {
+        Ok(total) => total,
+        Err(err) => return server_error("counting admin activity", err),
+    };
+    let events = match um_db::queries::admin::activity_page(
+        &state.pool,
+        FEED_PAGE_SIZE,
+        (page - 1) * FEED_PAGE_SIZE,
+    )
+    .await
+    {
+        Ok(events) => events,
+        Err(err) => return server_error("reading admin activity", err),
+    };
+    Json(json!({
+        "events": events,
+        "total": total,
+        "page": page,
+        "pages": (total + FEED_PAGE_SIZE - 1) / FEED_PAGE_SIZE,
+    }))
+    .into_response()
+}
+
+/// `GET /api/admin/audit` — the audit trail, fifty to a page, newest first.
+async fn audit_feed(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let page = feed_page(query.page.as_deref());
+    let total = match um_db::queries::admin::audit_total(&state.pool).await {
+        Ok(total) => total,
+        Err(err) => return server_error("counting audit entries", err),
+    };
+    let entries = match um_db::queries::admin::audit_page(
+        &state.pool,
+        FEED_PAGE_SIZE,
+        (page - 1) * FEED_PAGE_SIZE,
+    )
+    .await
+    {
+        Ok(entries) => entries,
+        Err(err) => return server_error("reading the audit trail", err),
+    };
+    Json(json!({
+        "entries": entries,
+        "total": total,
+        "page": page,
+        "pages": (total + FEED_PAGE_SIZE - 1) / FEED_PAGE_SIZE,
+    }))
+    .into_response()
+}
+
+/// `?page=` for the two feeds, falling back to 1 rather than reaching SQLite as `NaN`.
+fn feed_page(raw: Option<&str>) -> i64 {
+    clamp_or(js_parse_int(raw.unwrap_or("1")), 1, MAX_FEED_PAGE, 1)
+}
+
+/// `GET /api/admin/activity/export` — every watch there has ever been, as a CSV download.
+///
+/// Unpaginated on purpose: the feed above is for reading and this is for taking away.
+async fn activity_export(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    let rows = match um_db::queries::admin::activity_export(&state.pool).await {
+        Ok(rows) => rows,
+        Err(err) => return server_error("exporting admin activity", err),
+    };
+
+    let mut csv = String::from(
+        "username,title,type,series,season,episode,progress_pct,watched_sec,duration_sec,\
+         completed,started_at\n",
+    );
+    let body: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            [
+                row.username.clone(),
+                row.item_title.clone(),
+                row.item_type.clone(),
+                row.series_title.clone().unwrap_or_default(),
+                optional_number(row.season_num),
+                optional_number(row.episode_num),
+                row.progress_pct.map(js_number_text).unwrap_or_default(),
+                optional_number(row.watched_sec),
+                optional_number(row.duration_sec),
+                // `completed` is not defaulted in the reference: the column is written on every
+                // row, and a null would print as the string "null" there rather than as blank.
+                row.completed
+                    .map_or_else(|| "null".to_owned(), |flag| flag.to_string()),
+                iso_8601(row.started_at),
+            ]
+            .iter()
+            .map(|cell| json_quoted(&formula_safe(cell)))
+            .collect::<Vec<_>>()
+            .join(",")
+        })
+        .collect();
+    csv.push_str(&body.join("\n"));
+
+    csv_download(csv, "attachment; filename=\"watch-activity.csv\"")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditExportQuery {
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// `GET /api/admin/audit/export` — the audit trail as a CSV, optionally between two dates.
+///
+/// `?from=` and `?to=` are ISO dates. `to` covers the whole of its day, because a date with no
+/// time means the day rather than its first instant — the reference appends `T23:59:59.999Z` for
+/// exactly that reason.
+///
+/// **A departure:** an unparseable date falls back to the open end of the range, where the
+/// reference reaches better-sqlite3 with `NaN` and answers 500. Same class as `?page=abc`.
+async fn audit_export(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+    Query(query): Query<AuditExportQuery>,
+) -> Response {
+    let from_ms = query
+        .from
+        .as_deref()
+        .and_then(parse_iso_date_start)
+        .unwrap_or(0);
+    let to_ms = query
+        .to
+        .as_deref()
+        .and_then(parse_iso_date_end)
+        .unwrap_or(MAX_SAFE_INTEGER);
+
+    let rows = match um_db::queries::admin::audit_export(&state.pool, from_ms, to_ms).await {
+        Ok(rows) => rows,
+        Err(err) => return server_error("exporting the audit trail", err),
+    };
+
+    let mut lines = vec!["id,event_type,user_id,username,ip,details,created_at".to_owned()];
+    for row in &rows {
+        lines.push(
+            [
+                csv_field(Some(row.id.to_string())),
+                csv_field(Some(row.event_type.clone())),
+                csv_field(row.user_id.clone()),
+                csv_field(row.username.clone()),
+                csv_field(row.ip_address.clone()),
+                csv_field(row.details.clone()),
+                // `created_at` is NOT NULL, so the reference's null branch here is unreachable.
+                csv_field(Some(iso_8601(row.created_at))),
+            ]
+            .join(","),
+        );
+    }
+
+    csv_download(lines.join("\n"), "attachment; filename=\"audit-log.csv\"")
+}
+
+/// `Number.MAX_SAFE_INTEGER`, which is what the reference uses for an absent `to`.
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// A CSV response with the headers that make a browser save it rather than render it.
+fn csv_download(body: String, disposition: &'static str) -> Response {
+    (
+        [
+            ("content-type", "text/csv"),
+            ("content-disposition", disposition),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Stop a spreadsheet treating a cell as a formula.
+///
+/// A cell beginning `=`, `+`, `-`, `@`, a tab or a carriage return is executed by Excel, Sheets
+/// and LibreOffice when the file is opened — so a display name of `=HYPERLINK(...)` becomes a
+/// live formula in an admin's spreadsheet. A leading apostrophe forces it back to text.
+///
+/// This runs **before** the quoting, and the order matters: quoting a formula does not disarm it,
+/// because the spreadsheet strips the quotes first.
+fn formula_safe(cell: &str) -> String {
+    if cell.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{cell}")
+    } else {
+        cell.to_owned()
+    }
+}
+
+/// `JSON.stringify` of a string, which is what the activity export quotes every cell with.
+///
+/// Always quoted, and the escapes are JSON's rather than CSV's — a quote inside a cell comes out
+/// as `\"` rather than `""`. That is not how CSV escapes a quote, and a strict reader will
+/// disagree with a spreadsheet about such a row. It is the reference's encoder and the file it
+/// produces is the one that exists in the wild, so it is reproduced rather than corrected; the
+/// audit export below uses the other encoder, which is a proper one.
+fn json_quoted(cell: &str) -> String {
+    Value::String(cell.to_owned()).to_string()
+}
+
+/// The audit export's encoder: quote only when the cell needs it, and double an internal quote.
+///
+/// This is the correct CSV escape, and the reference uses it on one of its two exports.
+fn csv_field(value: Option<String>) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    let value = formula_safe(&value);
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value
+    }
+}
+
+/// An optional number as the reference prints it: the number, or an empty cell.
+fn optional_number(value: Option<i64>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+/// A float as JavaScript stringifies it — `50` rather than `50.0`, which is what ends up in the
+/// file when `progress_pct` holds a whole number.
+fn js_number_text(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// `new Date(ms).toISOString()` — `1999-12-31T23:59:59.999Z`, always UTC, always milliseconds.
+///
+/// Written out rather than taken from a date crate because this is the only place the port needs
+/// one, and the format is fixed.
+fn iso_8601(ms: i64) -> String {
+    let (days, ms_of_day) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let (hours, rest) = (ms_of_day / 3_600_000, ms_of_day % 3_600_000);
+    let (minutes, rest) = (rest / 60_000, rest % 60_000);
+    let (seconds, millis) = (rest / 1000, rest % 1000);
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}.{millis:03}Z")
+}
+
+/// Days since the epoch to a civil date, by Howard Hinnant's algorithm.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// `new Date('2026-01-31').getTime()` for the date-only form the export's `?from=` takes.
+///
+/// Only the date-only shape is accepted, which is what the parameter is documented as and what
+/// the admin UI sends. Anything else is `None` and the caller opens that end of the range, where
+/// the reference produces `NaN` and a 500.
+fn parse_iso_date_start(text: &str) -> Option<i64> {
+    let (year, month, day) = split_iso_date(text)?;
+    Some(days_from_civil(year, month, day) * 86_400_000)
+}
+
+/// The same date, at `T23:59:59.999Z` — the end of the day rather than its beginning.
+fn parse_iso_date_end(text: &str) -> Option<i64> {
+    let (year, month, day) = split_iso_date(text)?;
+    Some(days_from_civil(year, month, day) * 86_400_000 + 86_399_999)
+}
+
+/// `YYYY-MM-DD`, validated as a real date rather than only as a shape.
+fn split_iso_date(text: &str) -> Option<(i64, i64, i64)> {
+    let text = text.trim();
+    let mut parts = text.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // A day beyond the month's length is refused rather than rolling into the next month, which
+    // is what `new Date('2026-02-30')` does.
+    if day > days_in_month(year, month) {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        _ => 28,
+    }
+}
+
+/// A civil date to days since the epoch, the inverse of [`civil_from_days`].
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_formula_cell_is_neutralised_before_it_reaches_a_spreadsheet() {
+        for cell in [
+            "=HYPERLINK(\"http://x\")",
+            "+1",
+            "-1",
+            "@SUM(A1)",
+            "\tx",
+            "\rx",
+        ] {
+            assert!(
+                formula_safe(cell).starts_with('\''),
+                "{cell:?} would run as a formula"
+            );
+        }
+        assert_eq!(formula_safe("alice"), "alice");
+        // The apostrophe goes in front of the whole cell, not inside it.
+        assert_eq!(formula_safe("=1+1"), "'=1+1");
+    }
+
+    #[test]
+    fn the_audit_encoder_quotes_only_what_needs_it() {
+        assert_eq!(csv_field(Some("plain".to_owned())), "plain");
+        assert_eq!(csv_field(Some("a,b".to_owned())), "\"a,b\"");
+        assert_eq!(
+            csv_field(Some("say \"hi\"".to_owned())),
+            "\"say \"\"hi\"\"\""
+        );
+        assert_eq!(csv_field(None), "");
+    }
+
+    #[test]
+    fn the_two_encoders_disagree_on_a_quote_and_that_is_the_references_shape() {
+        // JSON escapes a quote with a backslash; CSV doubles it. The activity export uses the
+        // first because the reference does.
+        assert_eq!(json_quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(
+            csv_field(Some("say \"hi\"".to_owned())),
+            "\"say \"\"hi\"\"\""
+        );
+    }
+
+    #[test]
+    fn timestamps_match_javascripts_iso_string() {
+        assert_eq!(iso_8601(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_8601(946_684_799_999), "1999-12-31T23:59:59.999Z");
+        assert_eq!(iso_8601(1_760_000_000_000), "2025-10-09T08:53:20.000Z");
+        // A leap day, which the civil-date arithmetic is the only thing standing behind.
+        assert_eq!(iso_8601(1_709_164_800_000), "2024-02-29T00:00:00.000Z");
+    }
+
+    #[test]
+    fn a_date_range_covers_whole_days_at_both_ends() {
+        assert_eq!(parse_iso_date_start("2026-01-31"), Some(1_769_817_600_000));
+        assert_eq!(parse_iso_date_end("2026-01-31"), Some(1_769_903_999_999));
+        // The end of one day is a millisecond before the start of the next.
+        assert_eq!(
+            parse_iso_date_end("2026-01-31").unwrap() + 1,
+            parse_iso_date_start("2026-02-01").unwrap()
+        );
+    }
+
+    #[test]
+    fn a_date_that_is_not_one_opens_its_end_of_the_range() {
+        for text in [
+            "",
+            "yesterday",
+            "2026-13-01",
+            "2026-02-30",
+            "2026-01",
+            "2026-01-01-01",
+        ] {
+            assert_eq!(parse_iso_date_start(text), None, "{text:?}");
+            assert_eq!(parse_iso_date_end(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_whole_float_prints_without_a_decimal_point() {
+        assert_eq!(js_number_text(50.0), "50");
+        assert_eq!(js_number_text(12.5), "12.5");
     }
 }

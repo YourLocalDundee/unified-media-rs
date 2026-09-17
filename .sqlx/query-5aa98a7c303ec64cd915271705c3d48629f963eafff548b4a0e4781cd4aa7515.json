@@ -1,0 +1,80 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            u.username      AS \"username!: String\",\n            we.item_title,\n            we.item_type,\n            we.series_title,\n            we.season_num,\n            we.episode_num,\n            we.progress_pct,\n            we.watched_sec,\n            we.duration_sec,\n            we.completed,\n            we.started_at\n        FROM watch_events we\n        JOIN users u ON we.user_id = u.id\n        ORDER BY started_at DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "username!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "item_title",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "item_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "season_num",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_num",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "progress_pct",
+        "ordinal": 6,
+        "type_info": "Float"
+      },
+      {
+        "name": "watched_sec",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "duration_sec",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "completed",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 10,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "5aa98a7c303ec64cd915271705c3d48629f963eafff548b4a0e4781cd4aa7515"
+}

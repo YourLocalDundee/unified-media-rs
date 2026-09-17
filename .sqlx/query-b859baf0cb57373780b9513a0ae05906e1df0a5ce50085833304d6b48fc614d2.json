@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            a.id        AS \"id!: i64\",\n            a.event_type,\n            a.user_id,\n            u.username  AS \"username: String\",\n            a.ip_address,\n            a.details,\n            a.created_at\n        FROM audit_log a\n        LEFT JOIN users u ON u.id = a.user_id\n        WHERE a.created_at >= ? AND a.created_at <= ?\n        ORDER BY a.created_at ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "event_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "user_id",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "username: String",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "ip_address",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "details",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "b859baf0cb57373780b9513a0ae05906e1df0a5ce50085833304d6b48fc614d2"
+}
