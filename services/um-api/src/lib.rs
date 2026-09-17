@@ -21,6 +21,7 @@ pub use state::AppState;
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
+        .merge(routes::admin::router())
         .merge(routes::auth::router())
         .merge(routes::media::router())
         .merge(routes::search::router())

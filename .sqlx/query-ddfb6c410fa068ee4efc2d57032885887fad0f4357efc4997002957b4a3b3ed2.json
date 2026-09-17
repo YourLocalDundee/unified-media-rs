@@ -1,0 +1,92 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id  AS \"id!: i64\",\n            item_id,\n            item_title,\n            series_title,\n            item_type,\n            season_num,\n            episode_num,\n            progress_pct,\n            watched_sec,\n            duration_sec,\n            completed,\n            started_at,\n            ended_at\n        FROM watch_events\n        WHERE user_id = ?\n        ORDER BY started_at DESC\n        LIMIT 100\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "item_title",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "item_type",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "season_num",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_num",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "progress_pct",
+        "ordinal": 7,
+        "type_info": "Float"
+      },
+      {
+        "name": "watched_sec",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "duration_sec",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "completed",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_at",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "ended_at",
+        "ordinal": 12,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "ddfb6c410fa068ee4efc2d57032885887fad0f4357efc4997002957b4a3b3ed2"
+}

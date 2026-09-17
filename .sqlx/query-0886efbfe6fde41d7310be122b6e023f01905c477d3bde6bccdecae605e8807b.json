@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id  AS \"id!: i64\",\n            event_type,\n            details,\n            ip_address,\n            country,\n            city,\n            created_at\n        FROM audit_log\n        WHERE user_id = ?\n        ORDER BY created_at DESC\n        LIMIT 100\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "event_type",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "details",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "ip_address",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "country",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "city",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "0886efbfe6fde41d7310be122b6e023f01905c477d3bde6bccdecae605e8807b"
+}

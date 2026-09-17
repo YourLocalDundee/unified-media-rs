@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users\n            SET role            = COALESCE(?, role),\n                is_active       = COALESCE(?, is_active),\n                force_pw_change = COALESCE(?, force_pw_change),\n                updated_at      = ?\n          WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "b34bdeef74996b896ff3f197c4387870f1d2728ab4b657b283b1ab38dd624f8f"
+}

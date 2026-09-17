@@ -8,6 +8,7 @@
 //! candidate breaks rather than the first, because the registration form lists them all at once.
 
 use bcrypt::{hash, verify};
+use rand::Rng;
 
 /// What the reference used, and therefore what a new hash has to be written at. Named rather than
 /// left to `bcrypt::DEFAULT_COST` so that a change to the crate's default cannot quietly re-cost
@@ -149,9 +150,53 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     verify(password, stored).unwrap_or(false)
 }
 
+/// The alphabet a generated password is drawn from: upper case and digits, as the reference's
+/// `genTempPw` draws it. Deliberately narrow — the thing is read off a screen and typed back in
+/// once, so characters that are hard to tell apart in a sans-serif font cost more than the entropy
+/// they add. Twelve draws from 36 characters is about 62 bits, for a credential that is single-use
+/// and short-lived.
+const TEMP_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/// A handover password for an admin-initiated reset.
+///
+/// `x!` is spliced in after the eighth character so the result satisfies the lower-case and
+/// special-character rules [`validate`] enforces — the admin is not asked to invent something that
+/// passes a policy they cannot see. The two fixed characters are not secret and are not counted
+/// towards the entropy above.
+///
+/// The caller hashes this, returns it to the admin exactly once, and leaves the account owing a
+/// password change. It is never stored in the clear.
+pub fn make_temp_password() -> String {
+    let mut rng = rand::rng();
+    let drawn: String = (0..12)
+        .map(|_| TEMP_ALPHABET[rng.random_range(0..TEMP_ALPHABET.len())] as char)
+        .collect();
+    format!("{}x!{}", &drawn[..8], &drawn[8..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_generated_handover_password_passes_the_policy_it_has_to_pass() {
+        // The splice exists for exactly this reason: an upper-case-and-digits draw has neither a
+        // lower-case letter nor a special character, and `validate` wants both. A change to the
+        // alphabet that dropped the splice would ship passwords the app then refuses to accept.
+        for _ in 0..32 {
+            let generated = make_temp_password();
+            assert_eq!(generated.len(), 14, "{generated}");
+            assert!(
+                validate(&generated, "someuser").is_empty(),
+                "{generated} failed the policy"
+            );
+        }
+    }
+
+    #[test]
+    fn two_generated_passwords_differ() {
+        assert_ne!(make_temp_password(), make_temp_password());
+    }
 
     #[test]
     fn a_good_password_passes() {

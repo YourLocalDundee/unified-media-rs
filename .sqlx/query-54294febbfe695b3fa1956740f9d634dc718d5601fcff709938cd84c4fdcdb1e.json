@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT COUNT(*) AS \"count!: i64\"\n        FROM users\n        WHERE (? = '' OR LOWER(username) LIKE ? OR LOWER(COALESCE(email, '')) LIKE ?)\n          AND (? = 'all' OR role = ?)\n          AND (? <> 'active' OR is_active = 1)\n          AND (? <> 'suspended' OR is_active = 0)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "54294febbfe695b3fa1956740f9d634dc718d5601fcff709938cd84c4fdcdb1e"
+}

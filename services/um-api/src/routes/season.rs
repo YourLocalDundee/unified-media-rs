@@ -49,8 +49,8 @@ use um_db::writes::monitored_items::NewItem;
 use um_db::writes::requests_api::NewRequest;
 
 use crate::routes::account::json_body;
-use crate::routes::requests::{admin_gate, ADMIN_GRAB_LIMIT};
-use crate::routes::{error, server_error};
+use crate::routes::requests::ADMIN_GRAB;
+use crate::routes::{admin_gate, error, server_error};
 use crate::state::AppState;
 
 /// An arc name is stored, so it is bounded before it reaches a column.
@@ -149,7 +149,7 @@ async fn season(
     session: MaybeSession,
     body: Bytes,
 ) -> Response {
-    let session = match admin_gate(&state, &headers, session, "admin-grab", ADMIN_GRAB_LIMIT) {
+    let session = match admin_gate(&state, &headers, session, &ADMIN_GRAB) {
         Ok(session) => session,
         Err(refusal) => return *refusal,
     };

@@ -176,7 +176,7 @@ fn handover_session(
 }
 
 /// The `{ "ok": true }` body most of these routes answer with.
-fn ok() -> Response {
+pub(crate) fn ok() -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -238,7 +238,7 @@ async fn verify_off_thread(candidate: String, stored: String) -> bool {
 }
 
 /// Hash a password off the async runtime. `None` is a hashing failure the caller reports as 500.
-async fn hash_off_thread(candidate: String) -> Option<String> {
+pub(crate) async fn hash_off_thread(candidate: String) -> Option<String> {
     match tokio::task::spawn_blocking(move || password::hash_password(&candidate)).await {
         Ok(Ok(hash)) => Some(hash),
         Ok(Err(err)) => {
@@ -535,7 +535,7 @@ async fn email(
 /// non-empty pieces, because the leading `[^\s@]+` is greedy and may itself contain dots. It is
 /// a shape test, not a deliverability test, and it is copied rather than improved so that an
 /// address the reference accepts is not refused here.
-fn looks_like_email(text: &str) -> bool {
+pub(crate) fn looks_like_email(text: &str) -> bool {
     fn part_ok(part: &str) -> bool {
         !part.is_empty() && !part.contains('@') && !part.chars().any(char::is_whitespace)
     }
@@ -928,7 +928,7 @@ async fn check_username(
 ///
 /// Counting bytes is safe here where it would not be elsewhere: the character class is ASCII, so
 /// anything that would make bytes and characters disagree fails the class test first.
-fn is_valid_username(name: &str) -> bool {
+pub(crate) fn is_valid_username(name: &str) -> bool {
     (3..=20).contains(&name.len())
         && name
             .bytes()

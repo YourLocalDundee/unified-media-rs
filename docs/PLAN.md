@@ -80,8 +80,21 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-**Next:** the route groups outside the requests lane — the admin surface, media scan,
-subtitles, deep-health and the rest of what `contracts/openapi.yaml` lists.
+The **admin user surface** is the first of the groups outside that lane: all eight operations of
+`/api/admin/users`, including the per-user detail page, the handover-credential flow that replaced
+invite codes, and the three protections that keep an admin from locking themselves or the
+deployment out.
+
+**Next:** the rest of the admin surface — settings, stats, monitoring, server-status, activity and
+audit with their exports, collections, `indexers/compare`, `notify/test`, `sessions/revoke-all` and
+`admin/media/{id}` — then media scan, subtitles, the indexer and subtitle CRUD groups, push and
+deep-health.
+
+**69 of the contract's 141 operations are served** as of the admin user surface, which is the
+first count this file has carried. Do not trust it: it is wrong the moment the next group lands.
+It is measured by diffing the `paths` of `contracts/openapi.yaml` against the `.route(` calls in
+`services/um-api/src/routes/*.rs`, normalising `/api` and `{param}` away — a dozen lines of
+Python, and worth rewriting rather than believing the number.
 [`CONTINUE.md`](CONTINUE.md) has how each group actually got here and the traps.
 
 The grab pipeline moved to `crates/um-grab` so `um-api` and `um-automation` share one
@@ -172,7 +185,17 @@ The departures so far, each with its reason:
   clamped value is truncated and the request succeeds. `/api/search?page=abc` is the same shape
   from the other end: `Math.max(1, Number('abc'))` is `NaN`, which is stringified into the TMDB
   query as `page=NaN` and comes back a 500; here a non-numeric page falls back to 1. Both are
-  measured against the running app, not inferred.
+  measured against the running app, not inferred. `/api/admin/users?page=abc` is the third of the
+  shape — `Math.max(1, parseInt('abc'))` is `NaN`, which reaches `LIMIT ? OFFSET ?` as a float —
+  and takes the same fallback. That one is read off the reference rather than measured, because
+  reaching it needs admin credentials and the measurement rule here is refusal paths only.
+* **The admin user roster does not serve password hashes.** `GET /api/admin/users` selects `u.*`
+  in the TypeScript, so every account's bcrypt hash is in the JSON behind the admin user list.
+  Nothing renders it, `contracts/openapi.yaml` does not name it among `AdminUserSummary`'s
+  properties, and an admin page is still a page — it reaches devtools, proxy logs, screenshots and
+  anything that caches a response. The projection here names its columns and leaves that one out.
+  `GET /api/admin/users/{id}/monitoring` needed no change: the reference already names its columns
+  there.
 * **Claiming a transcode is one locked operation**, and **subtitle extraction dedupes per track
   rather than per concurrency slot.** Both are races the TypeScript has, and both are the normal
   case rather than a rare one: a player asks for the manifest and the first segment together, and

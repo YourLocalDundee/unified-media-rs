@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            COUNT(*)                                       AS \"total_watches!: i64\",\n            SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS \"completed_watches: i64\",\n            SUM(COALESCE(watched_sec, 0))                  AS \"total_watched_sec: i64\"\n        FROM watch_events\n        WHERE user_id = ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "total_watches!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "completed_watches: i64",
+        "ordinal": 1,
+        "type_info": "Null"
+      },
+      {
+        "name": "total_watched_sec: i64",
+        "ordinal": 2,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "24d020ce4a752019b60ba89a174ee2c21339bb6a69324d8128dfc1021db207e2"
+}

@@ -1,6 +1,7 @@
 //! Route groups, one module per group in `contracts/openapi.yaml`.
 
 pub mod account;
+pub mod admin;
 pub mod auth;
 pub mod grab;
 pub mod jobs;
@@ -20,6 +21,7 @@ use axum::Json;
 use serde_json::json;
 use um_auth::client_ip;
 use um_auth::extract::{AuthError, MaybeSession};
+use um_auth::session::SessionData;
 
 use crate::state::AppState;
 
@@ -71,6 +73,65 @@ pub(crate) fn admin_refusal(
         return Some(AuthError::Forbidden);
     }
     None
+}
+
+/// What an admin route's rate limit is made of: a bucket, a ceiling, a window, and what the
+/// refusal says.
+///
+/// Named as a struct rather than passed as four arguments because the values differ per route and
+/// a bare `("admin-users", 30, 600_000, "…")` at a call site says nothing about which is which.
+pub(crate) struct AdminLimit {
+    /// The bucket name. The acting admin's id is appended to it, never the address.
+    pub bucket: &'static str,
+    pub limit: u32,
+    pub window_ms: i64,
+    /// The `{ "error": … }` body of the 429, which the reference varies per route.
+    pub message: &'static str,
+}
+
+/// `verifyOrigin()`, `requireAdmin()`, then the acting admin's rate limit.
+///
+/// The limit is keyed on **who is acting, not where from**: an admin behind a shared address must
+/// not be throttled by a colleague's work, and an admin is trusted enough that the ceiling is a
+/// runaway-script guard rather than an abuse one.
+///
+/// The refusal is boxed because `clippy::result_large_err` rejects an `axum::Response` in an
+/// error position — the same lint [`account::Refusal`] is a one-byte enum for. There is no small
+/// enum to return here, since the rate-limited answer carries a `Retry-After` computed per call.
+pub(crate) fn admin_gate(
+    state: &AppState,
+    headers: &HeaderMap,
+    session: MaybeSession,
+    limit: &AdminLimit,
+) -> Result<SessionData, Box<Response>> {
+    // The session is read before the gate so the key can name the admin; `admin_refusal` consumes
+    // it, so it is cloned out first.
+    let identity = session.0.clone();
+    if let Some(refusal) = admin_refusal(state, headers, session) {
+        return Err(Box::new(refusal.into_response()));
+    }
+    let session = identity.expect("admin_refusal accepted a request with no session");
+
+    let decision = state.rate_limiter.check(
+        &format!("{}:{}", limit.bucket, session.user_id),
+        limit.limit,
+        limit.window_ms,
+        um_auth::middleware::now_ms(),
+    );
+    if !decision.allowed {
+        return Err(Box::new(
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(
+                    "retry-after",
+                    (decision.retry_after_ms / 1000).max(1).to_string(),
+                )],
+                Json(json!({ "error": limit.message })),
+            )
+                .into_response(),
+        ));
+    }
+    Ok(session)
 }
 
 /// Query-parameter coercion, matching what the TypeScript's `Number()` and `parseInt()` do to a

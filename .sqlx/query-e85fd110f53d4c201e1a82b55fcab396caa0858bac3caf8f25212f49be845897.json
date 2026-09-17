@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id  AS \"id!: String\",\n            ip_address,\n            user_agent,\n            created_at,\n            expires_at,\n            last_seen\n        FROM sessions\n        WHERE user_id = ?\n        ORDER BY last_seen DESC\n        LIMIT 50\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "ip_address",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "user_agent",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "expires_at",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_seen",
+        "ordinal": 5,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e85fd110f53d4c201e1a82b55fcab396caa0858bac3caf8f25212f49be845897"
+}

@@ -31,6 +31,9 @@ use common::*;
 ///   get wrong.
 /// * `GET /api/party/{id}` — the reference has no `verifyOrigin()` on it, so it serves
 ///   cross-origin reads and adding a check here would refuse something the reference allows.
+/// * `GET /api/admin/users`, `GET /api/admin/users/{id}/monitoring` — reads. The reference
+///   guards only its mutating admin handlers with `verifyOrigin()`, so these two take
+///   `RequireAdmin` as an extractor and there is no ordering to invert.
 /// * `GET /api/qbit/{path}`, `GET /api/auth/history`, `GET /api/auth/profile/sessions`,
 ///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}`,
 ///   `GET /api/quality-profiles`, `GET /api/quality-profiles/{id}`,
@@ -150,6 +153,27 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
                 },
             })),
         ),
+        // The admin user surface. Every write here is destructive to somebody's account, and all
+        // six are refused on the origin before the role or the network is looked at — so a
+        // cross-origin probe cannot learn whether the browser it came from holds an admin session.
+        (
+            "POST",
+            "/api/admin/users",
+            Some(json!({
+                "username": "newuser",
+                "email": "new@example.test",
+                "password": "Str0ng!Passphrase",
+            })),
+        ),
+        (
+            "PATCH",
+            "/api/admin/users/u1",
+            Some(json!({ "role": "user" })),
+        ),
+        ("DELETE", "/api/admin/users/u1", None),
+        ("POST", "/api/admin/users/u1/activate", None),
+        ("POST", "/api/admin/users/u1/suspend", None),
+        ("POST", "/api/admin/users/u1/reset-password", None),
     ]
 }
 

@@ -50,7 +50,7 @@ use um_db::writes::monitored_items::NewItem;
 use um_db::writes::requests_api::NewRequest;
 
 use crate::routes::account::{json_body, mutating_session, Refusal};
-use crate::routes::{admin_refusal, error, server_error};
+use crate::routes::{admin_gate, error, server_error, AdminLimit};
 use crate::state::AppState;
 
 /// Concurrent quick-retention slots, per user, per media type.
@@ -643,11 +643,32 @@ fn current_year(now_ms: i64) -> i64 {
 
 // ── The admin queue ────────────────────────────────────────────────────────────────────────────
 
-/// `60` approvals or declines every five minutes, per admin — a database write each.
-const ADMIN_DECISION_LIMIT: u32 = 60;
+/// `60` approvals every five minutes, per admin — a database write each.
+///
+/// Approving and declining hold **separate** buckets of 60, as they do in the reference, rather
+/// than one shared bucket: an admin working through a backlog of declines must not arrive at the
+/// one request they meant to approve with the allowance already spent.
+const ADMIN_APPROVE: AdminLimit = AdminLimit {
+    bucket: "admin-approve",
+    limit: 60,
+    window_ms: ADMIN_WINDOW_MS,
+    message: "Too many requests",
+};
+/// `60` declines every five minutes, per admin, in its own bucket.
+const ADMIN_DECLINE: AdminLimit = AdminLimit {
+    bucket: "admin-decline",
+    limit: 60,
+    window_ms: ADMIN_WINDOW_MS,
+    message: "Too many requests",
+};
 /// `30` grab triggers every five minutes, per admin. Tighter, because each one costs an external
 /// fan-out across every indexer rather than a row.
-pub(crate) const ADMIN_GRAB_LIMIT: u32 = 30;
+pub(crate) const ADMIN_GRAB: AdminLimit = AdminLimit {
+    bucket: "admin-grab",
+    limit: 30,
+    window_ms: ADMIN_WINDOW_MS,
+    message: "Too many requests",
+};
 const ADMIN_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// Approve a pending request: queue the item, and grab a pre-picked release if there is one.
@@ -677,13 +698,7 @@ async fn approve(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    let session = match admin_gate(
-        &state,
-        &headers,
-        session,
-        "admin-approve",
-        ADMIN_DECISION_LIMIT,
-    ) {
+    let session = match admin_gate(&state, &headers, session, &ADMIN_APPROVE) {
         Ok(session) => session,
         Err(refusal) => return *refusal,
     };
@@ -903,13 +918,7 @@ async fn decline(
     session: MaybeSession,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(refusal) = admin_gate(
-        &state,
-        &headers,
-        session,
-        "admin-decline",
-        ADMIN_DECISION_LIMIT,
-    ) {
+    if let Err(refusal) = admin_gate(&state, &headers, session, &ADMIN_DECLINE) {
         return *refusal;
     }
 
@@ -1084,7 +1093,7 @@ async fn regrab(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    if let Err(refusal) = admin_gate(&state, &headers, session, "admin-grab", ADMIN_GRAB_LIMIT) {
+    if let Err(refusal) = admin_gate(&state, &headers, session, &ADMIN_GRAB) {
         return *refusal;
     }
 
@@ -1249,51 +1258,6 @@ async fn re_search(state: &AppState, item: &um_models::MonitoredItem) -> Respons
         return server_error("grabbing a release", err);
     }
     Json(json!({ "status": "grabbed" })).into_response()
-}
-
-/// `verifyOrigin()`, `requireAdmin()`, then the acting admin's rate limit.
-///
-/// The limit is keyed on **who is acting, not where from**: an admin behind a shared address must
-/// not be throttled by a colleague's work, and an admin is trusted enough that the ceiling is a
-/// runaway-script guard rather than an abuse one.
-/// The refusal is boxed because `clippy::result_large_err` rejects an `axum::Response` in an
-/// error position — the same lint [`Refusal`] is a one-byte enum for. There is no small enum to
-/// return here, since the rate-limited answer carries a `Retry-After` computed per call.
-pub(crate) fn admin_gate(
-    state: &AppState,
-    headers: &HeaderMap,
-    session: MaybeSession,
-    bucket: &str,
-    limit: u32,
-) -> Result<SessionData, Box<Response>> {
-    // The session is read before the gate so the key can name the admin; `admin_refusal` consumes
-    // it, so it is cloned out first.
-    let identity = session.0.clone();
-    if let Some(refusal) = admin_refusal(state, headers, session) {
-        return Err(Box::new(refusal.into_response()));
-    }
-    let session = identity.expect("admin_refusal accepted a request with no session");
-
-    let decision = state.rate_limiter.check(
-        &format!("{bucket}:{}", session.user_id),
-        limit,
-        ADMIN_WINDOW_MS,
-        now_ms(),
-    );
-    if !decision.allowed {
-        return Err(Box::new(
-            (
-                StatusCode::TOO_MANY_REQUESTS,
-                [(
-                    "retry-after",
-                    (decision.retry_after_ms / 1000).max(1).to_string(),
-                )],
-                Json(json!({ "error": "Too many requests" })),
-            )
-                .into_response(),
-        ));
-    }
-    Ok(session)
 }
 
 /// The request as it now stands, with whatever the handler wants to say alongside it.

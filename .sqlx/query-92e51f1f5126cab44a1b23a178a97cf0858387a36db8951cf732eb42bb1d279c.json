@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            u.id                            AS \"id!: String\",\n            u.username,\n            u.email,\n            u.role,\n            u.created_at,\n            u.updated_at,\n            u.last_login,\n            u.is_active,\n            u.invite_used,\n            u.force_pw_change,\n            u.display_name,\n            u.first_name,\n            u.last_name,\n            u.bio,\n            u.location,\n            u.default_quality_profile_id,\n            u.is_guest,\n            (SELECT COUNT(*) FROM watch_events WHERE user_id = u.id) AS \"watch_count!: i64\"\n        FROM users u\n        WHERE (? = '' OR LOWER(u.username) LIKE ? OR LOWER(COALESCE(u.email, '')) LIKE ?)\n          AND (? = 'all' OR u.role = ?)\n          AND (? <> 'active' OR u.is_active = 1)\n          AND (? <> 'suspended' OR u.is_active = 0)\n        ORDER BY u.created_at DESC\n        LIMIT ? OFFSET ?\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "username",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "email",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "role",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_login",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_active",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "invite_used",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "force_pw_change",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "first_name",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "last_name",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "bio",
+        "ordinal": 13,
+        "type_info": "Text"
+      },
+      {
+        "name": "location",
+        "ordinal": 14,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_quality_profile_id",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "is_guest",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "watch_count!: i64",
+        "ordinal": 17,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "92e51f1f5126cab44a1b23a178a97cf0858387a36db8951cf732eb42bb1d279c"
+}

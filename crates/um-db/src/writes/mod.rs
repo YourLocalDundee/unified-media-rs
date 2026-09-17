@@ -5,6 +5,7 @@
 //! than an error.
 
 pub mod account;
+pub mod admin;
 pub mod auth;
 pub mod collections;
 pub mod grab_blocklist;
