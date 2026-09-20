@@ -36,6 +36,8 @@ use common::*;
 ///   `/export`s, `GET /api/admin/settings` and `GET /api/admin/collections` — reads. The
 ///   reference guards only its mutating admin handlers with `verifyOrigin()`, so these take
 ///   `RequireAdmin` as an extractor and there is no ordering to invert.
+/// * `GET /api/admin/server-status` — a read, and the same reason. It reaches the download
+///   client, but only to ask it its version.
 /// * `GET /api/qbit/{path}`, `GET /api/auth/history`, `GET /api/auth/profile/sessions`,
 ///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}`,
 ///   `GET /api/quality-profiles`, `GET /api/quality-profiles/{id}`,
@@ -194,6 +196,7 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ),
         ("DELETE", "/api/admin/collections/1", None),
         ("POST", "/api/admin/collections/1/sync", None),
+        ("POST", "/api/admin/notify/test", None),
     ]
 }
 

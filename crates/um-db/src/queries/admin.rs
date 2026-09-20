@@ -714,3 +714,33 @@ pub async fn audit_export(
     .await?;
     Ok(rows)
 }
+
+/// The four table counts under the server-status page's database heading.
+///
+/// One query rather than four round trips. Every count is of a whole table, so there is nothing
+/// to filter and nothing to index for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerCounts {
+    pub users: i64,
+    pub sessions: i64,
+    pub watches: i64,
+    #[serde(rename = "auditEntries")]
+    pub audit_entries: i64,
+}
+
+/// How much of each thing the database holds.
+pub async fn server_counts(pool: &SqlitePool) -> Result<ServerCounts> {
+    let row = sqlx::query_as!(
+        ServerCounts,
+        r#"
+        SELECT
+            (SELECT COUNT(*) FROM users)        AS "users!: i64",
+            (SELECT COUNT(*) FROM sessions)     AS "sessions!: i64",
+            (SELECT COUNT(*) FROM watch_events) AS "watches!: i64",
+            (SELECT COUNT(*) FROM audit_log)    AS "audit_entries!: i64"
+        "#
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}

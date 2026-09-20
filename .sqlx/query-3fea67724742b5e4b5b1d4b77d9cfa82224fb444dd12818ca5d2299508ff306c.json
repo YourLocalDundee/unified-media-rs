@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            (SELECT COUNT(*) FROM users)        AS \"users!: i64\",\n            (SELECT COUNT(*) FROM sessions)     AS \"sessions!: i64\",\n            (SELECT COUNT(*) FROM watch_events) AS \"watches!: i64\",\n            (SELECT COUNT(*) FROM audit_log)    AS \"audit_entries!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "users!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "sessions!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "watches!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "audit_entries!: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3fea67724742b5e4b5b1d4b77d9cfa82224fb444dd12818ca5d2299508ff306c"
+}

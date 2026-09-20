@@ -2,7 +2,7 @@
 //! the headline stats, the monitoring roster, the activity and audit feeds, and the two CSV
 //! exports.
 //!
-//! Twenty-two operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
+//! Twenty-four operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
 //! the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the
@@ -45,6 +45,7 @@ use serde_json::{json, Value};
 use um_auth::extract::{MaybeSession, RequireAdmin};
 use um_auth::middleware::now_ms;
 use um_auth::{client_ip, password};
+use um_clients::notify::{MediaAvailable, Notifier, NotifyChannels};
 use um_db::writes::admin::UserEdit;
 
 use crate::routes::account::{hash_off_thread, is_valid_username, json_body, looks_like_email, ok};
@@ -100,6 +101,8 @@ pub fn router() -> Router<Arc<AppState>> {
             patch(edit_collection).delete(remove_collection),
         )
         .route("/api/admin/collections/{id}/sync", post(sync_collection))
+        .route("/api/admin/notify/test", post(notify_test))
+        .route("/api/admin/server-status", get(server_status))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1319,9 +1322,268 @@ fn collection_id(raw: &str) -> Option<i64> {
     parsed.is_finite().then_some(parsed as i64)
 }
 
+// ── checking the notification channels ─────────────────────────────────────────────────────────
+
+/// `10` test notifications an hour, per admin.
+///
+/// Every call fires a real webhook at a real Discord or ntfy server, so the ceiling is low and the
+/// message says so. A stuck button must not spam the admin's own channel.
+const NOTIFY_TEST: AdminLimit = AdminLimit {
+    bucket: "notify-test",
+    limit: 10,
+    window_ms: 60 * 60 * 1000,
+    message: "Too many test notifications. Try again later.",
+};
+
+/// `POST /api/admin/notify/test` — send a sample availability notification to every configured
+/// channel, so an admin can tell a working webhook from a typo.
+///
+/// **The master toggle is deliberately ignored.** `notify_on_available` being off is exactly when
+/// someone is most likely to be setting the channels up, and a test that silently did nothing
+/// would be worse than no test at all.
+///
+/// The three answers are different things:
+///
+/// * **400** — nothing is configured. There was nothing to test, so this is not a failure of the
+///   channels, it is a failure to have any.
+/// * **502** — at least one channel was tried and did not accept it. The per-channel results say
+///   which and why.
+/// * **200** — every configured channel took it. Whether a human sees it is not something this
+///   can know.
+async fn notify_test(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+) -> Response {
+    if let Err(refusal) = admin_gate(&state, &headers, session, &NOTIFY_TEST) {
+        return *refusal;
+    }
+
+    // The same two keys `KNOWN_SETTING_KEYS` allows and the background job reads. Composed here
+    // rather than shared with `um-automation`: it is two settings reads, and a crate for that
+    // would cost more than it saves.
+    let channels = match (
+        um_db::queries::settings::get(&state.pool, "notify_discord_webhook").await,
+        um_db::queries::settings::get(&state.pool, "notify_ntfy_url").await,
+    ) {
+        (Ok(discord), Ok(ntfy)) => NotifyChannels {
+            discord_webhook: discord.unwrap_or_default(),
+            ntfy_url: ntfy.unwrap_or_default(),
+        },
+        (Err(err), _) | (_, Err(err)) => {
+            return server_error("reading the notification channels", err)
+        }
+    };
+
+    let notifier = Notifier::new(channels, reqwest::Client::new());
+    // The reference's sample: a movie that does not exist, from a requester that is the app.
+    let results = notifier
+        .send(&MediaAvailable {
+            title: "Test Notification".to_owned(),
+            year: None,
+            media_type: "movie".to_owned(),
+            tmdb_id: 0,
+            poster_path: None,
+            requested_by: Some("unified-frontend".to_owned()),
+            user_id: None,
+        })
+        .await;
+
+    if results.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "No notification channels configured. Set a Discord webhook or ntfy URL first.",
+            })),
+        )
+            .into_response();
+    }
+
+    let all_ok = results.iter().all(|result| result.ok);
+    let status = if all_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    (status, Json(json!({ "ok": all_ok, "results": results }))).into_response()
+}
+
+// ── how the deployment is doing ────────────────────────────────────────────────────────────────
+
+/// How long to wait on the download client before calling it unreachable.
+///
+/// Three seconds, as the reference waits. This is a status page: an answer of "not responding"
+/// arrives now, and a page that hung for thirty seconds would be worse than one that was wrong.
+const SERVICE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `GET /api/admin/server-status` — the database, the media root, the download client and this
+/// process.
+///
+/// **Every check fails soft.** An unreachable download client or an unreadable media root is
+/// `{ ok: false }` in its own section rather than a 500 for the whole page, because the page
+/// exists to show exactly that.
+///
+/// ### `app.nodeVersion` on a runtime that is not Node
+///
+/// The field is the reference's and the admin page reads it by that name, so it stays. What it
+/// carries here is this service's own version — there is no Node to report, and inventing a
+/// plausible Node version would be a lie a reader might act on. Recorded in `PLAN.md`.
+async fn server_status(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    let counts = match um_db::queries::admin::server_counts(&state.pool).await {
+        Ok(counts) => counts,
+        Err(err) => return server_error("counting what the database holds", err),
+    };
+
+    // Read per request rather than cached at startup, matching the reference's force-dynamic
+    // handler: a status page that reported the configuration the process started with would hide
+    // exactly the kind of mistake it is consulted about.
+    let db_size = std::env::var("DB_PATH")
+        .ok()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map_or(0, |meta| meta.len());
+
+    // `MEDIA_ROOTS` is colon-separated and only the first is checked, as the reference checks it.
+    let media_root = std::env::var("MEDIA_ROOTS").ok().and_then(|roots| {
+        roots
+            .split(':')
+            .find(|root| !root.is_empty())
+            .map(str::to_owned)
+    });
+    let media_ok = media_root
+        .as_ref()
+        .is_some_and(|root| std::fs::metadata(root).is_ok());
+
+    let qbit = probe_download_client().await;
+
+    Json(json!({
+        "db": {
+            "size": db_size,
+            "ok": true,
+            "users": counts.users,
+            "sessions": counts.sessions,
+            "watches": counts.watches,
+            "auditEntries": counts.audit_entries,
+        },
+        "media": { "ok": media_ok, "root": media_root },
+        "qbit": { "ok": qbit.0, "version": qbit.1 },
+        "app": {
+            "nodeVersion": concat!("um-api ", env!("CARGO_PKG_VERSION")),
+            "uptimeMs": state.started_at.elapsed().as_millis() as i64,
+            "memoryMb": resident_mb(),
+        },
+    }))
+    .into_response()
+}
+
+/// Ask the download client what version it is, and treat every failure as "not responding".
+///
+/// `UMT_URL` rather than the reference's `QBT_URL`: this service already names that variable
+/// everywhere else, and two names for one endpoint is how a deployment ends up half-configured.
+/// The default host is the reference's.
+async fn probe_download_client() -> (bool, Option<String>) {
+    let base = std::env::var("UMT_URL").unwrap_or_else(|_| "http://qbittorrent:8080".to_owned());
+    let url = format!("{}/api/v2/app/version", base.trim_end_matches('/'));
+
+    let client = match reqwest::Client::builder()
+        .timeout(SERVICE_PROBE_TIMEOUT)
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => {
+            tracing::warn!(%err, "could not build the status probe client");
+            return (false, None);
+        }
+    };
+    let Ok(response) = client.get(&url).send().await else {
+        return (false, None);
+    };
+    if !response.status().is_success() {
+        return (false, None);
+    }
+    let Ok(text) = response.text().await else {
+        return (false, None);
+    };
+    (true, read_version(&text))
+}
+
+/// The version out of whatever the download client answered with.
+///
+/// qBittorrent answers `/api/v2/app/version` with a bare string like `v4.6.0`, but the same probe
+/// points at anything that will answer, so a JSON body is tried first — `Version`, then `version`,
+/// then `data`, which is the order the reference tries and covers the shapes its own services use.
+/// Anything else is treated as the version itself, trimmed and capped, because a status page
+/// should not render an error document.
+fn read_version(body: &str) -> Option<String> {
+    if let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(body) {
+        return ["Version", "version", "data"]
+            .iter()
+            .find_map(|key| fields.get(*key).and_then(Value::as_str))
+            .map(str::to_owned);
+    }
+    let trimmed = body.trim();
+    Some(trimmed.chars().take(20).collect())
+}
+
+/// This process's resident set size in megabytes, or 0 where that cannot be read.
+///
+/// `VmRSS` from `/proc/self/status`, which is already in kB — the resident-pages count in
+/// `statm` would need the page size, and that is not 4 KiB everywhere (arm64 is often 64 KiB).
+/// RSS is the figure that matters against a container memory limit, which is what the page is for.
+fn resident_mb() -> i64 {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return 0;
+    };
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|value| value.split_whitespace().next())
+        .and_then(|kb| kb.parse::<f64>().ok())
+        .map_or(0, |kb| (kb / 1024.0).round() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_version_string_is_the_version() {
+        assert_eq!(read_version("v4.6.0"), Some("v4.6.0".to_owned()));
+        assert_eq!(read_version("  v4.6.0\n"), Some("v4.6.0".to_owned()));
+    }
+
+    #[test]
+    fn a_json_body_gives_up_its_version_field_in_the_references_order() {
+        assert_eq!(
+            read_version(r#"{"Version":"4.6.0"}"#),
+            Some("4.6.0".to_owned())
+        );
+        assert_eq!(
+            read_version(r#"{"version":"4.6.0"}"#),
+            Some("4.6.0".to_owned())
+        );
+        assert_eq!(
+            read_version(r#"{"data":"4.6.0"}"#),
+            Some("4.6.0".to_owned())
+        );
+        // Capitalised wins, because it is tried first.
+        assert_eq!(
+            read_version(r#"{"version":"lower","Version":"upper"}"#),
+            Some("upper".to_owned())
+        );
+        // A JSON object with none of them is a version nobody can read, not an error.
+        assert_eq!(read_version(r#"{"unrelated":1}"#), None);
+    }
+
+    #[test]
+    fn a_long_answer_is_capped_rather_than_rendered() {
+        // An error page where a version was expected must not become the status line.
+        let html = "<!doctype html><html><head><title>Bad Gateway</title></head></html>";
+        assert_eq!(read_version(html).expect("version").chars().count(), 20);
+    }
 
     #[test]
     fn a_formula_cell_is_neutralised_before_it_reaches_a_spreadsheet() {

@@ -80,11 +80,17 @@ impl Channel {
 }
 
 /// What one channel did with one payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serialisable because `POST /api/admin/notify/test` answers with a list of these: an admin
+/// checking their webhook config needs to see which channel failed and why, not just that
+/// something did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChannelResult {
     pub channel: Channel,
     pub ok: bool,
-    /// Present only on a failure, and short enough to log.
+    /// Present only on a failure, and short enough to log. Omitted from the JSON rather than
+    /// serialised as null, matching the reference's optional field.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 

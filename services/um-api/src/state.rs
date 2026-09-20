@@ -39,6 +39,12 @@ pub struct AppState {
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
+    /// When this process came up, for `GET /api/admin/server-status`.
+    ///
+    /// An `Instant` rather than a wall-clock time because the question is "how long has this been
+    /// running", and a clock that steps — an NTP correction, a container resuming — must not make
+    /// the answer jump or go negative.
+    pub started_at: std::time::Instant,
 }
 
 impl AppState {
@@ -53,6 +59,7 @@ impl AppState {
             indexer: None,
             jobs: crate::routes::jobs::JobRegistry::new(),
             rate_limiter: RateLimiter::new(),
+            started_at: std::time::Instant::now(),
         }
     }
 

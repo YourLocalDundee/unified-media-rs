@@ -80,7 +80,7 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-The **admin surface** is the group outside that lane, and 22 of its 26 operations are served:
+The **admin surface** is the group outside that lane, and 24 of its 26 operations are served:
 all eight of `/api/admin/users` — the per-user detail page, the handover-credential flow that
 replaced invite codes, and the three protections that keep an admin from locking themselves or the
 deployment out — and the six dashboard reads: stats, the monitoring roster, the activity and audit
@@ -112,16 +112,31 @@ with it.
 the row and the monitored items do not, which is one migration away from being untrue, so there is
 a test holding that line.
 
-**Next, and the last four in the group:** `indexers/compare` (the indexer fan-out),
-`notify/test` (a real Discord or ntfy webhook), `admin/media/{id}` (the purge path — disk,
-download client and rows), and `server-status` (process introspection plus a live call to the
-download client). Cost these before starting rather than during. `server-status` in particular
-reports `app.nodeVersion`, which this port has to answer for a runtime that is not Node — a
-decision rather than a port.
+**The notification test and the status page** are served too. The test deliberately ignores the
+`notify_on_available` master toggle — that toggle being off is exactly when someone is setting the
+channels up — and its three answers mean different things: 400 is nothing configured, 502 is a
+channel that refused, 200 is every channel taking it. The status page fails soft in every section,
+because showing which dependency is down is the whole job.
+
+**Next, and the last two in the group:** `POST /api/admin/indexers/compare` and
+`DELETE /api/admin/media/{id}`. Neither is a small one.
+
+*Compare* runs one search against two named indexers and diffs the results. The reference does it
+in-process because it owns the adapters; here `um-indexer` owns them and `um-api` reaches it over
+HTTP, which currently exposes only the fan-out `/search` and `/indexers/status`. So this needs a
+way to search **one named indexer** — a new endpoint on `um-indexer`, or a parameter on the
+existing one. That is a cross-service decision and is why it is still open rather than done.
+
+*Delete from server* is the destructive one: it unlinks the files, tidies the now-empty season and
+series directories, deletes the torrents from the download client with their data, and then clears
+six tables. The reference's own comment records the audit finding behind it — the file deletion is
+scoped to the explicit `media_items` id and its children, **never** a broad `tmdb_id + type` match.
+Whatever implements it should keep that scoping and will want the directory-tidying half shared
+with the auto-delete job rather than written twice.
 
 Then media scan, subtitles, the indexer and subtitle CRUD groups, push and deep-health.
 
-**83 of the contract's 141 operations are served** as of the collections surface. Do not trust that
+**85 of the contract's 141 operations are served** as of the status page. Do not trust that
 number: it is wrong the moment the next group lands. It is measured by diffing the `paths` of
 `contracts/openapi.yaml` against the `.route(` calls in `services/um-api/src/routes/*.rs`,
 normalising `/api` and `{param}` away — a dozen lines of Python, and worth rewriting rather than
@@ -223,6 +238,10 @@ The departures so far, each with its reason:
   `/api/admin/audit/export?from=yesterday` is the fourth: an unparseable date is `NaN` through
   `new Date(...).getTime()`, which better-sqlite3 refuses to bind. Here an unreadable date opens
   that end of the range instead, so the export succeeds over everything rather than failing.
+* **`server-status` reports what is actually running.** `app.nodeVersion` keeps its name, because
+  the admin page reads it by that name, but there is no Node in this port and it carries the
+  service's own version instead. Reporting a plausible Node version would be a lie a reader might
+  act on, and dropping the field would break the page that renders it.
 * **The admin user roster does not serve password hashes.** `GET /api/admin/users` selects `u.*`
   in the TypeScript, so every account's bcrypt hash is in the JSON behind the admin user list.
   Nothing renders it, `contracts/openapi.yaml` does not name it among `AdminUserSummary`'s
