@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM media_requests WHERE tmdb_id = ? AND media_type = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "93ab968c4bcb40e7195dfbbbb84b12e37e5ca1c203b07673e33ea6018f3139ba"
+}

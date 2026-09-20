@@ -18,3 +18,75 @@ pub async fn forget_item(pool: &SqlitePool, media_id: &str) -> Result<()> {
         .await?;
     Ok(())
 }
+
+/// Delete everything a purge removes from the database, in one transaction.
+///
+/// Returns how many `media_items` rows went, which is what the admin sees.
+///
+/// One transaction where the reference runs a `db.transaction()` around the same statements, and
+/// for the same reason: a purge that removed the item but left its watch state, or took the
+/// monitored item and left the request that created it, would leave the library describing
+/// something that is not there any more.
+///
+/// The automation rows are matched on `tmdb_id + type` rather than by id, because that is what
+/// ties a library title to the thing that fetched it — and unlike the file deletion, a row is
+/// recoverable by asking for the title again.
+pub async fn purge(
+    pool: &SqlitePool,
+    row_ids: &[String],
+    tmdb_id: Option<i64>,
+    media_type: &str,
+) -> Result<u64> {
+    let mut tx = pool.begin().await?;
+    let mut removed = 0;
+
+    for id in row_ids {
+        sqlx::query!("DELETE FROM media_watch_state WHERE media_id = ?", id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query!("DELETE FROM media_items WHERE id = ?", id)
+            .execute(&mut *tx)
+            .await?;
+        removed += 1;
+    }
+
+    if let Some(tmdb_id) = tmdb_id {
+        // A subquery where the reference loops over the ids it just read. Same rows, one
+        // statement, and no window in which a monitored item could appear between the two.
+        sqlx::query!(
+            "DELETE FROM grab_results
+              WHERE monitored_item_id IN
+                    (SELECT id FROM monitored_items WHERE tmdb_id = ? AND type = ?)",
+            tmdb_id,
+            media_type
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM grab_history
+              WHERE item_id IN
+                    (SELECT id FROM monitored_items WHERE tmdb_id = ? AND type = ?)",
+            tmdb_id,
+            media_type
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM monitored_items WHERE tmdb_id = ? AND type = ?",
+            tmdb_id,
+            media_type
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM media_requests WHERE tmdb_id = ? AND media_type = ?",
+            tmdb_id,
+            media_type
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(removed)
+}

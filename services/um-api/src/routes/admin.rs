@@ -2,7 +2,7 @@
 //! the headline stats, the monitoring roster, the activity and audit feeds, and the two CSV
 //! exports.
 //!
-//! Twenty-four operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
+//! Twenty-five operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
 //! the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the
@@ -38,7 +38,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -103,6 +103,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/admin/collections/{id}/sync", post(sync_collection))
         .route("/api/admin/notify/test", post(notify_test))
         .route("/api/admin/server-status", get(server_status))
+        .route("/api/admin/media/{id}", delete(purge_media))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1543,6 +1544,85 @@ fn resident_mb() -> i64 {
         .and_then(|value| value.split_whitespace().next())
         .and_then(|kb| kb.parse::<f64>().ok())
         .map_or(0, |kb| (kb / 1024.0).round() as i64)
+}
+
+// ── deleting a title from the server ───────────────────────────────────────────────────────────
+
+/// `DELETE /api/admin/media/{id}` — remove a library title from disk, from the download client and
+/// from the database.
+///
+/// The most destructive thing this service does, and the only one with no undo. What it removes is
+/// scoped to the explicit id — and, for a series, its seasons and episodes — rather than to
+/// everything sharing a TMDB id, which is an audit finding the reference records and this keeps.
+///
+/// **The reference checks the origin second here, and this does not follow it.** Its handler runs
+/// `requireAdmin()` and only then `verifyOrigin()`, which is the inversion
+/// `tests/refusal_ordering.rs` exists to catch — under this port's 401/403-as-JSON departure it
+/// would answer 401 to an anonymous cross-origin probe and 403 to a signed-in one, telling the
+/// probe whether the browser it came from holds a session. The reference gets away with it because
+/// it redirects both. So this route takes the origin first like every other write in the file, and
+/// is in that test's table with them.
+///
+/// The cost of the change is one message: the reference answers `Invalid origin` here where every
+/// other route answers `Forbidden`. `Forbidden` is what a caller gets, because a refusal that
+/// names which check failed is the thing being avoided.
+///
+/// A partial result is still a 200 with the summary: the `errors` list says which part is
+/// outstanding. The only 500 is a database failure, because that is the part that cannot be
+/// half-done.
+async fn purge_media(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+) -> Response {
+    let acting = session.0.clone();
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let acting = acting.expect("admin_refusal accepted a request with no session");
+
+    if id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "id is required");
+    }
+
+    let roots = um_storage::MediaRoots::from_env();
+    let downloads = state
+        .downloads
+        .as_ref()
+        .map(|client| client.as_ref() as &dyn um_clients::download::DownloadClient);
+
+    let summary = match um_storage::purge_media_item(&state.pool, &roots, downloads, &id).await {
+        Ok(Some(summary)) => summary,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("purging a library title", err),
+    };
+
+    audit(
+        &state,
+        "admin_action",
+        json!({
+            "action": "delete_media",
+            "id": id,
+            "title": summary.title,
+            "filesDeleted": summary.files_deleted,
+            "torrentsDeleted": summary.torrents_deleted,
+            "rowsDeleted": summary.rows_deleted,
+        }),
+        Some(&acting.user_id),
+        Some(&acting.username),
+        None,
+        now_ms(),
+    )
+    .await;
+
+    let mut body = json!({ "ok": true });
+    if let (Value::Object(body), Ok(Value::Object(summary))) =
+        (&mut body, serde_json::to_value(&summary))
+    {
+        body.extend(summary);
+    }
+    Json(body).into_response()
 }
 
 #[cfg(test)]

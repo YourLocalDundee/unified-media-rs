@@ -14,6 +14,7 @@ um-clients.workspace = true
 um-rank.workspace = true
 um-grab.workspace = true
 um-collections.workspace = true
+um-storage.workspace = true
 tokio.workspace = true
 axum.workspace = true
 tracing.workspace = true
@@ -28,4 +29,5 @@ reqwest.workspace = true
 sqlx.workspace = true
 tower = { version = "0.5", features = ["util"] }
 wiremock.workspace = true
+tempfile.workspace = true
 um-db = { workspace = true, features = ["testing"] }

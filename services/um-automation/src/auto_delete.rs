@@ -27,11 +27,7 @@ use std::path::Path;
 use tracing::{info, warn};
 use um_db::{queries, writes, SqlitePool};
 
-use crate::paths::MediaRoots;
-
-/// Subtitle files sit beside the media file and are not tracked in `media_items`, so they are swept
-/// by extension rather than by row.
-const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sub"];
+use um_storage::{prune_empty, remove_subtitles, MediaRoots};
 
 /// Run one pass, returning how many requests were expired.
 pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::Result<u64> {
@@ -106,37 +102,4 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
     }
 
     Ok(freed)
-}
-
-/// Delete the subtitle files sitting beside a media file. Best-effort throughout: a directory that
-/// has already been cleaned up is the normal case, not a problem.
-fn remove_subtitles(directory: &Path) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_subtitle = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .is_some_and(|extension| SUBTITLE_EXTENSIONS.contains(&extension.as_str()));
-        if is_subtitle {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// Remove a directory if it is empty and inside a media root, then try its parent once — a season
-/// directory emptying usually empties the show directory above it.
-fn prune_empty(roots: &MediaRoots, directory: &Path) {
-    let remove_if_empty = |dir: &Path| {
-        if roots.is_prunable(dir) && std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()) {
-            let _ = std::fs::remove_dir(dir);
-        }
-    };
-    remove_if_empty(directory);
-    if let Some(parent) = directory.parent() {
-        remove_if_empty(parent);
-    }
 }

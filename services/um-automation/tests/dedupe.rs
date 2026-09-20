@@ -9,9 +9,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use um_automation::client::{TorrentLister, TorrentPurger};
 use um_automation::dedupe::resolve;
-use um_automation::paths::MediaRoots;
 use um_clients::download::{DetailedTorrent, DownloadError};
 use um_db::testing::TestDb;
+use um_storage::MediaRoots;
 
 const NOW_MS: i64 = 1_787_400_000_000;
 const HOUR_MS: i64 = 3_600_000;

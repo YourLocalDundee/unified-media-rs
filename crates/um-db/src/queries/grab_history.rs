@@ -200,3 +200,27 @@ pub async fn latest_for_title(
     .await?;
     Ok(row)
 }
+
+/// Every info hash grabbed for a title, so a purge can take its torrents with it.
+///
+/// Distinct, because the same release can be grabbed more than once — an upgrade, or a retry after
+/// a stall — and asking the download client to delete one hash twice is a pointless round trip.
+pub async fn hashes_for_title(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<Vec<String>> {
+    let rows = sqlx::query_scalar!(
+        r#"
+        SELECT DISTINCT gh.info_hash AS "info_hash!: String"
+        FROM grab_history gh
+        JOIN monitored_items mi ON mi.id = gh.item_id
+        WHERE mi.tmdb_id = ? AND mi.type = ?
+        "#,
+        tmdb_id,
+        media_type
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter(|hash| !hash.is_empty()).collect())
+}

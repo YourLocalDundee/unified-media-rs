@@ -80,7 +80,7 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-The **admin surface** is the group outside that lane, and 24 of its 26 operations are served:
+The **admin surface** is the group outside that lane, and 25 of its 26 operations are served:
 all eight of `/api/admin/users` — the per-user detail page, the handover-credential flow that
 replaced invite codes, and the three protections that keep an admin from locking themselves or the
 deployment out — and the six dashboard reads: stats, the monitoring roster, the activity and audit
@@ -118,25 +118,34 @@ channels up — and its three answers mean different things: 400 is nothing conf
 channel that refused, 200 is every channel taking it. The status page fails soft in every section,
 because showing which dependency is down is the whole job.
 
-**Next, and the last two in the group:** `POST /api/admin/indexers/compare` and
-`DELETE /api/admin/media/{id}`. Neither is a small one.
+**The purge** — `DELETE /api/admin/media/{id}` — is served, and is the only operation in this
+port with no undo. Three things hold it in place, all of them tested:
 
-*Compare* runs one search against two named indexers and diffs the results. The reference does it
-in-process because it owns the adapters; here `um-indexer` owns them and `um-api` reaches it over
-HTTP, which currently exposes only the fan-out `/search` and `/indexers/status`. So this needs a
-way to search **one named indexer** — a new endpoint on `um-indexer`, or a parameter on the
-existing one. That is a cross-service decision and is why it is still open rather than done.
+* **File deletion is scoped to the explicit `media_items` id** and, for a series, its children —
+  never a `tmdb_id + type` match. That scoping is an audit finding the reference records.
+* **Directories are only tidied inside a media root.** `um-storage` is a crate for that guard
+  alone: `MediaRoots::is_prunable` is what stops a bad `file_path` aiming `rmdir` outside the
+  library, the auto-delete job already had it, and sharing it beat writing a second one. Third
+  extraction on the `um-grab` argument, after `um-collections`.
+* **Everything short of the database fails partially.** An unreachable download client or a file
+  already gone is named in the summary's `errors` and the purge finishes; leaving the rows behind
+  would make the library describe things that are not there.
 
-*Delete from server* is the destructive one: it unlinks the files, tidies the now-empty season and
-series directories, deletes the torrents from the download client with their data, and then clears
-six tables. The reference's own comment records the audit finding behind it — the file deletion is
-scoped to the explicit `media_items` id and its children, **never** a broad `tmdb_id + type` match.
-Whatever implements it should keep that scoping and will want the directory-tidying half shared
-with the auto-delete job rather than written twice.
+Its refusal order is **deliberately not the reference's**. That handler runs `requireAdmin()`
+before `verifyOrigin()`, which under the 401/403-as-JSON departure above would tell a cross-origin
+probe whether the browser it came from holds a session. The reference redirects both, so the leak
+would be this port's to introduce. `tests/refusal_ordering.rs` carries the route and the reason.
+
+**One operation is left in the group: `POST /api/admin/indexers/compare`.** It runs one search
+against two named indexers and diffs the results. The reference does it in-process because it owns
+the adapters; here `um-indexer` owns them and `um-api` reaches it over HTTP, which exposes only the
+fan-out `/search` and `/indexers/status`. So it needs a way to search **one named indexer** — a new
+endpoint on `um-indexer`, or a parameter on the existing one. That is a cross-service decision
+rather than a porting job, which is why it is the one still open.
 
 Then media scan, subtitles, the indexer and subtitle CRUD groups, push and deep-health.
 
-**85 of the contract's 141 operations are served** as of the status page. Do not trust that
+**86 of the contract's 141 operations are served** as of the purge. Do not trust that
 number: it is wrong the moment the next group lands. It is measured by diffing the `paths` of
 `contracts/openapi.yaml` against the `.route(` calls in `services/um-api/src/routes/*.rs`,
 normalising `/api` and `{param}` away — a dozen lines of Python, and worth rewriting rather than

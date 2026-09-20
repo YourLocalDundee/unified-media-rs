@@ -1,15 +1,13 @@
-//! The library tree, and the one contract every path in this service has to keep.
+//! Where the library lives on disk, and how files are taken off it.
 //!
-//! **Every container mounts the library at the same path, and `MEDIA_ROOTS` names the directories
-//! inside it that the scanner indexes.** Neither half can be relaxed. The download client resolves
-//! the paths it is given, this service resolves its own, and the scanner only ever looks inside
-//! `MEDIA_ROOTS` — so a path spelled differently in any one of the three produces a silent failure
-//! rather than an error. Files land somewhere real but unwatched (or in a container's writable
-//! layer, where they vanish on recreate), and the item never leaves `grabbed`.
+//! Two callers need this: the auto-delete job giving back the slot a quick request borrowed, and
+//! `DELETE /api/admin/media/{id}` removing a title on purpose. A service cannot depend on another
+//! service, so the shared half is a crate — the same move `um-grab` and `um-collections` made.
 //!
-//! That is why a target directory is derived from the configured roots rather than written out as
-//! a literal, and why a missing root is [`None`] instead of a default: guessing past a
-//! misconfiguration is exactly the failure this shape exists to prevent.
+//! **[`MediaRoots::is_prunable`] is the reason this is shared rather than copied.** Tidying an
+//! empty directory means `rmdir`, and a `file_path` that points outside the library would
+//! otherwise aim that at somewhere it has no business. The guard says what may be removed, and
+//! every sweep here goes through it.
 
 use std::path::{Path, PathBuf};
 
@@ -234,4 +232,159 @@ mod tests {
             Some(PathBuf::from("/media/movies/Face-Off (1997)"))
         );
     }
+}
+
+/// Subtitle files sit beside the media file and are not tracked in `media_items`, so they are
+/// swept by extension rather than by row.
+const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sub"];
+
+/// Delete the subtitle files sitting beside a media file. Best-effort throughout: a directory that
+/// has already been cleaned up is the normal case, not a problem.
+pub fn remove_subtitles(directory: &Path) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_subtitle = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .is_some_and(|extension| SUBTITLE_EXTENSIONS.contains(&extension.as_str()));
+        if is_subtitle {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Remove a directory if it is empty and inside a media root, then try its parent once — a season
+/// directory emptying usually empties the show directory above it.
+pub fn prune_empty(roots: &MediaRoots, directory: &Path) {
+    let remove_if_empty = |dir: &Path| {
+        if roots.is_prunable(dir) && std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    };
+    remove_if_empty(directory);
+    if let Some(parent) = directory.parent() {
+        remove_if_empty(parent);
+    }
+}
+
+// ── removing a title on purpose ────────────────────────────────────────────────────────────────
+
+/// What a purge did, for the admin who asked for it.
+///
+/// `errors` is a list rather than a failure: a purge that cleared the database but could not reach
+/// the download client has still done most of its job, and the admin needs to know which part is
+/// outstanding rather than be told the whole thing failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PurgeSummary {
+    pub title: String,
+    #[serde(rename = "filesDeleted")]
+    pub files_deleted: u64,
+    #[serde(rename = "torrentsDeleted")]
+    pub torrents_deleted: u64,
+    #[serde(rename = "rowsDeleted")]
+    pub rows_deleted: u64,
+    pub errors: Vec<String>,
+}
+
+/// Remove a library title from disk, from the download client, and from the database.
+///
+/// `None` means no such item. Everything else is a summary, including a partial one.
+///
+/// **Destructive and irreversible.** The caller gates it on an admin session and an origin check;
+/// this function assumes that has already happened.
+///
+/// The order is deliberate and is the reference's: files, then torrents, then rows. The rows are
+/// what say where the files were, so deleting them first would strand anything the unlink missed
+/// with nothing left pointing at it.
+///
+/// Three properties worth keeping:
+///
+/// * **File deletion is scoped to the explicit id** and, for a series, its children — never to a
+///   `tmdb_id + type` match. That scoping is an audit finding recorded in the reference.
+/// * **Directories are only tidied inside a media root**, through [`MediaRoots::is_prunable`]. The
+///   reference tidies unguarded; a `file_path` pointing outside the library would aim `rmdir`
+///   somewhere it has no business.
+/// * **A missing file is not an error.** The row is being removed either way, and a file that has
+///   already gone is the normal case for a title someone tidied by hand.
+pub async fn purge_media_item(
+    pool: &um_db::SqlitePool,
+    roots: &MediaRoots,
+    downloads: Option<&dyn um_clients::download::DownloadClient>,
+    id: &str,
+) -> um_db::Result<Option<PurgeSummary>> {
+    let Some(target) = um_db::queries::media::purge_target(pool, id).await? else {
+        return Ok(None);
+    };
+    let mut summary = PurgeSummary {
+        title: target.title.clone(),
+        ..Default::default()
+    };
+
+    let rows = um_db::queries::media::purge_rows(pool, id, target.kind == "series").await?;
+
+    // ── 1. the files, and the directories they leave behind ────────────────────────────────
+    let mut directories = std::collections::BTreeSet::new();
+    for row in &rows {
+        let Some(path) = row.file_path.as_deref().filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        let path = std::path::Path::new(path);
+        if let Some(parent) = path.parent() {
+            directories.insert(parent.to_path_buf());
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => summary.files_deleted += 1,
+            // Already gone. The row still goes, and the directory is still swept.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => summary
+                .errors
+                .push(format!("file {}: {err}", path.display())),
+        }
+    }
+    for directory in &directories {
+        remove_subtitles(directory);
+    }
+    for directory in &directories {
+        prune_empty(roots, directory);
+    }
+
+    // ── 2. the torrents, best effort ───────────────────────────────────────────────────────
+    if let Some(tmdb_id) = target.tmdb_id {
+        let hashes =
+            um_db::queries::grab_history::hashes_for_title(pool, tmdb_id, target.media_type())
+                .await?;
+        if !hashes.is_empty() {
+            match downloads {
+                Some(client) => match client.delete_torrents(&hashes, true).await {
+                    Ok(()) => summary.torrents_deleted = hashes.len() as u64,
+                    // Unreachable client or a hash the client has never heard of: report it and
+                    // finish the purge. Leaving the rows behind would be worse.
+                    Err(err) => summary.errors.push(format!("torrent: {err}")),
+                },
+                None => summary.errors.push(
+                    "torrent: no download client is configured, so its torrents were left alone"
+                        .to_owned(),
+                ),
+            }
+        }
+    }
+
+    // ── 3. the rows ────────────────────────────────────────────────────────────────────────
+    let row_ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
+    summary.rows_deleted =
+        um_db::writes::media::purge(pool, &row_ids, target.tmdb_id, target.media_type()).await?;
+
+    tracing::info!(
+        item = %id,
+        title = %summary.title,
+        files = summary.files_deleted,
+        torrents = summary.torrents_deleted,
+        rows = summary.rows_deleted,
+        "purged a library title"
+    );
+    Ok(Some(summary))
 }

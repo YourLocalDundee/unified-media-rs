@@ -31,8 +31,8 @@ use um_db::{queries, writes, SqlitePool};
 
 use crate::client::TorrentMover;
 use crate::notify::NotifySink;
-use crate::paths::{MediaKind, MediaRoots};
 use crate::scan::LibraryScanner;
+use um_storage::{MediaKind, MediaRoots};
 
 /// Client states that mean the download is finished and every byte is on disk.
 const COMPLETE_STATES: [&str; 7] = [

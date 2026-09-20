@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM grab_history\n              WHERE item_id IN\n                    (SELECT id FROM monitored_items WHERE tmdb_id = ? AND type = ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c9de0f36003f880954072069525f9a04f9254f39cb7808586f6aaca6f5ed4987"
+}

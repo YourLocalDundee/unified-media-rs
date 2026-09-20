@@ -160,6 +160,12 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         // The admin user surface. Every write here is destructive to somebody's account, and all
         // six are refused on the origin before the role or the network is looked at — so a
         // cross-origin probe cannot learn whether the browser it came from holds an admin session.
+        //
+        // `DELETE /api/admin/media/{id}` is in this table by decision rather than by port: the
+        // reference runs `requireAdmin()` ahead of `verifyOrigin()` on that one handler, which
+        // under this port's JSON refusals would answer 401 to an anonymous cross-origin probe and
+        // 403 to a signed-in one. The reference redirects both, so the leak is ours to avoid, not
+        // its to have made.
         (
             "POST",
             "/api/admin/users",
@@ -197,6 +203,7 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ("DELETE", "/api/admin/collections/1", None),
         ("POST", "/api/admin/collections/1/sync", None),
         ("POST", "/api/admin/notify/test", None),
+        ("DELETE", "/api/admin/media/m1", None),
     ]
 }
 

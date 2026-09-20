@@ -166,12 +166,27 @@ const TEMP_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 ///
 /// The caller hashes this, returns it to the admin exactly once, and leaves the account owing a
 /// password change. It is never stored in the clear.
+///
+/// **A draw that the policy would reject is discarded.** Twelve characters from an alphabet of 36
+/// carry about a 0.8% chance of three identical characters in a row, which [`validate`] refuses —
+/// so roughly one generated password in 130 would be one the app's own rules say is not allowed.
+/// The reference has the same gap and never notices, because nothing there validates the password
+/// it generates; that makes it latent rather than absent. Redrawing costs a fraction of a
+/// microsecond against the 250ms of bcrypt that follows.
 pub fn make_temp_password() -> String {
     let mut rng = rand::rng();
-    let drawn: String = (0..12)
-        .map(|_| TEMP_ALPHABET[rng.random_range(0..TEMP_ALPHABET.len())] as char)
-        .collect();
-    format!("{}x!{}", &drawn[..8], &drawn[8..])
+    loop {
+        let drawn: String = (0..12)
+            .map(|_| TEMP_ALPHABET[rng.random_range(0..TEMP_ALPHABET.len())] as char)
+            .collect();
+        // No username to check against: the account this is for is the caller's business, and a
+        // generated password that happened to contain a username is refused at the point it is
+        // typed into a form rather than here.
+        let candidate = format!("{}x!{}", &drawn[..8], &drawn[8..]);
+        if validate(&candidate, "").is_empty() {
+            return candidate;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -180,10 +195,11 @@ mod tests {
 
     #[test]
     fn a_generated_handover_password_passes_the_policy_it_has_to_pass() {
-        // The splice exists for exactly this reason: an upper-case-and-digits draw has neither a
-        // lower-case letter nor a special character, and `validate` wants both. A change to the
-        // alphabet that dropped the splice would ship passwords the app then refuses to accept.
-        for _ in 0..32 {
+        // Two rules are at stake. The splice covers the lower-case and special-character
+        // requirements, which an upper-case-and-digits draw has neither of. The redraw covers the
+        // run-of-three rule, which a draw satisfies about 992 times in 1000 — so this loop is long
+        // enough that the version without the redraw fails it reliably rather than occasionally.
+        for _ in 0..500 {
             let generated = make_temp_password();
             assert_eq!(generated.len(), 14, "{generated}");
             assert!(

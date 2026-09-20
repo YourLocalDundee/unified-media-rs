@@ -14,6 +14,7 @@ um-clients.workspace = true
 um-rank.workspace = true
 um-grab.workspace = true
 um-collections.workspace = true
+um-storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

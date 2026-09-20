@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use um_automation::auto_delete::run;
-use um_automation::paths::MediaRoots;
 use um_db::testing::TestDb;
+use um_storage::MediaRoots;
 
 const NOW_MS: i64 = 1_787_400_000_000;
 const HOUR_MS: i64 = 3_600_000;

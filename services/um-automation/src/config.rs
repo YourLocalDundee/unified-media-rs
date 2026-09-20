@@ -18,7 +18,7 @@ use um_clients::tmdb::TmdbClient;
 use um_clients::trakt::TraktClient;
 use um_db::{queries, SqlitePool};
 
-use crate::paths::MediaRoots;
+use um_storage::MediaRoots;
 
 /// The listen address the compose stack maps.
 pub const DEFAULT_ADDR: &str = "0.0.0.0:8082";

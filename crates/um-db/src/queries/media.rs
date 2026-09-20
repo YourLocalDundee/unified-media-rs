@@ -602,3 +602,89 @@ pub async fn available_years(pool: &SqlitePool, media_type: Option<&str>) -> Res
     };
     Ok(years)
 }
+
+/// The library item a purge is aimed at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurgeTarget {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub tmdb_id: Option<i64>,
+}
+
+impl PurgeTarget {
+    /// `movie` or `tv`, which is how `monitored_items` and `media_requests` name the same thing.
+    ///
+    /// Anything that is not a movie is `tv` — an episode, a season and a series all sit under one
+    /// `tv` row over there, which is the reference's mapping.
+    pub fn media_type(&self) -> &'static str {
+        if self.kind == "movie" {
+            "movie"
+        } else {
+            "tv"
+        }
+    }
+}
+
+/// The item a purge is about, or `None` when nothing owns that id.
+pub async fn purge_target(pool: &SqlitePool, id: &str) -> Result<Option<PurgeTarget>> {
+    let row = sqlx::query_as!(
+        PurgeTarget,
+        r#"
+        SELECT
+            id      AS "id!: String",
+            type    AS "kind!: String",
+            title,
+            tmdb_id
+        FROM media_items
+        WHERE id = ?
+        "#,
+        id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// A row a purge will remove, and the file it points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurgeRow {
+    pub id: String,
+    pub file_path: Option<String>,
+}
+
+/// Every row a purge covers: the item, plus a series' seasons and episodes.
+///
+/// **Scoped to the explicit id**, never to `tmdb_id + type`. The reference's own comment records
+/// that as an audit finding: a broad match would let deleting one title take the files of another
+/// row that happened to share a TMDB id, and file deletion is not a mistake that can be undone.
+/// The two branches are written out because `query_as!` checks a literal.
+pub async fn purge_rows(pool: &SqlitePool, id: &str, series: bool) -> Result<Vec<PurgeRow>> {
+    let rows = if series {
+        sqlx::query_as!(
+            PurgeRow,
+            r#"
+            SELECT id AS "id!: String", file_path
+            FROM media_items
+            WHERE id = ? OR series_id = ?
+            "#,
+            id,
+            id
+        )
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as!(
+            PurgeRow,
+            r#"
+            SELECT id AS "id!: String", file_path
+            FROM media_items
+            WHERE id = ?
+            "#,
+            id
+        )
+        .fetch_all(pool)
+        .await?
+    };
+    Ok(rows)
+}

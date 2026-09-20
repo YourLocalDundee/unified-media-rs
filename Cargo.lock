@@ -2858,6 +2858,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
  "tower",
  "tracing",
@@ -2870,6 +2871,7 @@ dependencies = [
  "um-grab",
  "um-models",
  "um-rank",
+ "um-storage",
  "wiremock",
 ]
 
@@ -2913,6 +2915,7 @@ dependencies = [
  "um-jobs",
  "um-models",
  "um-rank",
+ "um-storage",
  "wiremock",
 ]
 
@@ -3099,6 +3102,20 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "um-db",
+]
+
+[[package]]
+name = "um-storage"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "um-clients",
  "um-db",
 ]
 

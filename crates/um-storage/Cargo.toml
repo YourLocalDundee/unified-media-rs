@@ -1,0 +1,19 @@
+[package]
+name = "um-storage"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+um-db.workspace = true
+um-clients.workspace = true
+tracing.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+async-trait.workspace = true
+um-db = { workspace = true, features = ["testing"] }
