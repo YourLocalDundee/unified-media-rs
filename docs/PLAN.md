@@ -80,7 +80,7 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-The **admin surface** is the group outside that lane, and 17 of its 26 operations are served:
+The **admin surface** is the group outside that lane, and 22 of its 26 operations are served:
 all eight of `/api/admin/users` — the per-user detail page, the handover-credential flow that
 replaced invite codes, and the three protections that keep an admin from locking themselves or the
 deployment out — and the six dashboard reads: stats, the monitoring roster, the activity and audit
@@ -101,16 +101,27 @@ skipped and the request still succeeds** — the reference's `typeof` guard drop
 allowlist has already passed it, so `{"auto_approve": true}` is a 200 that changed nothing. Both
 are reproduced and both are pinned.
 
-**Next in the group, and all of it needs something outside the database:** collections CRUD and
-their sync (TMDB), `indexers/compare` (the indexer fan-out), `notify/test` (a real Discord or ntfy
-webhook), `admin/media/{id}` (the purge path — disk, download client and rows), and
-`server-status` (process introspection plus a live call to the download client). Cost these before
-starting rather than during. `server-status` in particular reports `app.nodeVersion`, which this
-port has to answer for a runtime that is not Node — a decision rather than a port.
+**Monitored collections** are served too, and their sync moved to a crate on the way:
+`um-collections`, for the reason `um-grab` exists. Two callers run a collection sync — the 03:40
+job and an admin who will not wait for tonight — a service cannot depend on another service, and a
+second copy of the ledger rules would drift from the first. `sync_one` answers a `SyncOutcome`
+rather than a count, because the job logs a TMDB failure and moves on while the route answers 502
+with it.
+
+**Unfollowing a collection leaves the films it added in the library.** The ledger cascades with
+the row and the monitored items do not, which is one migration away from being untrue, so there is
+a test holding that line.
+
+**Next, and the last four in the group:** `indexers/compare` (the indexer fan-out),
+`notify/test` (a real Discord or ntfy webhook), `admin/media/{id}` (the purge path — disk,
+download client and rows), and `server-status` (process introspection plus a live call to the
+download client). Cost these before starting rather than during. `server-status` in particular
+reports `app.nodeVersion`, which this port has to answer for a runtime that is not Node — a
+decision rather than a port.
 
 Then media scan, subtitles, the indexer and subtitle CRUD groups, push and deep-health.
 
-**78 of the contract's 141 operations are served** as of the settings routes. Do not trust that
+**83 of the contract's 141 operations are served** as of the collections surface. Do not trust that
 number: it is wrong the moment the next group lands. It is measured by diffing the `paths` of
 `contracts/openapi.yaml` against the `.route(` calls in `services/um-api/src/routes/*.rs`,
 normalising `/api` and `{param}` away — a dozen lines of Python, and worth rewriting rather than

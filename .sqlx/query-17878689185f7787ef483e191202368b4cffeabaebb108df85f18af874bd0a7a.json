@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO monitored_collections\n             (tmdb_collection_id, name, quality_profile_id, enabled, added_count, created_at)\n         VALUES (?, ?, ?, 1, 0, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "17878689185f7787ef483e191202368b4cffeabaebb108df85f18af874bd0a7a"
+}

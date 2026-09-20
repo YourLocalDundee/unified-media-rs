@@ -2,7 +2,7 @@
 //! the headline stats, the monitoring roster, the activity and audit feeds, and the two CSV
 //! exports.
 //!
-//! Seventeen operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
+//! Twenty-two operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
 //! the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the
@@ -91,6 +91,15 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/admin/audit/export", get(audit_export))
         .route("/api/admin/settings", get(settings).put(put_settings))
         .route("/api/admin/sessions/revoke-all", post(revoke_all_sessions))
+        .route(
+            "/api/admin/collections",
+            get(collections).post(create_collection),
+        )
+        .route(
+            "/api/admin/collections/{id}",
+            patch(edit_collection).delete(remove_collection),
+        )
+        .route("/api/admin/collections/{id}/sync", post(sync_collection))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1080,6 +1089,234 @@ async fn revoke_all_sessions(
     .await;
 
     Json(json!({ "ok": true, "revoked": revoked })).into_response()
+}
+
+// ── monitored collections ──────────────────────────────────────────────────────────────────────
+
+/// The profile a collection is followed at when the caller names none.
+const DEFAULT_QUALITY_PROFILE_ID: i64 = 1;
+
+/// `GET /api/admin/collections` — every followed franchise, enabled or not.
+async fn collections(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    match um_db::queries::collections::all(&state.pool).await {
+        Ok(collections) => Json(json!({ "collections": collections })).into_response(),
+        Err(err) => server_error("listing monitored collections", err),
+    }
+}
+
+/// `POST /api/admin/collections` — start following one.
+///
+/// A collection is followed by its TMDB id, and that column is UNIQUE, so following the same
+/// franchise twice is a 409 rather than a second row. Everything it adds goes in as a long-term
+/// monitored movie, so the 48-hour auto-delete window a quick request carries never applies to
+/// one — that rule lives in `um-collections` with the sync, not here.
+async fn create_collection(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    body: Bytes,
+) -> Response {
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let Some(body) = json_body(&body) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+
+    // `Number.isFinite` and a truthiness test, which together refuse 0 as well as a non-number:
+    // TMDB has no collection 0, and the reference's `!tmdbCollectionId` drops it.
+    let tmdb_collection_id = body
+        .get("tmdb_collection_id")
+        .and_then(Value::as_f64)
+        .filter(|id| id.is_finite() && *id != 0.0)
+        .map(|id| id as i64);
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+
+    let (Some(tmdb_collection_id), Some(name)) = (tmdb_collection_id, name) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "tmdb_collection_id (number) and name (string) are required",
+        );
+    };
+    let quality_profile_id = body
+        .get("quality_profile_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(DEFAULT_QUALITY_PROFILE_ID);
+
+    let id = match um_db::writes::collections::create(
+        &state.pool,
+        tmdb_collection_id,
+        name,
+        quality_profile_id,
+        now_ms(),
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(err) if err.is_unique_violation() => {
+            return error(
+                StatusCode::CONFLICT,
+                "Collection is already being monitored",
+            )
+        }
+        Err(err) => return server_error("creating a monitored collection", err),
+    };
+
+    match um_db::queries::collections::by_id(&state.pool, id).await {
+        Ok(Some(collection)) => (
+            StatusCode::CREATED,
+            Json(json!({ "ok": true, "collection": collection })),
+        )
+            .into_response(),
+        Ok(None) => server_error(
+            "reading back a monitored collection",
+            "the row was gone immediately after it was written",
+        ),
+        Err(err) => server_error("reading back a monitored collection", err),
+    }
+}
+
+/// `PATCH /api/admin/collections/{id}` — pause one, or change the profile it follows at.
+///
+/// **The row is read before the body**, which is the reference's order and is visible: a patch
+/// carrying malformed JSON at an id nothing owns is a 404, not a 400.
+///
+/// An edit naming neither field answers with the unchanged row rather than `Nothing to update`.
+/// That is the opposite of what `PATCH /api/admin/users/{id}` does, and both are the reference's.
+async fn edit_collection(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+
+    let Some(id) = collection_id(&id) else {
+        return error(StatusCode::NOT_FOUND, "Not found");
+    };
+    match um_db::queries::collections::by_id(&state.pool, id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("reading a monitored collection", err),
+    }
+
+    let Some(body) = json_body(&body) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+    // Types are checked rather than coerced here, unlike the user patch: the reference takes
+    // `enabled` only when it is a real boolean and `quality_profile_id` only when it is a number,
+    // and anything else is left out of the patch rather than refused.
+    let edit = um_db::writes::collections::CollectionEdit {
+        enabled: body.get("enabled").and_then(Value::as_bool).map(i64::from),
+        quality_profile_id: body.get("quality_profile_id").and_then(Value::as_i64),
+    };
+
+    if let Err(err) = um_db::writes::collections::update(&state.pool, id, &edit).await {
+        return server_error("updating a monitored collection", err);
+    }
+    match um_db::queries::collections::by_id(&state.pool, id).await {
+        Ok(Some(collection)) => {
+            Json(json!({ "ok": true, "collection": collection })).into_response()
+        }
+        Ok(None) => error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => server_error("reading back a monitored collection", err),
+    }
+}
+
+/// `DELETE /api/admin/collections/{id}` — stop following one.
+///
+/// The ledger cascades away with it. **The films it already added stay in the library**:
+/// unfollowing a franchise says nothing about wanting rid of what it brought in.
+///
+/// An id that is not a number is a 400 where an id that is simply unknown is a 404 carrying
+/// `{ ok: false }` — the reference sends the same body either way and varies only the status.
+async fn remove_collection(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let Some(id) = collection_id(&id) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid id");
+    };
+
+    match um_db::writes::collections::delete(&state.pool, id).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({ "ok": false }))).into_response(),
+        Err(err) => server_error("deleting a monitored collection", err),
+    }
+}
+
+/// `POST /api/admin/collections/{id}/sync` — do now what the daily job would do tonight.
+///
+/// The sync itself is `um-collections`, the same code the job runs, so a franchise cannot behave
+/// one way at 03:40 and another way when an admin presses the button.
+///
+/// A TMDB failure is a **502** carrying the message, not a 500: the request was fine and the
+/// upstream was not. The message is also written to the collection's row, so it is still there
+/// when whoever pressed the button has gone.
+async fn sync_collection(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let Some(id) = collection_id(&id) else {
+        return error(StatusCode::NOT_FOUND, "Not found");
+    };
+
+    let collection = match um_db::queries::collections::by_id(&state.pool, id).await {
+        Ok(Some(collection)) => collection,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("reading a monitored collection", err),
+    };
+
+    // An unconfigured dependency is not a bug in the request, which is the line the grab routes
+    // already take when the indexer is missing.
+    let Some(tmdb) = state.tmdb.as_ref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No TMDB client is configured",
+        );
+    };
+
+    match um_collections::sync_one(&state.pool, tmdb, &collection, now_ms()).await {
+        Ok(outcome) => match outcome.error {
+            Some(message) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "added": outcome.added, "error": message })),
+            )
+                .into_response(),
+            None => Json(json!({ "ok": true, "added": outcome.added })).into_response(),
+        },
+        Err(err) => server_error("syncing a monitored collection", err),
+    }
+}
+
+/// A collection id from the path: `parseInt`, then a finiteness check.
+///
+/// `Number.isFinite(parseInt('12abc'))` is true in the reference, because `parseInt` stops at the
+/// first non-digit — so `/api/admin/collections/12abc` addresses collection 12 there, and does
+/// here too.
+fn collection_id(raw: &str) -> Option<i64> {
+    let parsed = js_parse_int(raw);
+    parsed.is_finite().then_some(parsed as i64)
 }
 
 #[cfg(test)]

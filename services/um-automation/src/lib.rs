@@ -8,15 +8,15 @@
 //! The job bodies live beside them: [`grab`] is the loop that finds a release for everything that
 //! wants one, [`mod@reap`] clears out downloads that stalled, and
 //! [`availability`] notices the ones that landed, and [`upgrade`] replaces a copy that is worse
-//! than the profile asked for, and [`collections`] follows a franchise so its films arrive on
-//! their own, as does [`import_lists`] for a list somebody else keeps. [`import`] gets a finished download into the library, and [`auto_delete`] gives back
+//! than the profile asked for. Following a franchise so its films arrive on their own is the
+//! `um-collections` crate, which moved out when `um-api` grew the manual sync an admin reaches
+//! for; [`import_lists`] still lives here and does the same job for a list somebody else keeps. [`import`] gets a finished download into the library, and [`auto_delete`] gives back
 //! the slot a quick request borrowed. [`client`] and [`notify`] are the seams they
 //! reach the outside world through.
 
 pub mod auto_delete;
 pub mod availability;
 pub mod client;
-pub mod collections;
 pub mod config;
 pub mod dedupe;
 pub mod grab;
@@ -30,7 +30,6 @@ pub mod upgrade;
 
 pub use availability::check_availability;
 pub use client::{TorrentLister, TorrentMover, TorrentPurger, TorrentRemover};
-pub use collections::sync_all as sync_collections;
 pub use config::Config;
 pub use dedupe::pick_winner;
 pub use grab::run as grab_wanted;
@@ -40,6 +39,7 @@ pub use notify::NotifySink;
 pub use paths::{MediaKind, MediaRoots};
 pub use reap::{reap, ReapConfig, ReapTarget};
 pub use scan::LibraryScanner;
+pub use um_collections::sync_all as sync_collections;
 pub use um_grab::context::{blocklist, gate_config, tier_table, ProfileContext};
 pub use um_grab::decide::{decide, Decision, DecisionInputs, ScoredCandidate, SkipReason};
 pub use um_jobs::Schedule;

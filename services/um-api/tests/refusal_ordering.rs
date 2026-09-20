@@ -31,8 +31,10 @@ use common::*;
 ///   get wrong.
 /// * `GET /api/party/{id}` — the reference has no `verifyOrigin()` on it, so it serves
 ///   cross-origin reads and adding a check here would refuse something the reference allows.
-/// * `GET /api/admin/users`, `GET /api/admin/users/{id}/monitoring` — reads. The reference
-///   guards only its mutating admin handlers with `verifyOrigin()`, so these two take
+/// * `GET /api/admin/users`, `GET /api/admin/users/{id}/monitoring`, `GET /api/admin/stats`,
+///   `GET /api/admin/monitoring`, `GET /api/admin/activity`, `GET /api/admin/audit`, both
+///   `/export`s, `GET /api/admin/settings` and `GET /api/admin/collections` — reads. The
+///   reference guards only its mutating admin handlers with `verifyOrigin()`, so these take
 ///   `RequireAdmin` as an extractor and there is no ordering to invert.
 /// * `GET /api/qbit/{path}`, `GET /api/auth/history`, `GET /api/auth/profile/sessions`,
 ///   `GET /api/media/resume`, `GET /api/requests`, `GET /api/requests/{id}`,
@@ -180,6 +182,18 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
             Some(json!({ "auto_approve": "1" })),
         ),
         ("POST", "/api/admin/sessions/revoke-all", None),
+        (
+            "POST",
+            "/api/admin/collections",
+            Some(json!({ "tmdb_collection_id": 1241, "name": "A Franchise" })),
+        ),
+        (
+            "PATCH",
+            "/api/admin/collections/1",
+            Some(json!({ "enabled": false })),
+        ),
+        ("DELETE", "/api/admin/collections/1", None),
+        ("POST", "/api/admin/collections/1/sync", None),
     ]
 }
 

@@ -187,11 +187,11 @@ async fn candidates(sources: &Sources<'_>, list: &ImportList) -> anyhow::Result<
 async fn resolve(tmdb: &TmdbClient, candidate: Candidate) -> Option<(String, Option<i64>)> {
     if candidate.media_type == "movie" {
         let movie = tmdb.movie(candidate.tmdb_id).await.ok()?;
-        let year = crate::collections::release_year(Some(&movie.release_date));
+        let year = um_collections::release_year(Some(&movie.release_date));
         Some((movie.title, year))
     } else {
         let show = tmdb.tv(candidate.tmdb_id).await.ok()?;
-        let year = crate::collections::release_year(Some(&show.first_air_date));
+        let year = um_collections::release_year(Some(&show.first_air_date));
         Some((show.name, year))
     }
 }

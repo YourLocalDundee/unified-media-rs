@@ -4,8 +4,8 @@
 //! one query and one insert; the behaviour worth pinning down is what happens on the second sync,
 //! on a sync that finds a new sequel, and on a sync of a film somebody deleted on purpose.
 
-use um_automation::collections::{sync_all, sync_one};
 use um_clients::tmdb::TmdbClient;
+use um_collections::{sync_all, sync_one};
 use um_db::queries::collections::MonitoredCollection;
 use um_db::testing::TestDb;
 use wiremock::matchers::{method, path};
@@ -94,7 +94,8 @@ async fn every_film_in_a_collection_is_monitored() {
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         2
     );
 
@@ -119,14 +120,16 @@ async fn a_second_sync_adds_nothing_and_a_new_sequel_is_picked_up() {
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         1
     );
     // Same films, next day: the ledger already knows them.
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         0
     );
 
@@ -143,7 +146,8 @@ async fn a_second_sync_adds_nothing_and_a_new_sequel_is_picked_up() {
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         1
     );
     assert_eq!(monitored_titles(&db).await.len(), 2);
@@ -167,7 +171,8 @@ async fn a_film_deleted_on_purpose_is_not_added_back() {
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         0,
         "the ledger outlives the item; re-adding it would undo a deliberate deletion"
     );
@@ -224,7 +229,8 @@ async fn a_tmdb_failure_is_recorded_on_the_row_rather_than_raised() {
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         0
     );
 
@@ -271,7 +277,8 @@ async fn a_film_with_no_release_date_is_still_monitored() {
     assert_eq!(
         sync_one(db.pool(), &tmdb, &collection, NOW_MS)
             .await
-            .expect("sync"),
+            .expect("sync")
+            .added,
         1
     );
     // An unannounced sequel has no year, and monitoring it is the point of following the franchise.

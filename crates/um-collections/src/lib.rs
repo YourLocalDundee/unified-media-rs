@@ -11,6 +11,13 @@
 //!
 //! Everything a collection adds goes in as a long-term monitored item, so the 48-hour auto-delete
 //! window that quick requests carry never applies to one.
+//!
+//! ### Why this is a crate rather than part of `um-automation`
+//!
+//! Two callers run this: the daily job in `um-automation`, and `POST /api/admin/collections/{id}/sync`
+//! in `um-api` when an admin does not want to wait for tomorrow. A service cannot depend on
+//! another service, and a second implementation of the ledger rules would drift from the first —
+//! which is the argument that moved the grab pipeline into `um-grab`, applied again.
 
 use std::collections::HashSet;
 
@@ -32,17 +39,28 @@ pub fn release_year(release_date: Option<&str>) -> Option<i64> {
     date[..4].parse::<i64>().ok()
 }
 
-/// Sync one collection, returning how many films it added.
+/// What one collection's sync did.
 ///
-/// A TMDB failure is recorded on the row rather than raised: the admin page is where anyone looks
+/// `error` is `Some` when TMDB could not be read. It is carried rather than raised because both
+/// callers need it and neither wants an exception: the job logs it and moves to the next
+/// collection, and the admin route answers 502 with the message on it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SyncOutcome {
+    pub added: u64,
+    pub error: Option<String>,
+}
+
+/// Sync one collection.
+///
+/// A TMDB failure is recorded on the row as well as returned: the admin page is where anyone looks
 /// when a franchise stops picking up its sequels, and "the collection was deleted" and "TMDB was
-/// down" both need to be visible there.
+/// down" both need to be visible there after the request that saw it has gone.
 pub async fn sync_one(
     pool: &SqlitePool,
     tmdb: &TmdbClient,
     collection: &MonitoredCollection,
     now_ms: i64,
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<SyncOutcome> {
     let details = match tmdb.collection(collection.tmdb_collection_id).await {
         Ok(details) => details,
         Err(err) => {
@@ -52,7 +70,10 @@ pub async fn sync_one(
             );
             warn!(collection = %collection.name, error = %message, "collection sync failed");
             writes::collections::record_sync_error(pool, collection.id, now_ms, &message).await?;
-            return Ok(0);
+            return Ok(SyncOutcome {
+                added: 0,
+                error: Some(message),
+            });
         }
     };
 
@@ -101,7 +122,7 @@ pub async fn sync_one(
             "collection sync added new films"
         );
     }
-    Ok(added)
+    Ok(SyncOutcome { added, error: None })
 }
 
 /// Sync every enabled collection, returning how many films were added in total.
@@ -113,7 +134,7 @@ pub async fn sync_all(pool: &SqlitePool, tmdb: &TmdbClient, now_ms: i64) -> anyh
     let mut total = 0;
     for collection in collections {
         match sync_one(pool, tmdb, &collection, now_ms).await {
-            Ok(added) => total += added,
+            Ok(outcome) => total += outcome.added,
             Err(err) => warn!(
                 collection = %collection.name,
                 error = %err,

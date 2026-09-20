@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM monitored_collections WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "035b07d3338f9983d6e0033e42e46a9e4d500664eccfa3beffea0dc9aeda34b3"
+}

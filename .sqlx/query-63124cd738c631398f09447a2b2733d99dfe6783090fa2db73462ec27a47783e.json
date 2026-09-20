@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE monitored_collections\n            SET enabled            = COALESCE(?, enabled),\n                quality_profile_id = COALESCE(?, quality_profile_id)\n          WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "63124cd738c631398f09447a2b2733d99dfe6783090fa2db73462ec27a47783e"
+}

@@ -2864,6 +2864,7 @@ dependencies = [
  "tracing-subscriber",
  "um-auth",
  "um-clients",
+ "um-collections",
  "um-config",
  "um-db",
  "um-grab",
@@ -2905,6 +2906,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "um-clients",
+ "um-collections",
  "um-config",
  "um-db",
  "um-grab",
@@ -2931,6 +2933,20 @@ dependencies = [
  "um-models",
  "um-rank",
  "url",
+ "wiremock",
+]
+
+[[package]]
+name = "um-collections"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "um-clients",
+ "um-db",
  "wiremock",
 ]
 
