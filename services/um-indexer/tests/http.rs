@@ -307,3 +307,160 @@ async fn an_unknown_ranking_mode_is_rejected_rather_than_ignored() {
     let res = harness.get("/search?q=a.film&collapse=title").await;
     assert_eq!(res.status(), 200);
 }
+
+// ── POST /compare ──────────────────────────────────────────────────────────────────────────────
+
+/// Add a second indexer row and return its id. The harness's own row is the first one inserted.
+async fn add_indexer(harness: &Harness, name: &str, url: &str) -> i64 {
+    sqlx::query(
+        "INSERT INTO indexers (name, torznab_url, api_key, enabled, search_type)
+         VALUES (?, ?, '', 1, 'torznab')",
+    )
+    .bind(name)
+    .bind(url)
+    .execute(harness._db.pool())
+    .await
+    .expect("seed indexer")
+    .last_insert_rowid()
+}
+
+async fn first_indexer_id(harness: &Harness) -> i64 {
+    sqlx::query_scalar("SELECT id FROM indexers WHERE name = 'Mock Tracker'")
+        .fetch_one(harness._db.pool())
+        .await
+        .expect("harness indexer")
+}
+
+async fn compare(harness: &Harness, body: serde_json::Value) -> (u16, serde_json::Value) {
+    let res = reqwest::Client::new()
+        .post(format!("{}/compare", harness.base))
+        .json(&body)
+        .send()
+        .await
+        .expect("request");
+    let status = res.status().as_u16();
+    (status, res.json().await.expect("json"))
+}
+
+#[tokio::test]
+async fn a_comparison_reports_both_sides_and_what_they_share() {
+    let harness = Harness::start(ResponseTemplate::new(200).set_body_string(FEED)).await;
+    let a = first_indexer_id(&harness).await;
+    let b = add_indexer(
+        &harness,
+        "Same Tracker Again",
+        &format!("{}/api", harness.tracker.uri()),
+    )
+    .await;
+
+    let (status, body) = compare(
+        &harness,
+        serde_json::json!({ "indexerAId": a, "indexerBId": b, "q": "some.release" }),
+    )
+    .await;
+
+    assert_eq!(status, 200);
+    assert_eq!(body["a"]["indexerId"], a);
+    assert_eq!(body["a"]["indexerName"], "Mock Tracker");
+    assert_eq!(body["b"]["indexerName"], "Same Tracker Again");
+    for side in ["a", "b"] {
+        assert_eq!(body[side]["status"], "ok");
+        assert_eq!(body[side]["searchType"], "torznab");
+        assert_eq!(body[side]["resultCount"], 1);
+        assert!(body[side]["responseTimeMs"].is_number());
+        assert!(
+            body[side].get("errorMessage").is_none(),
+            "no error key on a success"
+        );
+        let sample = &body[side]["sample"][0];
+        assert_eq!(sample["title"], "Some.Release.2024.1080p.WEB-DL");
+        assert_eq!(sample["seeders"], 12);
+        assert_eq!(sample["leechers"], 3);
+        assert_eq!(sample["size"], 2_147_483_648u64);
+        assert_eq!(sample["hasHash"], true);
+    }
+    // Two rows for one tracker, no dedupe between them: the shared hash is counted, not merged.
+    assert_eq!(body["hashOverlapCount"], 1);
+}
+
+/// The property the probe exists for. A comparison is how an admin reads the breaker's evidence,
+/// so running one must not add to it — or repeating it would trip the breaker it was inspecting.
+#[tokio::test]
+async fn a_failing_comparison_leaves_the_circuit_breaker_untouched() {
+    let harness = Harness::start(ResponseTemplate::new(503)).await;
+    let a = first_indexer_id(&harness).await;
+    let b = add_indexer(
+        &harness,
+        "Also Down",
+        &format!("{}/api", harness.tracker.uri()),
+    )
+    .await;
+
+    for _ in 0..4 {
+        let (status, body) = compare(
+            &harness,
+            serde_json::json!({ "indexerAId": a, "indexerBId": b, "q": "anything" }),
+        )
+        .await;
+        assert_eq!(status, 200, "a side failing is a result, not an error");
+        assert_eq!(body["a"]["status"], "error");
+        assert!(body["a"]["errorMessage"].is_string());
+        assert_eq!(body["a"]["resultCount"], 0);
+        assert_eq!(body["a"]["sample"], serde_json::json!([]));
+        assert!(body["hashOverlapCount"].is_null());
+    }
+
+    assert_eq!(
+        harness
+            .tracker
+            .received_requests()
+            .await
+            .expect("requests")
+            .len(),
+        8,
+        "every probe really went out; nothing was skipped as circuit-open"
+    );
+    let status: serde_json::Value = harness
+        .get("/indexers/status")
+        .await
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(
+        status["breakers"],
+        serde_json::json!([]),
+        "eight failures recorded nowhere"
+    );
+}
+
+#[tokio::test]
+async fn a_comparison_needs_a_query_and_two_real_indexers() {
+    let harness = Harness::start(ResponseTemplate::new(200).set_body_string(FEED)).await;
+    let a = first_indexer_id(&harness).await;
+
+    let (status, body) = compare(
+        &harness,
+        serde_json::json!({ "indexerAId": a, "indexerBId": a, "q": "" }),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(body["error"], "At least one of q or imdbid is required");
+
+    let (status, body) = compare(
+        &harness,
+        serde_json::json!({ "indexerAId": a, "indexerBId": 9999, "q": "x" }),
+    )
+    .await;
+    assert_eq!(status, 404);
+    assert_eq!(body["error"], "Indexer not found");
+
+    assert!(
+        harness
+            .tracker
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty(),
+        "a refused comparison must not reach either tracker"
+    );
+}

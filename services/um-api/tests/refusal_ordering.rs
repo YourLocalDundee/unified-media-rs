@@ -204,6 +204,11 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
         ("POST", "/api/admin/collections/1/sync", None),
         ("POST", "/api/admin/notify/test", None),
         ("DELETE", "/api/admin/media/m1", None),
+        (
+            "POST",
+            "/api/admin/indexers/compare",
+            Some(json!({ "indexerAId": 1, "indexerBId": 2, "q": "x" })),
+        ),
     ]
 }
 

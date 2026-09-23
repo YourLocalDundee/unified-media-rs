@@ -18,6 +18,12 @@ use super::types::{SearchParams, SearchResult};
 /// that a hung service does not hold a grab tick open past its next one.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// A comparison waits for the slower of two indexers, each bounded by its own adapter timeout —
+/// 40s at most, for the Cloudflare-gated ones. This clears that with room for the service's own
+/// overhead, so a slow side comes back as a measured `responseTimeMs` rather than as this
+/// client giving up on the whole comparison.
+const COMPARE_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub type Result<T> = std::result::Result<T, ServiceError>;
 
 #[derive(Debug, Error)]
@@ -134,6 +140,38 @@ impl IndexerService {
         let envelope: SearchEnvelope =
             serde_json::from_str(&body).map_err(|err| ServiceError::Decode(err.to_string()))?;
         Ok(envelope.results)
+    }
+
+    /// Run one search against two indexers and get both sides back.
+    ///
+    /// The body and the answer are passed through as JSON rather than typed here: this is an
+    /// admin diagnostic whose shape is the page that renders it, and a struct per side would be
+    /// three types that exist only to be turned straight back into JSON. The service owns the
+    /// shape; `contracts/openapi.yaml` records it.
+    ///
+    /// The timeout is `COMPARE_TIMEOUT`, sized against the slowest adapter rather than against a
+    /// search, because the point of running a comparison is often that one side is slow.
+    pub async fn compare(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
+        let response = self
+            .http
+            .post(format!("{}/compare", self.base_url))
+            .json(body)
+            .timeout(COMPARE_TIMEOUT)
+            .send()
+            .await?;
+
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            let message = serde_json::from_str::<ErrorEnvelope>(&text)
+                .map(|envelope| envelope.error)
+                .unwrap_or_else(|_| text.chars().take(200).collect());
+            return Err(ServiceError::Http {
+                status: status.as_u16(),
+                message,
+            });
+        }
+        serde_json::from_str(&text).map_err(|err| ServiceError::Decode(err.to_string()))
     }
 }
 

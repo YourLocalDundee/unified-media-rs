@@ -2,8 +2,9 @@
 //! the headline stats, the monitoring roster, the activity and audit feeds, and the two CSV
 //! exports.
 //!
-//! Twenty-five operations, and the auth on them divides on one line: **the reads take `RequireAdmin`,
-//! the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a style choice. The
+//! All twenty-six operations of the group, and the auth on them divides on one line: **the reads
+//! take `RequireAdmin`, the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a
+//! style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the
 //! reference answers 403 — the inversion `tests/refusal_ordering.rs` exists to catch. A read has
@@ -104,6 +105,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/admin/notify/test", post(notify_test))
         .route("/api/admin/server-status", get(server_status))
         .route("/api/admin/media/{id}", delete(purge_media))
+        .route("/api/admin/indexers/compare", post(compare_indexers))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1623,6 +1625,94 @@ async fn purge_media(
         body.extend(summary);
     }
     Json(body).into_response()
+}
+
+// ── comparing two indexers ─────────────────────────────────────────────────────────────────────
+
+/// `POST /api/admin/indexers/compare` — run one search against two indexers and diff the results.
+///
+/// The evidence for deciding which of two rows for the same tracker to keep enabled, typically a
+/// native adapter against a plain Torznab entry. Run independently, with no merge and no dedupe:
+/// merging would hide the difference being looked for.
+///
+/// **The comparison itself is `um-indexer`'s**, not this service's. It has to reach the adapters
+/// directly and bypass the circuit breaker and the rate limiter — a probe that spent rate-limit
+/// tokens or tripped a breaker would corrupt the signals the comparison exists to read — and that
+/// service owns all three. This route validates the request and passes it on, which is the same
+/// shape as `/api/search`.
+///
+/// Admin-gated despite being read-only, because it makes real outbound requests using the target
+/// indexer's API key.
+async fn compare_indexers(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    body: Bytes,
+) -> Response {
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let Some(body) = json_body(&body) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+
+    // Numbers, not strings: an id that arrives as `"3"` is a caller bug, and the reference's
+    // `typeof === 'number'` guard refuses it rather than coercing.
+    let indexer_a = body.get("indexerAId").and_then(Value::as_i64);
+    let indexer_b = body.get("indexerBId").and_then(Value::as_i64);
+    let (Some(indexer_a), Some(indexer_b)) = (indexer_a, indexer_b) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "indexerAId and indexerBId are required",
+        );
+    };
+
+    // A string that is empty is absent, as it is under the reference's `!q && !imdbid`. So is one
+    // of the wrong type, which its `typeof === 'string'` guard drops.
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let (q, imdbid, cats) = (text("q"), text("imdbid"), text("cats"));
+    if q.is_none() && imdbid.is_none() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "At least one of q or imdbid is required",
+        );
+    }
+
+    let Some(indexer) = state.indexer.as_ref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No indexer service is configured",
+        );
+    };
+
+    let request = json!({
+        "indexerAId": indexer_a,
+        "indexerBId": indexer_b,
+        "q": q,
+        "imdbid": imdbid,
+        "cats": cats,
+    });
+
+    match indexer.compare(&request).await {
+        Ok(result) => Json(result).into_response(),
+        // The service's own status and message, so "Indexer not found" arrives as a 404 rather
+        // than as a 502 the caller has to guess at.
+        Err(um_clients::indexer::ServiceError::Http { status, message }) => {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            error(status, &message)
+        }
+        Err(err) => {
+            tracing::error!(%err, "comparing two indexers failed");
+            error(
+                StatusCode::BAD_GATEWAY,
+                "The indexer service did not answer",
+            )
+        }
+    }
 }
 
 #[cfg(test)]

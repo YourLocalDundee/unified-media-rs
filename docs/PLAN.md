@@ -80,7 +80,7 @@ download proxy; party play; and the whole requests lane — `requests/*`, `grab/
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
-The **admin surface** is the group outside that lane, and 25 of its 26 operations are served:
+The **admin surface** is the group outside that lane, and all 26 of its operations are served:
 all eight of `/api/admin/users` — the per-user detail page, the handover-credential flow that
 replaced invite codes, and the three protections that keep an admin from locking themselves or the
 deployment out — and the six dashboard reads: stats, the monitoring roster, the activity and audit
@@ -136,16 +136,21 @@ before `verifyOrigin()`, which under the 401/403-as-JSON departure above would t
 probe whether the browser it came from holds a session. The reference redirects both, so the leak
 would be this port's to introduce. `tests/refusal_ordering.rs` carries the route and the reason.
 
-**One operation is left in the group: `POST /api/admin/indexers/compare`.** It runs one search
-against two named indexers and diffs the results. The reference does it in-process because it owns
-the adapters; here `um-indexer` owns them and `um-api` reaches it over HTTP, which exposes only the
-fan-out `/search` and `/indexers/status`. So it needs a way to search **one named indexer** — a new
-endpoint on `um-indexer`, or a parameter on the existing one. That is a cross-service decision
-rather than a porting job, which is why it is the one still open.
+**The indexer comparison** — `POST /api/admin/indexers/compare`, one search against two named
+indexers, diffed — closed the group, and was the one that needed a cross-service decision rather
+than a port. The reference does it in-process because it owns the adapters; here `um-indexer` owns
+them, so it grew a `POST /compare` endpoint and `um-api` validates the request and passes it on,
+the same shape as `/api/search`. A parameter on the fan-out `/search` was the alternative and was
+rejected, because the comparison has to **bypass the circuit breaker and the rate limiter**: a probe
+that spent tokens or recorded a failure would corrupt the signals it exists to read, and repeating
+it would trip the breaker it was inspecting. `FanOut::probe` is that bypass, and a test runs eight
+failing probes and asserts the breaker recorded none of them. The two sides run concurrently so
+neither's response time includes waiting for the other, and `hashOverlapCount` is `null` rather
+than `0` when either side has no infohashes — "unmeasurable", not "shares nothing".
 
 Then media scan, subtitles, the indexer and subtitle CRUD groups, push and deep-health.
 
-**86 of the contract's 141 operations are served** as of the purge. Do not trust that
+**87 of the contract's 141 operations are served** as of the indexer comparison. Do not trust that
 number: it is wrong the moment the next group lands. It is measured by diffing the `paths` of
 `contracts/openapi.yaml` against the `.route(` calls in `services/um-api/src/routes/*.rs`,
 normalising `/api` and `{param}` away — a dozen lines of Python, and worth rewriting rather than

@@ -49,6 +49,20 @@ pub struct IndexerReport {
     pub outcome: IndexerOutcome,
 }
 
+/// What one [`FanOut::probe`] came back with. Not an `IndexerReport`: a report says what the
+/// fan-out decided to do about an indexer, and a probe decides nothing.
+#[derive(Debug, Clone)]
+pub enum Probe {
+    Answered {
+        results: Vec<SearchResult>,
+        duration_ms: u64,
+    },
+    Failed {
+        message: String,
+        duration_ms: u64,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct SearchOutcome {
     pub results: Vec<SearchResult>,
@@ -182,6 +196,44 @@ impl FanOut {
             results,
             reports,
             duration_ms: duration.as_millis() as u64,
+        }
+    }
+
+    /// One search against one indexer, **recording nothing**.
+    ///
+    /// The circuit breaker and the rate limiter are deliberately not consulted and not updated. This
+    /// exists for the admin comparison, whose whole purpose is to read those signals — a probe that
+    /// spent rate-limit tokens or tripped a breaker would corrupt the evidence it was gathering, and
+    /// an admin comparing two rows for the same tracker would be changing what they were measuring.
+    /// It is therefore also safe to run repeatedly, which a comparison invites.
+    ///
+    /// The timeout is still the client's own: a hung tracker must not hold the request open.
+    pub async fn probe(&self, indexer: &Indexer, params: &SearchParams) -> Probe {
+        let started = Instant::now();
+        let client = match self.registry.build(indexer) {
+            Ok(client) => client,
+            Err(err) => {
+                return Probe::Failed {
+                    message: err.to_string(),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                }
+            }
+        };
+
+        let timeout = client.timeout();
+        match tokio::time::timeout(timeout, client.search(params)).await {
+            Ok(Ok(results)) => Probe::Answered {
+                results,
+                duration_ms: started.elapsed().as_millis() as u64,
+            },
+            Ok(Err(err)) => Probe::Failed {
+                message: err.to_string(),
+                duration_ms: started.elapsed().as_millis() as u64,
+            },
+            Err(_) => Probe::Failed {
+                message: format!("timed out after {}ms", timeout.as_millis()),
+                duration_ms: started.elapsed().as_millis() as u64,
+            },
         }
     }
 

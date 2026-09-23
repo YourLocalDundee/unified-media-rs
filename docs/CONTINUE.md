@@ -332,12 +332,25 @@ Settled. Reopen deliberately if at all.
 * **An `#[allow(...)]` inserted by line number lands inside the doc comment** and compiles
   anyway, because doc comments are attributes too. It reads as a broken comment. Put it directly
   above the `fn`.
+* **A dropped `MockServer` is not a dead port.** wiremock pools its servers, so dropping one to
+  get "nothing listening here" hands the port to the next test's mock, and both tests fail in ways
+  that point at the route rather than the fixture — one gets a stray 500, the other a request it
+  asserted would never arrive. Use `http://127.0.0.1:1` for a refused connection.
 * **A test that asserts a row's status after a fire-and-forget grab is racing it.** The background
   task releases the claim when it fails, which under the test router it always does, so the row
   goes back to `wanted` at an unpredictable moment. Assert the response's `pickGrabbed` instead —
   it is set only when the synchronous claim succeeded, which is the property worth pinning.
 
 ## Open threads worth a look
+
+* **The CI docs step is red, and has been since at least 2026-09-11.** `cargo doc --workspace
+  --no-deps` with `RUSTDOCFLAGS=-D warnings` reports 20 errors across nine files as of
+  2026-09-23: links to private items from public module docs (`admin_refusal`,
+  `mutating_session`, `parse_body`, …) and links left dangling by the crate extractions
+  (`crate::paths`, `crate::collections` in `um-automation`; `um_grab::…` from `um-db`, which
+  cannot see it). Local runs of the three documented commands never touch rustdoc, which is how
+  it went unnoticed. Run it with `--keep-going`, or it stops at the first failing crate and
+  looks like one error.
 
 * **`routes::admin_refusal` still duplicates `RequireAdmin`.** It moved out of `routes/qbit.rs`
   into `routes/mod.rs` when the profile routes needed it too, which is one module closer to the
