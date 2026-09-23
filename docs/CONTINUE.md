@@ -62,6 +62,22 @@ There is no cargo, rustc, node or npm on the host — everything is in a contain
 /home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs fmt --all
 ```
 
+CI also runs rustdoc with warnings denied, and `cargo.sh` cannot pass `RUSTDOCFLAGS`, so that one
+is by hand. **It is the gate that goes red unnoticed**: it sat at 20 errors from 2026-09-11 to
+2026-09-23 because none of the three commands above touch it. `--keep-going` matters — without it
+rustdoc stops at the first failing crate and looks like one error.
+
+```bash
+docker run --rm --user "$(id -u joe):$(id -g joe)" -e CARGO_HOME=/cargo -e RUSTDOCFLAGS="-D warnings" \
+  -v /home/joe/rs-wt/.cargo-home:/cargo -v /home/joe/unified-media-rs:/w -w /w um-rust:1 \
+  cargo doc --offline --workspace --no-deps --keep-going
+```
+
+What breaks it, both kinds seen: **a public module doc linking a private item** (write the name
+as a plain code span — `admin_refusal`, not [`admin_refusal`]), and **a link left behind when code
+moves to a crate** (`crate::paths` after `um-storage` took it). A lower crate cannot link upward
+at all — `um-db` naming `um_grab::…` is a code span, not a link.
+
 ### When a sqlx query changes
 
 `cargo.sh` cannot pass environment variables, and the sqlx macros need two. Mirror it by hand:
@@ -342,15 +358,6 @@ Settled. Reopen deliberately if at all.
   it is set only when the synchronous claim succeeded, which is the property worth pinning.
 
 ## Open threads worth a look
-
-* **The CI docs step is red, and has been since at least 2026-09-11.** `cargo doc --workspace
-  --no-deps` with `RUSTDOCFLAGS=-D warnings` reports 20 errors across nine files as of
-  2026-09-23: links to private items from public module docs (`admin_refusal`,
-  `mutating_session`, `parse_body`, …) and links left dangling by the crate extractions
-  (`crate::paths`, `crate::collections` in `um-automation`; `um_grab::…` from `um-db`, which
-  cannot see it). Local runs of the three documented commands never touch rustdoc, which is how
-  it went unnoticed. Run it with `--keep-going`, or it stops at the first failing crate and
-  looks like one error.
 
 * **`routes::admin_refusal` still duplicates `RequireAdmin`.** It moved out of `routes/qbit.rs`
   into `routes/mod.rs` when the profile routes needed it too, which is one module closer to the

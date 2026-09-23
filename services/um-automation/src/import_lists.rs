@@ -8,7 +8,7 @@
 //!   TMDB search, using the list's configured media type as the hint — a feed says nothing about
 //!   whether its titles are films or shows.
 //!
-//! As with [`crate::collections`], every add is a long-term monitored item and every list keeps a
+//! As with [`um_collections`], every add is a long-term monitored item and every list keeps a
 //! ledger, so a title is added at most once per list and removing it from the library later does not
 //! bring it back on the next sync.
 //!

@@ -4,7 +4,7 @@
 //! client and stops there; this is what closes the gap between "the file exists somewhere" and "it
 //! is in the library and the person who asked for it has been told".
 //!
-//! Every path in here obeys the contract in [`crate::paths`], and a media type with no configured
+//! Every path in here obeys the contract in [`um_storage`], and a media type with no configured
 //! root is refused rather than placed at a guessed path.
 //!
 //! Three routes in, tried in this order:

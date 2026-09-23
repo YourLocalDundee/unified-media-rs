@@ -740,7 +740,7 @@ pub fn arc_pack_dedupe_key<'a>(info_hash: &'a str, title: &'a str) -> &'a str {
 /// brackets (`[A1B2C3D4]`), and without it episode 422 would match the `422` inside a hex hash and
 /// pull in an unrelated release.
 ///
-/// The range pattern here is `[-–]`, **not** [`PACK_RANGE_RE`]'s `[-–~]`. The two are different
+/// The range pattern here is `[-–]`, **not** `PACK_RANGE_RE`'s `[-–~]`. The two are different
 /// patterns in the TS and are kept different: this one decides what an arc search looked at, and
 /// that one decides which packs cover which episodes.
 pub fn filter_arc_packs(titles: &[&str], episodes: &[i64]) -> Vec<usize> {

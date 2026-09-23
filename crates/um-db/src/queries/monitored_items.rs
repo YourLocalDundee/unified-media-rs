@@ -264,7 +264,7 @@ pub async fn by_scope(
 ///
 /// A TV series can have several — a whole-series container plus one row per episode of an arc
 /// grab. Which of them a request is actually about is
-/// [`um_grab::resolve::pick_for_request`]'s job, and it is separate so the ordering can be tested
+/// `um_grab::resolve::pick_for_request`'s job, and it is separate so the ordering can be tested
 /// without a database.
 pub async fn by_tmdb(
     pool: &SqlitePool,

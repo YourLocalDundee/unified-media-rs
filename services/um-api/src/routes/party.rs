@@ -17,7 +17,7 @@
 //!   upper-cases the code before looking it up; `/api/party/join` does not, so a lowercase code
 //!   that works from an invite link fails from the join box. Reproduced, and reported.
 //!
-//! Every POST here reads its body with [`parse_body`] rather than axum's `Json` extractor, and
+//! Every POST here reads its body with `parse_body` rather than axum's `Json` extractor, and
 //! the reason is measured rather than stylistic. The reference writes
 //! `await req.json().catch(() => null)`, which consults no `Content-Type` and folds every parse
 //! failure into the route's own "field is required" answer. Against the running app, a JSON body
@@ -26,7 +26,7 @@
 //! the first and a plain-text 400 for the second, and a non-JSON refusal body is not in the
 //! contract.
 //!
-//! **Where [`parse_body`] stops matching `req.json()` is a well-formed body carrying the wrong
+//! **Where `parse_body` stops matching `req.json()` is a well-formed body carrying the wrong
 //! type in a field**, and that is a departure rather than an oversight. Deserializing into a typed
 //! struct fails on `{"joinCode": 5}` where the reference happily carries the number forward, so:
 //!
@@ -55,11 +55,11 @@
 //! Taking [`RequireUser`] as an extractor puts the session check first, because an extractor
 //! rejection runs before the handler body ever does — which answers 401 to the first of those and
 //! tells a cross-origin probe whether the browser holds a session. So `create`, `join`, `end` and
-//! `leave` take [`MaybeSession`] and run [`mutating_session`] by hand instead. `detail` is a GET
+//! `leave` take [`MaybeSession`] and run `mutating_session` by hand instead. `detail` is a GET
 //! the reference does not guard with `verifyOrigin()` at all, so it keeps the extractor and adds
 //! only the password-change half; `guest_session` is public and has no session to check.
 //!
-//! [`mutating_session`] also brings the other half of `requireAuth()`, which these routes were
+//! `mutating_session` also brings the other half of `requireAuth()`, which these routes were
 //! missing entirely: a session owing a password change is funnelled to `/change-password` there
 //! and so can open, join, end or leave nothing. The preamble is `routes/account`'s rather than a
 //! third copy of it — the same one `routes/watch.rs` uses, for the same reason.

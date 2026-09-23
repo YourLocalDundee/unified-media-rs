@@ -1,7 +1,7 @@
 //! Asking who is calling, from a handler.
 //!
 //! Resolving a session is a database read plus, sometimes, a write, so it happens once per
-//! request in [`middleware`] rather than once per extractor. The middleware puts the answer in
+//! request in [`crate::middleware`] rather than once per extractor. The middleware puts the answer in
 //! request extensions and applies whatever the session lifecycle decided about the cookie to the
 //! outgoing response. The extractors below only read that answer.
 //!

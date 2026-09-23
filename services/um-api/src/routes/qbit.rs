@@ -11,9 +11,9 @@
 //! the role — see `docs/auth-model.md`.
 //!
 //! The `POST` refuses in the reference's order — `verifyOrigin()` above `requireAdmin()` — which
-//! is why it takes [`MaybeSession`] and calls [`crate::routes::admin_refusal`] rather than taking the
+//! is why it takes [`MaybeSession`] and calls `routes::admin_refusal` rather than taking the
 //! [`RequireAdmin`] extractor. The `GET` has no `verifyOrigin()` to be above and keeps the
-//! extractor. See [`crate::routes::admin_refusal`] for what the order buys.
+//! extractor. See `routes::admin_refusal` for what the order buys.
 //!
 //! ### The `/api/qbt` typo
 //!
@@ -49,8 +49,8 @@
 //! query parameter the caller never put in the query string.
 //!
 //! Closed here the way `um-media` closed it for HLS, by construction rather than by a check.
-//! [`ApiPath`] can only be built by parsing, its parser is an allowlist that admits no separator,
-//! dot, percent or question mark, and [`ApiPath::endpoint`] is the only way to get a string back
+//! `ApiPath` can only be built by parsing, its parser is an allowlist that admits no separator,
+//! dot, percent or question mark, and `ApiPath::endpoint` is the only way to get a string back
 //! out. No code path pastes a piece of a request onto the base URL, so the traversal is not
 //! blocked — it cannot be written. A path that does not parse is a 400, where the reference
 //! forwards it and reports whatever UMT made of it; that is a departure, and it is in the report.

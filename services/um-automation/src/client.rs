@@ -31,7 +31,7 @@ pub trait TorrentRemover: TorrentLister {
 ///
 /// The importer's primary path: the client already has the files, so it does the move itself and
 /// nothing is copied. That only works because both sides address the library at the same path —
-/// see [`crate::paths`].
+/// see [`um_storage`].
 #[async_trait]
 pub trait TorrentMover: TorrentLister {
     async fn move_torrent(&self, hash: &str, location: &str) -> Result<()>;

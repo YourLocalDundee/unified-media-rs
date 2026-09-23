@@ -22,7 +22,7 @@
 //!
 //! ### The pack paths gate less, and that is the reference's shape
 //!
-//! [`score_pack_pool`] runs the hard gates and scores, and that is all. No scope filter — the pool
+//! `score_pack_pool` runs the hard gates and scores, and that is all. No scope filter — the pool
 //! was already narrowed by title. No blocklist, no delay gate, no per-indexer daily cap: the
 //! reference's `scorePackPool` takes none of those inputs. So a pack candidate can be offered that
 //! the general path would have held back, and the caller's own gate check is what decides whether
@@ -323,7 +323,7 @@ async fn score_pack_pool(
 ///
 /// * **Hard gates are applied first.** A covering pack is committed without anyone confirming it,
 ///   so a sample, an oversized release, a dead one or a blocklisted hash must never be chosen.
-///   That is the opposite of [`score_pack_pool`], which keeps gated candidates so the
+///   That is the opposite of `score_pack_pool`, which keeps gated candidates so the
 ///   confirmation modal can offer them behind an override.
 /// * **The pool is not narrowed by title.** `select_covering_packs` reads the range out of each
 ///   title itself, so pre-filtering would only hide packs from it.

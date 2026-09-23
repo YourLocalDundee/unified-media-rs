@@ -3,7 +3,7 @@
 //! exports.
 //!
 //! All twenty-six operations of the group, and the auth on them divides on one line: **the reads
-//! take `RequireAdmin`, the writes go through [`admin_refusal`] or [`admin_gate`].** That is not a
+//! take `RequireAdmin`, the writes go through `admin_refusal` or `admin_gate`.** That is not a
 //! style choice. The
 //! reference guards only its mutating handlers with `verifyOrigin()`, and an extractor rejection
 //! runs before a handler body, so taking `RequireAdmin` on a write would answer 401 where the

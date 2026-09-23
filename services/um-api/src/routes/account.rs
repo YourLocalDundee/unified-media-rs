@@ -15,8 +15,8 @@
 //! **An account owing a password change is refused everywhere but one route.** The reference's
 //! `requireAuth()` funnels a `force_pw_change` session to `/change-password`, so it can reach
 //! nothing else; `POST /api/auth/change-password` calls `getSession()` precisely so that it stays
-//! reachable. Both behaviours are reproduced — see [`mutating_session`] and
-//! [`handover_session`] — with the refusal rendered as a 403 rather than a redirect, under the
+//! reachable. Both behaviours are reproduced — see `mutating_session` and
+//! `handover_session` — with the refusal rendered as a 403 rather than a redirect, under the
 //! departure recorded in `docs/auth-model.md`.
 //!
 //! These three are `pub(crate)` rather than private: `routes/watch.rs` sits behind the same
