@@ -17,6 +17,7 @@ um-collections.workspace = true
 um-storage.workspace = true
 um-media.workspace = true
 um-automation.workspace = true
+um-library.workspace = true
 tokio.workspace = true
 axum.workspace = true
 tracing.workspace = true

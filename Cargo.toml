@@ -11,6 +11,7 @@ members = [
     "crates/um-grab",
     "crates/um-collections",
     "crates/um-storage",
+    "crates/um-library",
     "services/um-indexer",
     "services/um-automation",
     "services/um-media",
@@ -51,6 +52,7 @@ wiremock = "0.6"
 bcrypt = "0.19"
 rand = "0.9"
 ring = "0.17"
+sha2 = "0.10"
 base64 = "0.22"
 
 um-models = { path = "crates/um-models" }
@@ -63,6 +65,7 @@ um-rank = { path = "crates/um-rank" }
 um-grab = { path = "crates/um-grab" }
 um-collections = { path = "crates/um-collections" }
 um-storage = { path = "crates/um-storage" }
+um-library = { path = "crates/um-library" }
 um-media = { path = "services/um-media" }
 um-automation = { path = "services/um-automation" }
 

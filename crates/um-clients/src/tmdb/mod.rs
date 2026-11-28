@@ -320,6 +320,58 @@ impl TmdbClient {
             .collect())
     }
 
+    /// Every episode of a TMDB episode group, keyed `(season, episode)` in the **group's**
+    /// numbering: season is the sub-group's `order`, episode its 1-based position. For a series
+    /// whose files follow a group rather than TMDB's own seasons (`media_items.tmdb_episode_group`).
+    pub async fn episode_group_episodes(
+        &self,
+        group_id: &str,
+    ) -> Result<std::collections::HashMap<(i64, i64), SeasonEpisode>> {
+        #[derive(Deserialize)]
+        struct GroupEpisode {
+            order: i64,
+            #[serde(default)]
+            name: Option<String>,
+            #[serde(default)]
+            still_path: Option<String>,
+            #[serde(default)]
+            overview: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Group {
+            order: i64,
+            #[serde(default)]
+            episodes: Vec<GroupEpisode>,
+        }
+        #[derive(Deserialize)]
+        struct Response {
+            #[serde(default)]
+            groups: Vec<Group>,
+        }
+        let response: Response = self
+            .get(&format!(
+                "/tv/episode_group/{}?language=en-US",
+                urlencode(group_id)
+            ))
+            .await?;
+        let mut episodes = std::collections::HashMap::new();
+        for group in response.groups {
+            for episode in group.episodes {
+                let number = episode.order + 1;
+                episodes.insert(
+                    (group.order, number),
+                    SeasonEpisode {
+                        episode_number: number,
+                        name: episode.name,
+                        still_path: episode.still_path,
+                        overview: episode.overview,
+                    },
+                );
+            }
+        }
+        Ok(episodes)
+    }
+
     /// Story arcs for a series, or an empty list when it has no type-5 grouping.
     ///
     /// Two calls: the groupings list, then the chosen group's detail. A failure of either is "no

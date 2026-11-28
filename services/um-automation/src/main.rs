@@ -286,5 +286,44 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         ));
     }
 
+    // Every fifteen minutes: add library files that have no row yet. The reference watched the
+    // tree; a walk that skips every known path is cheap enough to stand in for the watcher.
+    let library_roots = um_library::scanner::roots_from_env();
+    if library_roots.is_empty() {
+        tracing::warn!("MEDIA_ROOTS is not set; the library-scan job is not registered");
+    } else {
+        let (pool_, roots_) = (pool.clone(), Arc::new(library_roots));
+        scheduler.register(Job::new(
+            "library-scan",
+            Schedule::every_minutes(15),
+            move || {
+                let (pool, roots) = (pool_.clone(), Arc::clone(&roots_));
+                async move {
+                    let probe = um_library::scanner::Ffprobe::from_env();
+                    Ok(um_library::scanner::scan_all(&pool, &roots, &probe).await?)
+                }
+            },
+        ));
+    }
+
+    // 04:00 daily: match new titles to TMDB and fill episode stills, as the reference's
+    // enrichment scheduler does.
+    if let Some(tmdb_client) = &tmdb {
+        let (pool_, tmdb_) = (pool.clone(), Arc::clone(tmdb_client));
+        scheduler.register(Job::new(
+            "media-enrich",
+            Schedule::daily_at(4, 0),
+            move || {
+                let (pool, tmdb) = (pool_.clone(), Arc::clone(&tmdb_));
+                async move {
+                    let titles = um_library::enricher::enrich_all(&pool, &tmdb).await?;
+                    let episodes =
+                        um_library::enricher::enrich_episode_stills(&pool, &tmdb).await?;
+                    Ok(titles.enriched + episodes.enriched)
+                }
+            },
+        ));
+    }
+
     tracing::info!(jobs = ?scheduler.job_names(), "registered");
 }

@@ -30,6 +30,9 @@ COPY crates/um-config/Cargo.toml crates/um-config/
 COPY crates/um-clients/Cargo.toml crates/um-clients/
 COPY crates/um-rank/Cargo.toml crates/um-rank/
 COPY crates/um-grab/Cargo.toml crates/um-grab/
+COPY crates/um-collections/Cargo.toml crates/um-collections/
+COPY crates/um-storage/Cargo.toml crates/um-storage/
+COPY crates/um-library/Cargo.toml crates/um-library/
 COPY services/um-indexer/Cargo.toml services/um-indexer/
 COPY services/um-automation/Cargo.toml services/um-automation/
 COPY services/um-media/Cargo.toml services/um-media/
@@ -40,7 +43,8 @@ COPY tools/um-contract/Cargo.toml tools/um-contract/
 COPY tools/um-seed/Cargo.toml tools/um-seed/
 RUN set -eu; \
     for crate in crates/um-models crates/um-db crates/um-auth crates/um-jobs crates/um-config \
-                  crates/um-clients crates/um-rank crates/um-grab; do \
+                  crates/um-clients crates/um-rank crates/um-grab crates/um-collections \
+                  crates/um-storage crates/um-library; do \
       mkdir -p "$crate/src" && echo "" > "$crate/src/lib.rs"; \
     done; \
     for svc in services/um-indexer services/um-automation services/um-media services/um-api \

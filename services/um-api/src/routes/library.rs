@@ -11,8 +11,8 @@
 //! * **admin** — `stats` and the numbering panel as `RequireAdmin`, and the two `PATCH` overrides
 //!   through `admin_refusal`, so the origin is refused before the session is considered.
 //!
-//! The media scan is not here. It needs the library scanner and the TMDB enricher, which this port
-//! does not have yet.
+//! `POST /api/media/scan` is here too: it queues the library scan and both enrichment passes
+//! (`um_library`) as one job.
 
 use std::sync::{Arc, LazyLock};
 
@@ -36,6 +36,7 @@ use crate::state::AppState;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/media/stats", get(stats))
+        .route("/api/media/scan", axum::routing::post(scan))
         .route(
             "/api/media/seasons/{season_id}/episodes",
             get(season_episodes),
@@ -311,6 +312,51 @@ async fn set_numbering(
         return server_error("setting a series' subtitle numbering", err);
     }
     Json(json!({ "id": id, "mode": mode })).into_response()
+}
+
+/// `POST /api/media/scan` — walk the media roots, add what is new, and match it to TMDB. Queued as
+/// a job; `202` with the id to poll. `{ scanned, enriched, failed }` when it finishes, `enriched`
+/// and `failed` summing the title and episode passes as the reference does.
+async fn scan(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+) -> Response {
+    let user_id = session.user_id().unwrap_or_default().to_owned();
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let shared = Arc::clone(&state);
+    let job = state
+        .jobs
+        .enqueue("media-scan", &user_id, move || async move {
+            let (pool, tmdb) = (&shared.pool, &shared.tmdb);
+            let roots = um_library::scanner::roots_from_env();
+            let scanned = um_library::scanner::scan_all(
+                pool,
+                &roots,
+                &um_library::scanner::Ffprobe::from_env(),
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+            let (mut enriched, mut failed) = (0, 0);
+            if let Some(tmdb) = tmdb.as_ref() {
+                let titles = um_library::enricher::enrich_all(pool, tmdb)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                let episodes = um_library::enricher::enrich_episode_stills(pool, tmdb)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                enriched = titles.enriched + episodes.enriched;
+                failed = titles.failed + episodes.failed;
+            }
+            Ok(json!({ "scanned": scanned, "enriched": enriched, "failed": failed }))
+        });
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "jobId": job.id, "status": job.status })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
