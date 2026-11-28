@@ -9,6 +9,7 @@ pub mod indexers;
 pub mod jobs;
 pub mod library;
 pub mod media;
+pub mod media_subtitles;
 pub mod party;
 pub mod playback;
 pub mod profiles;

@@ -68,6 +68,22 @@ impl SubtitleService {
         }
     }
 
+    /// Search OpenSubtitles for what `want` describes, the way the download pass does: an
+    /// episode by its series' id and numbering (probing season against absolute numbering once
+    /// per series), a movie by its own id, else by title. For the player's manual picker, which
+    /// builds a want that is never stored.
+    pub async fn search_for(
+        &self,
+        want: &q::SubtitleWant,
+    ) -> Result<Vec<Subtitle>, um_clients::opensubtitles::OpenSubtitlesError> {
+        self.search(want).await
+    }
+
+    /// The OpenSubtitles client, for the manual grab's download link.
+    pub fn client(&self) -> &OpenSubtitlesClient {
+        &self.client
+    }
+
     /// Shorten the pause between downloads. For tests; production has no reason to.
     pub fn with_pause(mut self, pause: Duration) -> Self {
         self.pause = pause;

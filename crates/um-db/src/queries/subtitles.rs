@@ -477,3 +477,26 @@ pub async fn delete_want(pool: &SqlitePool, id: i64) -> Result<bool> {
         .await?;
     Ok(result.rows_affected() > 0)
 }
+
+/// The id of the want for one (item, language, forced, hi), once [`upsert_want`] has made sure
+/// there is one.
+pub async fn want_id_for(
+    pool: &SqlitePool,
+    media_item_id: &str,
+    language: &str,
+    forced: bool,
+    hi: bool,
+) -> Result<Option<i64>> {
+    let (forced, hi) = (i64::from(forced), i64::from(hi));
+    let id = sqlx::query_scalar!(
+        r#"SELECT id AS "id!: i64" FROM subtitle_wants
+           WHERE media_item_id = ? AND language = ? AND forced = ? AND hi = ?"#,
+        media_item_id,
+        language,
+        forced,
+        hi
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(id)
+}
