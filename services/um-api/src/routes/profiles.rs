@@ -384,6 +384,9 @@ async fn remove(
 ///
 /// Returns the profile id when the caller may proceed. See the module note for why the 404 comes
 /// before any auth check — it is the reference's order and the ids carry nothing worth hiding.
+// The refusal IS the response this returns, built once on a cold path; boxing it would only add
+// an allocation and an unwrap at both call sites.
+#[allow(clippy::result_large_err)]
 async fn authorise_edit(
     state: &AppState,
     headers: &HeaderMap,

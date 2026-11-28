@@ -3,7 +3,7 @@
 //!
 //! This matters for dedup: a magnet URI may legally carry either 40-char hex or 32-char Base32 for
 //! the same torrent, and some feeds emit uppercase hex. Without normalising, two encodings of one
-//! release never collapse. Both gaps were found live on the TS side (2026-07-13) — the comments in
+//! release never collapse. Both gaps were found live on the old app (2026-07-13) — the comments in
 //! `index.ts` record it.
 //!
 //! Nothing here looks at release titles. Hashes and URIs only.
@@ -22,7 +22,7 @@ fn is_base32(b: u8) -> bool {
 /// Normalise a raw infohash to canonical lowercase hex.
 ///
 /// 40-char hex is lowercased. 32-char Base32 is decoded to 40-char hex. Anything else is returned
-/// trimmed and lowercased, exactly like the TS version — callers treat "not a hash" as "no hash to
+/// trimmed and lowercased, exactly like the old app's version — callers treat "not a hash" as "no hash to
 /// dedup on" rather than an error.
 pub fn normalize_info_hash(raw: &str) -> String {
     let clean = raw.trim();
@@ -40,7 +40,7 @@ pub fn normalize_info_hash(raw: &str) -> String {
             bits.push_str(&format!("{val:05b}"));
         }
         let mut hex = String::with_capacity(40);
-        for chunk in bits.as_bytes().chunks_exact(4) {
+        for chunk in bits.as_bytes().as_chunks::<4>().0 {
             let nibble = chunk
                 .iter()
                 .fold(0u8, |acc, &b| (acc << 1) | u8::from(b == b'1'));
@@ -116,7 +116,7 @@ pub fn resolve_info_hash(attr: Option<&str>, magnet_url: &str, guid: &str) -> St
 
 /// JS `parseInt(s, 10)` semantics for the numeric fields of a feed: leading whitespace is skipped,
 /// leading digits are taken, trailing junk is ignored (`"2 GB"` → 2), and anything with no leading
-/// digits is `None` (JS `NaN`, which the TS side then folds to 0).
+/// digits is `None` (JS `NaN`, which the old app then folds to 0).
 ///
 /// Divergence from TS, deliberate: a leading `-` yields `None` here rather than a negative number.
 /// Sizes and peer counts are unsigned everywhere downstream and no real feed emits negatives.
