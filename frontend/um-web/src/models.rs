@@ -65,7 +65,6 @@ pub struct Request {
     pub id: i64,
     pub user_id: String,
     pub username: Option<String>,
-    pub display_name: Option<String>,
     pub tmdb_id: i64,
     pub media_type: String,
     pub title: String,
@@ -75,11 +74,16 @@ pub struct Request {
     pub status: String,
     pub created_at: i64,
     pub updated_at: i64,
-    pub season_numbers: Option<String>,
+    pub request_type: Option<String>,
+    pub preferred_release: Option<String>,
+    pub request_method: Option<String>,
+    pub language: Option<String>,
+    pub audio_mode: Option<String>,
+    pub scope_type: Option<String>,
+    pub scope_seasons: Option<String>,
+    pub scope_episodes: Option<String>,
     pub scope_label: Option<String>,
     pub quality_profile_id: Option<i64>,
-    pub decline_reason: Option<String>,
-    pub request_type: Option<String>,
 }
 
 /// A torrent, as UMT's qBittorrent-shaped `/torrents/info` returns it.

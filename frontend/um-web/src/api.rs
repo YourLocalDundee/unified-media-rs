@@ -73,7 +73,20 @@ fn decode<T: DeserializeOwned>(status: u16, text: &str) -> Result<T, ApiError> {
     if !(200..300).contains(&status) {
         let message = serde_json::from_str::<serde_json::Value>(text)
             .ok()
-            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned))
+            .and_then(|v| {
+                // `{ error }`, or a list of reasons `{ errors: [...] }`, one per line.
+                v.get("error")
+                    .and_then(|e| e.as_str())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        v.get("errors").and_then(|e| e.as_array()).map(|l| {
+                            l.iter()
+                                .filter_map(|x| x.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                    })
+            })
             .unwrap_or_default();
         return Err(ApiError { status, message });
     }
@@ -178,5 +191,93 @@ async fn browser_request<T: DeserializeOwned>(
     Err(ApiError {
         status: 0,
         message: "No transport in this build".to_owned(),
+    })
+}
+
+/// POST a form (`application/x-www-form-urlencoded`), as the download client's routes take their
+/// writes. The answer is returned as text, since those routes answer `Ok.` rather than JSON.
+pub fn post_form(
+    path: impl Into<String>,
+    pairs: Vec<(&'static str, String)>,
+) -> impl Future<Output = Result<String, ApiError>> + Send + 'static {
+    let body = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", crate::ui::enc(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    form_request(path.into(), body)
+}
+
+#[cfg(feature = "ssr")]
+async fn form_request(path: String, body: String) -> Result<String, ApiError> {
+    {
+        let base = std::env::var("UM_API_URL").unwrap_or_else(|_| "http://um-api:8084".to_owned());
+        let response = reqwest::Client::new()
+            .post(format!("{}{path}", base.trim_end_matches('/')))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| ApiError {
+                status: 0,
+                message: err.to_string(),
+            })?;
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        if (200..300).contains(&status) {
+            Ok(text)
+        } else {
+            Err(decode::<serde_json::Value>(status, &text)
+                .err()
+                .unwrap_or(ApiError {
+                    status,
+                    message: String::new(),
+                }))
+        }
+    }
+}
+
+#[cfg(not(feature = "ssr"))]
+fn form_request(
+    path: String,
+    body: String,
+) -> impl Future<Output = Result<String, ApiError>> + Send + 'static {
+    send_wrapper::SendWrapper::new(async move {
+        #[cfg(feature = "hydrate")]
+        {
+            let response = gloo_net::http::Request::post(&path)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(body)
+                .map_err(|err| ApiError {
+                    status: 0,
+                    message: err.to_string(),
+                })?
+                .send()
+                .await
+                .map_err(|err| ApiError {
+                    status: 0,
+                    message: err.to_string(),
+                })?;
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            if (200..300).contains(&status) {
+                Ok(text)
+            } else {
+                Err(decode::<serde_json::Value>(status, &text)
+                    .err()
+                    .unwrap_or(ApiError {
+                        status,
+                        message: String::new(),
+                    }))
+            }
+        }
+        #[cfg(not(feature = "hydrate"))]
+        {
+            let _ = (path, body);
+            Err(ApiError {
+                status: 0,
+                message: "No transport in this build".to_owned(),
+            })
+        }
     })
 }

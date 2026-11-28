@@ -277,6 +277,46 @@ pub async fn position_ticks(pool: &SqlitePool, user_id: &str, media_id: &str) ->
     Ok(position.unwrap_or(0))
 }
 
+/// The episode a series' "Watch Now" opens, the reference's `getSeriesResumeEpisode`: the one the
+/// user is part-way through (most recently touched), else the first they have not finished, in
+/// season and episode order. `None` for a series with nothing left, or no episodes.
+pub async fn series_resume_episode(
+    pool: &SqlitePool,
+    user_id: Option<&str>,
+    series_id: &str,
+) -> Result<Option<String>> {
+    if let Some(user_id) = user_id {
+        let in_progress: Option<String> = sqlx::query_scalar(
+            "SELECT media_items.id FROM media_items
+             JOIN media_watch_state ON media_items.id = media_watch_state.media_id
+             WHERE media_watch_state.user_id = ? AND media_items.series_id = ?
+               AND media_items.type = 'episode' AND media_watch_state.played = 0
+               AND media_watch_state.position_ticks > 0
+             ORDER BY media_watch_state.updated_at DESC LIMIT 1",
+        )
+        .bind(user_id)
+        .bind(series_id)
+        .fetch_optional(pool)
+        .await?;
+        if in_progress.is_some() {
+            return Ok(in_progress);
+        }
+    }
+    let next: Option<String> = sqlx::query_scalar(
+        "SELECT media_items.id FROM media_items
+         LEFT JOIN media_watch_state
+           ON media_watch_state.media_id = media_items.id AND media_watch_state.user_id = ?
+         WHERE media_items.series_id = ? AND media_items.type = 'episode'
+           AND COALESCE(media_watch_state.played, 0) = 0
+         ORDER BY media_items.season_number, media_items.episode_number LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(series_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

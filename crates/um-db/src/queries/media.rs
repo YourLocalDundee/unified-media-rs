@@ -688,3 +688,94 @@ pub async fn purge_rows(pool: &SqlitePool, id: &str, series: bool) -> Result<Vec
     };
     Ok(rows)
 }
+
+/// The library page's grid: movies, shows or both (`movie`, `series`, `all`), an optional release
+/// year, one of the reference's six sorts, one page of it, and the total for the pager.
+///
+/// The reference's `getItemsByType` and `getCountByType`. The sort is matched against a fixed
+/// list before it reaches the SQL, so the text spliced into `ORDER BY` is always one of these.
+pub async fn library_page(
+    pool: &SqlitePool,
+    media_type: &str,
+    year: Option<i64>,
+    sort: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<MediaItem>, i64)> {
+    let order = match sort {
+        "title_desc" => "COALESCE(sort_title, title) COLLATE NOCASE DESC",
+        "year_desc" => "year DESC, COALESCE(sort_title, title) COLLATE NOCASE ASC",
+        "year_asc" => "year ASC, COALESCE(sort_title, title) COLLATE NOCASE ASC",
+        "added_desc" => "added_at DESC",
+        "added_asc" => "added_at ASC",
+        _ => "COALESCE(sort_title, title) COLLATE NOCASE ASC",
+    };
+    let types = match media_type {
+        "movie" => "type = 'movie'",
+        "series" => "type = 'series'",
+        _ => "type IN ('movie', 'series')",
+    };
+    let filter = format!("WHERE {types} AND (?1 IS NULL OR year = ?1)");
+    let items: Vec<MediaItem> = sqlx::query_as(&format!(
+        "SELECT * FROM media_items {filter} ORDER BY {order} LIMIT ?2 OFFSET ?3"
+    ))
+    .bind(year)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM media_items {filter}"))
+        .bind(year)
+        .fetch_one(pool)
+        .await?;
+    Ok((items, total))
+}
+
+/// Library row ids for TMDB ids, movies and shows only: the reference's `getItemsByTmdbIds`, which
+/// the search and browse pages use to mark what is already in the library.
+pub async fn ids_by_tmdb(pool: &SqlitePool, tmdb_ids: &[i64]) -> Result<Vec<(i64, String)>> {
+    if tmdb_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; tmdb_ids.len()].join(",");
+    let sql = format!("SELECT tmdb_id, id FROM media_items WHERE tmdb_id IN ({marks}) AND type IN ('movie','series')");
+    let mut query = sqlx::query_as::<_, (i64, String)>(&sql);
+    for id in tmdb_ids {
+        query = query.bind(id);
+    }
+    Ok(query.fetch_all(pool).await?)
+}
+
+/// For each TMDB id in the library (movies and shows), whether the user has played it and how far
+/// in they are: `(tmdb_id, played, position_ticks)`. The browse page's watched filter.
+pub async fn watch_by_tmdb(
+    pool: &SqlitePool,
+    user_id: Option<&str>,
+    tmdb_ids: &[i64],
+) -> Result<Vec<(i64, i64, i64)>> {
+    if tmdb_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; tmdb_ids.len()].join(",");
+    let sql = format!(
+        "SELECT mi.tmdb_id, COALESCE(mws.played, 0), COALESCE(mws.position_ticks, 0)
+         FROM media_items mi
+         LEFT JOIN media_watch_state mws ON mws.media_id = mi.id AND mws.user_id = ?
+         WHERE mi.tmdb_id IN ({marks}) AND mi.type IN ('movie', 'series')"
+    );
+    let mut query = sqlx::query_as::<_, (i64, i64, i64)>(&sql).bind(user_id);
+    for id in tmdb_ids {
+        query = query.bind(id);
+    }
+    Ok(query.fetch_all(pool).await?)
+}
+
+/// A show's arcs-or-seasons override (`show_display_prefs`), when an admin set one.
+pub async fn display_mode(pool: &SqlitePool, tmdb_id: i64) -> Result<Option<String>> {
+    let mode: Option<String> =
+        sqlx::query_scalar("SELECT mode FROM show_display_prefs WHERE tmdb_id = ?")
+            .bind(tmdb_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(mode)
+}

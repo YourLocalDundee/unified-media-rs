@@ -309,6 +309,104 @@ impl TmdbClient {
         .await
     }
 
+    /// TMDB Discover for one type, the reference's `discoverTMDB`: `sort` is `popularity`,
+    /// `rating`, `date`, `title` or `votes`, `dir` is `asc` or `desc`. A rating sort high-first
+    /// gets a vote-count floor so a single 10.0 vote cannot top the list.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn discover(
+        &self,
+        tv: bool,
+        genre: Option<i64>,
+        sort: &str,
+        dir: &str,
+        year: Option<i64>,
+        min_rating: Option<i64>,
+        page: i64,
+    ) -> Result<SearchPage> {
+        let date_field = if tv {
+            "first_air_date"
+        } else {
+            "primary_release_date"
+        };
+        let field = match sort {
+            "rating" => "vote_average",
+            "date" => date_field,
+            "title" => "original_title",
+            "votes" => "vote_count",
+            _ => "popularity",
+        };
+        let dir = if dir == "asc" { "asc" } else { "desc" };
+        let mut query = format!(
+            "/discover/{}?language=en-US&page={page}&sort_by={field}.{dir}&include_adult=false",
+            if tv { "tv" } else { "movie" }
+        );
+        if let Some(genre) = genre {
+            query.push_str(&format!("&with_genres={genre}"));
+        }
+        if let Some(year) = year {
+            query.push_str(&format!(
+                "&{}={year}",
+                if tv {
+                    "first_air_date_year"
+                } else {
+                    "primary_release_year"
+                }
+            ));
+        }
+        if sort == "rating" && dir == "desc" {
+            query.push_str(if tv {
+                "&vote_count.gte=50"
+            } else {
+                "&vote_count.gte=100"
+            });
+        }
+        if let Some(min) = min_rating.filter(|m| *m > 0) {
+            query.push_str(&format!("&vote_average.gte={min}"));
+        }
+        let response: ListResponse = self.get(&query).await?;
+        Ok(SearchPage {
+            results: response
+                .results
+                .into_iter()
+                .map(|item| {
+                    if tv {
+                        item.into_tv()
+                    } else {
+                        item.into_movie()
+                    }
+                })
+                .collect(),
+            total_results: response.total_results,
+            total_pages: response.total_pages,
+            page: response.page,
+        })
+    }
+
+    /// A type's genres as `(id, name)`; empty when TMDB cannot be reached.
+    pub async fn genres(&self, tv: bool) -> Vec<(i64, String)> {
+        #[derive(Deserialize)]
+        struct Genre {
+            id: i64,
+            #[serde(default)]
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct Genres {
+            #[serde(default)]
+            genres: Vec<Genre>,
+        }
+        match self
+            .get::<Genres>(&format!(
+                "/genre/{}/list?language=en-US",
+                if tv { "tv" } else { "movie" }
+            ))
+            .await
+        {
+            Ok(list) => list.genres.into_iter().map(|g| (g.id, g.name)).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// A trending, popular or top-rated feed.
     pub async fn trending(&self, category: TrendingCategory, page: i64) -> Result<SearchPage> {
         let response: ListResponse = self

@@ -29,6 +29,9 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/media/items/{id}", get(item))
         .route("/api/media/items/{id}/similar", get(similar))
         .route("/api/media/filters", get(filters))
+        .route("/api/media/library", get(library_page))
+        .route("/api/media/by-tmdb", get(by_tmdb))
+        .route("/api/media/items/{id}/page", get(item_page))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -227,5 +230,131 @@ async fn filters(
         })
         .into_response(),
         Err(err) => server_error("reading library filters", err),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct LibraryQuery {
+    r#type: Option<String>,
+    sort: Option<String>,
+    year: Option<String>,
+    limit: Option<String>,
+    offset: Option<String>,
+}
+
+/// `GET /api/media/library` — the library page's grid: `{ items, total }`.
+///
+/// Not a reference route: the reference's library page read the database itself. `type` is
+/// `movie`, `series` or anything else for both; `sort` is one of the page's six; `year` filters
+/// to a release year.
+async fn library_page(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<LibraryQuery>,
+) -> Response {
+    let limit = clamp_or(
+        js_number(query.limit.as_deref().unwrap_or("25")),
+        1,
+        200,
+        25,
+    );
+    let offset = clamp_or(
+        js_number(query.offset.as_deref().unwrap_or("0")),
+        0,
+        i64::MAX,
+        0,
+    );
+    let year = query
+        .year
+        .as_deref()
+        .and_then(|y| y.trim().parse::<i64>().ok());
+    match um_db::queries::media::library_page(
+        &state.pool,
+        query.r#type.as_deref().unwrap_or("all"),
+        year,
+        query.sort.as_deref().unwrap_or("title_asc"),
+        limit,
+        offset,
+    )
+    .await
+    {
+        Ok((items, total)) => {
+            Json(serde_json::json!({ "items": items, "total": total })).into_response()
+        }
+        Err(err) => server_error("listing the library", err),
+    }
+}
+
+/// `GET /api/media/items/{id}/page` — what the library detail page shows beside the item: its
+/// episodes (a series), where the caller is in it, and the episode "Watch Now" opens.
+///
+/// Not a reference route: the reference's detail page read these from the database itself.
+/// Anonymous callers get the page too, with no position and the first episode to watch.
+async fn item_page(
+    State(state): State<Arc<AppState>>,
+    session: um_auth::extract::MaybeSession,
+    Path(id): Path<String>,
+) -> Response {
+    let item = match um_db::queries::media::item_by_id(&state.pool, &id).await {
+        Ok(Some(item)) => item,
+        Ok(None) => return error(axum::http::StatusCode::NOT_FOUND, "Not found"),
+        Err(err) => return server_error("reading a media item", err),
+    };
+    let user_id = session.user_id().map(str::to_owned);
+    let position = match user_id.as_deref() {
+        Some(user) => um_db::queries::watch::position_ticks(&state.pool, user, &id)
+            .await
+            .unwrap_or(0),
+        None => 0,
+    };
+    let (episodes, watch_now) = if item.r#type == "series" {
+        let episodes = match um_db::queries::media::episodes_of_series(&state.pool, &id).await {
+            Ok(episodes) => episodes,
+            Err(err) => return server_error("listing a series' episodes", err),
+        };
+        let resume =
+            um_db::queries::watch::series_resume_episode(&state.pool, user_id.as_deref(), &id)
+                .await
+                .ok()
+                .flatten()
+                .or_else(|| episodes.first().map(|e| e.id.clone()));
+        (episodes, resume)
+    } else {
+        let playable = item.file_path.is_some().then(|| item.id.clone());
+        (Vec::new(), playable)
+    };
+    Json(serde_json::json!({
+        "item": item,
+        "episodes": episodes,
+        "positionTicks": position,
+        "watchNowId": watch_now,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ByTmdbQuery {
+    ids: Option<String>,
+}
+
+/// `GET /api/media/by-tmdb?ids=1,2,3` — `{ "<tmdbId>": "<library id>" }` for the ones in the
+/// library. Not a reference route: its search and browse pages read this from the database.
+/// At most 200 ids; anything that is not a number is skipped.
+async fn by_tmdb(State(state): State<Arc<AppState>>, Query(query): Query<ByTmdbQuery>) -> Response {
+    let ids: Vec<i64> = query
+        .ids
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|id| id.trim().parse().ok())
+        .take(200)
+        .collect();
+    match um_db::queries::media::ids_by_tmdb(&state.pool, &ids).await {
+        Ok(rows) => {
+            let map: serde_json::Map<String, serde_json::Value> = rows
+                .into_iter()
+                .map(|(tmdb, id)| (tmdb.to_string(), serde_json::Value::String(id)))
+                .collect();
+            Json(serde_json::Value::Object(map)).into_response()
+        }
+        Err(err) => server_error("matching TMDB ids to the library", err),
     }
 }

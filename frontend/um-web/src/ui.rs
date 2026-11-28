@@ -140,11 +140,13 @@ pub fn bytes(n: f64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 {
-        format!("{value:.0} {}", units[unit])
-    } else {
-        format!("{value:.1} {}", units[unit])
-    }
+    // `parseFloat(x.toFixed(1))`: one decimal, and none when it is zero ("1 KB", "1.5 KB").
+    let text = format!("{value:.1}");
+    format!(
+        "{} {}",
+        text.strip_suffix(".0").unwrap_or(&text),
+        units[unit]
+    )
 }
 
 /// `1h 23m` from 100-ns ticks, the reference's `formatRuntime`.
@@ -238,6 +240,27 @@ pub fn enc(text: &str) -> String {
         }
     }
     out
+}
+
+/// A date as `November 28, 2026`, the reference's `formatDate`.
+pub fn date_long(ms: i64) -> String {
+    let short = date(ms);
+    let (month, rest) = short.split_once(' ').unwrap_or((&short, ""));
+    let full = match month {
+        "Jan" => "January",
+        "Feb" => "February",
+        "Mar" => "March",
+        "Apr" => "April",
+        "May" => "May",
+        "Jun" => "June",
+        "Jul" => "July",
+        "Aug" => "August",
+        "Sep" => "September",
+        "Oct" => "October",
+        "Nov" => "November",
+        _ => "December",
+    };
+    format!("{full} {rest}")
 }
 
 #[cfg(test)]

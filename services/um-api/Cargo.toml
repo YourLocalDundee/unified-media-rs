@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+futures.workspace = true
 um-models.workspace = true
 um-db.workspace = true
 um-auth.workspace = true

@@ -55,8 +55,30 @@ pub fn App() -> impl IntoView {
             <Shell>
                 <Routes fallback=|| view! { <pages::NotFound /> }>
                     <Route path=path!("/") view=pages::dashboard::Dashboard />
+                    <Route path=path!("/search") view=pages::search::Search />
+                    <Route path=path!("/browse") view=pages::browse::Browse />
+                    <Route path=path!("/browse/discover/:media_type/:tmdb_id") view=pages::browse::Discover />
+                    <Route path=path!("/browse/:id") view=pages::browse::BrowseDetail />
+                    <Route path=path!("/library") view=pages::library::Library />
+                    <Route path=path!("/library/:id") view=pages::library::LibraryDetail />
+                    <Route path=path!("/requests") view=pages::requests::Requests />
+                    <Route path=path!("/history") view=pages::history::History />
+                    <Route path=path!("/downloads") view=pages::downloads::Downloads />
                     <Route path=path!("/join") view=pages::party::Join />
                     <Route path=path!("/offline") view=pages::Offline />
+                    <Route path=path!("/register") view=pages::account::Register />
+                    <Route path=path!("/forgot") view=pages::account::Forgot />
+                    <Route path=path!("/reset-password") view=pages::account::ResetPassword />
+                    <Route path=path!("/change-password") view=pages::account::ChangePassword />
+                    <Route path=path!("/settings") view=pages::settings::SettingsIndex />
+                    <Route path=path!("/settings/profile") view=pages::settings::Profile />
+                    <Route path=path!("/settings/display") view=pages::settings::Display />
+                    <Route path=path!("/settings/playback") view=pages::settings::Playback />
+                    <Route path=path!("/settings/quality") view=pages::settings::Quality />
+                    <Route path=path!("/settings/shortcuts") view=pages::settings::Shortcuts />
+                    <Route path=path!("/settings/advanced") view=pages::settings::Advanced />
+                    <Route path=path!("/settings/about") view=pages::settings::About />
+                    <Route path=path!("/settings/torrent") view=pages::settings::Torrent />
                 </Routes>
             </Shell>
         </Router>

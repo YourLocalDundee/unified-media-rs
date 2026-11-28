@@ -419,3 +419,87 @@ impl TmdbClient {
             .collect())
     }
 }
+
+impl TmdbClient {
+    /// A title as the reference's TMDB detail *page* read it (`getMovieDetail` / `getTVDetail`,
+    /// not the `/api/tmdb/*` routes): credits appended, the first 24 cast, the crew filtered to
+    /// the jobs the page shows, and a show's seasons past season 0 in release order (by air date,
+    /// undated last, then by number).
+    pub async fn detail_page(&self, tv: bool, tmdb_id: i64) -> Result<Value> {
+        let raw: Value = self
+            .get(&format!(
+                "/{}/{tmdb_id}?append_to_response=credits&language=en-US",
+                if tv { "tv" } else { "movie" }
+            ))
+            .await?;
+        let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        let cast: Vec<Value> = raw["credits"]["cast"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .take(24)
+                    .map(|c| serde_json::json!({ "id": c["id"], "name": c["name"], "character": c["character"], "profilePath": c["profile_path"] }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let jobs: &[&str] = if tv {
+            &["Executive Producer", "Producer", "Creator"]
+        } else {
+            &["Director", "Producer", "Screenplay", "Writer"]
+        };
+        let crew: Vec<Value> = raw["credits"]["crew"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .filter(|c| c["job"].as_str().is_some_and(|j| jobs.contains(&j)))
+                    .map(|c| serde_json::json!({ "id": c["id"], "name": c["name"], "job": c["job"], "department": c["department"] }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut out = serde_json::json!({
+            "title": text(&raw, if tv { "name" } else { "title" }),
+            "tagline": text(&raw, "tagline").filter(|t| !t.is_empty()),
+            "overview": text(&raw, "overview").filter(|t| !t.is_empty()),
+            "posterPath": raw["poster_path"],
+            "backdropPath": raw["backdrop_path"],
+            "genres": raw["genres"],
+            "voteAverage": raw["vote_average"],
+            "date": text(&raw, if tv { "first_air_date" } else { "release_date" }),
+            "cast": cast,
+            "crew": crew,
+        });
+        if tv {
+            let mut seasons: Vec<Value> = raw["seasons"]
+                .as_array()
+                .map(|l| {
+                    l.iter()
+                        .filter(|s| s["season_number"].as_i64().unwrap_or(0) > 0)
+                        .map(|s| serde_json::json!({
+                            "id": s["id"], "seasonNumber": s["season_number"], "name": s["name"],
+                            "episodeCount": s["episode_count"], "airDate": s["air_date"], "posterPath": s["poster_path"],
+                        }))
+                        .collect()
+                })
+                .unwrap_or_default();
+            seasons.sort_by(|a, b| {
+                let (x, y) = (
+                    a["airDate"].as_str().filter(|d| !d.is_empty()),
+                    b["airDate"].as_str().filter(|d| !d.is_empty()),
+                );
+                match (x, y) {
+                    (Some(x), Some(y)) => x.cmp(y),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => a["seasonNumber"].as_i64().cmp(&b["seasonNumber"].as_i64()),
+                }
+            });
+            out["seasons"] = Value::Array(seasons);
+            out["numberOfSeasons"] = raw["number_of_seasons"].clone();
+            out["status"] = raw["status"].clone();
+            out["networks"] = raw["networks"].clone();
+        } else {
+            out["runtime"] = raw["runtime"].clone();
+        }
+        Ok(out)
+    }
+}

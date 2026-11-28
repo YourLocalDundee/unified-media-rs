@@ -3915,6 +3915,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bcrypt",
+ "futures",
  "rand 0.9.5",
  "regex",
  "reqwest",
@@ -4213,6 +4214,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "console_error_panic_hook",
+ "futures-channel",
  "gloo-net",
  "js-sys",
  "leptos",
@@ -4228,6 +4230,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

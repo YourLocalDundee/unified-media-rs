@@ -9,12 +9,17 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod browser;
+pub mod discover;
+pub mod grab;
 pub mod icons;
 pub mod layout;
 pub mod media;
 pub mod models;
 pub mod pages;
 pub mod prefs;
+pub mod push;
+pub mod request;
+pub mod season;
 pub mod theme;
 pub mod ui;
 

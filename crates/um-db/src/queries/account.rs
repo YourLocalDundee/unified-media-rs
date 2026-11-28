@@ -338,6 +338,30 @@ pub async fn default_quality_profile(pool: &SqlitePool, user_id: &str) -> Result
     Ok(row.flatten())
 }
 
+/// The caller's own profile fields, as the settings page shows them.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub username: String,
+    pub email: Option<String>,
+    pub display_name: Option<String>,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub bio: Option<String>,
+    pub location: Option<String>,
+}
+
+/// One user's [`Profile`].
+pub async fn profile(pool: &SqlitePool, user_id: &str) -> Result<Option<Profile>> {
+    let row = sqlx::query_as::<_, Profile>(
+        "SELECT username, email, display_name, first_name, last_name, bio, location FROM users WHERE id = ?",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,8 +2,17 @@
 
 use leptos::prelude::*;
 
+pub mod account;
+pub mod browse;
 pub mod dashboard;
+pub mod downloads;
+pub mod history;
+pub mod library;
 pub mod party;
+pub mod requests;
+pub mod search;
+pub mod settings;
+pub mod torrent_settings;
 
 fn centred(
     big: &'static str,

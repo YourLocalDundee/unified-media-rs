@@ -10,7 +10,7 @@ use crate::models::{
 };
 use crate::pages::party::JoinPartyButton;
 use crate::prefs::use_prefs;
-use crate::ui::{badge, bytes, date};
+use crate::ui::{badge, bytes, date_long};
 
 #[component]
 fn SectionHeading(
@@ -241,7 +241,7 @@ fn PendingRequests() -> impl IntoView {
 fn request_row(req: Request) -> impl IntoView {
     let (variant, label) = request_status(&req.status);
     let requested = if req.created_at > 0 {
-        date(req.created_at)
+        date_long(req.created_at)
     } else {
         "—".into()
     };

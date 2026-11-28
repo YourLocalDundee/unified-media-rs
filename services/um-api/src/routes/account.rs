@@ -90,6 +90,7 @@ pub fn router() -> Router<Arc<AppState>> {
             "/api/auth/profile/change-password",
             post(profile_change_password),
         )
+        .route("/api/auth/profile", get(profile))
         .route("/api/auth/profile/display-name", patch(display_name))
         .route("/api/auth/profile/email", patch(email))
         .route("/api/auth/profile/demographics", patch(demographics))
@@ -710,6 +711,24 @@ fn integral(number: &serde_json::Number) -> Option<i64> {
             .filter(|value| value.is_finite() && value.fract() == 0.0)
             .map(|value| value as i64)
     })
+}
+
+/// `GET /api/auth/profile` — the caller's profile fields and current session id, which the
+/// reference's settings page read from the database while rendering. Not in the reference's route
+/// list; the Leptos page needs it because it renders through the API.
+async fn profile(
+    State(state): State<Arc<AppState>>,
+    RequireUser(session): RequireUser,
+) -> Response {
+    match um_db::queries::account::profile(&state.pool, &session.user_id).await {
+        Ok(Some(p)) => {
+            let mut body = serde_json::to_value(p).unwrap_or_else(|_| json!({}));
+            body["currentSessionId"] = json!(session.session_id);
+            Json(body).into_response()
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found" }))).into_response(),
+        Err(err) => server_error("reading the profile", err),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
