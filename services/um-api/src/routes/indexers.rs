@@ -1,6 +1,6 @@
 //! `/api/indexer/*` — the admin indexer settings: list, add, read, edit, delete, test, activate.
 //!
-//! All admin. No route here ever sends an `api_key`: every row goes out through [`redacted`],
+//! All admin. No route here ever sends an `api_key`: every row goes out through `redacted`,
 //! which swaps the key for `has_api_key`. The edit form therefore submits the key empty unless the
 //! admin typed a new one, and an empty key in an edit means "leave it as it is".
 //!
@@ -204,12 +204,12 @@ async fn remove(
 
 /// Run the health check through um-indexer. A service that cannot be reached is reported as the
 /// indexer failing, which is what the admin would see from the reference if its own fetch threw.
-async fn run_health(state: &AppState, indexer: &Indexer) -> Result<IndexerHealth, Response> {
+async fn run_health(state: &AppState, indexer: &Indexer) -> Result<IndexerHealth, Box<Response>> {
     let Some(service) = state.indexer.as_ref() else {
-        return Err(error(
+        return Err(Box::new(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "The indexer service is not configured",
-        ));
+        )));
     };
     Ok(service
         .test(indexer)
@@ -243,7 +243,7 @@ async fn test(
     };
     let health = match run_health(&state, &indexer).await {
         Ok(health) => health,
-        Err(refusal) => return refusal,
+        Err(refusal) => return *refusal,
     };
     let now = now_ms();
     let status = match health.status {
@@ -317,7 +317,7 @@ async fn activate(
     };
     let health = match run_health(&state, &candidate).await {
         Ok(health) => health,
-        Err(refusal) => return refusal,
+        Err(refusal) => return *refusal,
     };
     if health.status == HealthStatus::Error {
         let message = format!(

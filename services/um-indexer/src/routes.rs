@@ -384,6 +384,18 @@ fn hash_overlap(a: &Probe, b: &Probe) -> Option<usize> {
     Some(right.iter().filter(|hash| left.contains(*hash)).count())
 }
 
+/// `POST /test` — the admin "test" button for one indexer row, sent whole in the body.
+///
+/// The row comes from the caller rather than the database because activating an indexer tests
+/// credentials that are not saved yet. Like `/compare`, it records nothing: no breaker, no rate
+/// limit, no health columns. The caller decides what to write.
+async fn test_indexer(
+    State(state): State<Arc<AppState>>,
+    Json(indexer): Json<um_models::Indexer>,
+) -> impl IntoResponse {
+    Json(state.fanout.health(&indexer).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,16 +456,4 @@ mod tests {
         assert_eq!(hash_overlap(&unhashed, &hashed), None);
         assert_eq!(hash_overlap(&hashed, &failed), None);
     }
-}
-
-/// `POST /test` — the admin "test" button for one indexer row, sent whole in the body.
-///
-/// The row comes from the caller rather than the database because activating an indexer tests
-/// credentials that are not saved yet. Like `/compare`, it records nothing: no breaker, no rate
-/// limit, no health columns. The caller decides what to write.
-async fn test_indexer(
-    State(state): State<Arc<AppState>>,
-    Json(indexer): Json<um_models::Indexer>,
-) -> impl IntoResponse {
-    Json(state.fanout.health(&indexer).await)
 }
