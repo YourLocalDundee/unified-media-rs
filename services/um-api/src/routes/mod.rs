@@ -5,6 +5,7 @@ pub mod admin;
 pub mod auth;
 pub mod grab;
 pub mod jobs;
+pub mod library;
 pub mod media;
 pub mod party;
 pub mod profiles;
@@ -134,7 +135,7 @@ pub(crate) fn admin_gate(
     Ok(session)
 }
 
-/// Query-parameter coercion, matching what the TypeScript's `Number()` and `parseInt()` do to a
+/// Query-parameter coercion, matching what the old app's `Number()` and `parseInt()` do to a
 /// query string.
 ///
 /// The two disagree in ways these routes depend on, so which one a route uses is copied from the

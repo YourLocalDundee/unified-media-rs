@@ -24,6 +24,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(routes::admin::router())
         .merge(routes::auth::router())
         .merge(routes::media::router())
+        .merge(routes::library::router())
         .merge(routes::search::router())
         .merge(routes::tmdb::router())
         .merge(routes::account::router())

@@ -1,4 +1,4 @@
-//! Removing a library row the file behind it no longer has.
+//! Removing a library row the file behind it no longer has, and the per-show display override.
 
 use sqlx::SqlitePool;
 
@@ -89,4 +89,28 @@ pub async fn purge(
 
     tx.commit().await?;
     Ok(removed)
+}
+
+/// Pin a show to Arcs or Seasons on the discover page, replacing whatever it was pinned to.
+///
+/// Keyed on the TMDB id rather than a library row, because the discover page shows titles the
+/// library does not hold. The table's `CHECK` is the last word on `mode`.
+pub async fn set_display_mode(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    mode: &str,
+    now_ms: i64,
+) -> Result<()> {
+    sqlx::query!(
+        r#"
+        INSERT INTO show_display_prefs (tmdb_id, mode, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(tmdb_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at
+        "#,
+        tmdb_id,
+        mode,
+        now_ms
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }

@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            mi.id                                   AS \"id!: String\",\n            mi.title                                AS \"title!: String\",\n            mi.episode_title,\n            mi.episode_number,\n            mi.season_number,\n            mi.overview,\n            mi.runtime_ticks,\n            mi.poster_path,\n            mi.series_id,\n            s.poster_path                           AS \"series_poster_path?: String\",\n            COALESCE(mws.position_ticks, 0)         AS \"position_ticks!: i64\",\n            COALESCE(mws.played, 0)                 AS \"played!: i64\"\n        FROM media_items mi\n        LEFT JOIN media_items s ON mi.series_id = s.id\n        LEFT JOIN media_watch_state mws\n            ON mi.id = mws.media_id AND mws.user_id = ?\n        WHERE mi.series_id = ?\n          AND mi.season_number = ?\n          AND mi.type = 'episode'\n        ORDER BY mi.episode_number ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "episode_title",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "episode_number",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "season_number",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "overview",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "runtime_ticks",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "poster_path",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_id",
+        "ordinal": 8,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_poster_path?: String",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "position_ticks!: i64",
+        "ordinal": 10,
+        "type_info": "Null"
+      },
+      {
+        "name": "played!: i64",
+        "ordinal": 11,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "f723b509400a7c01fae8206ef719c6f31145ae28c49fe897bb7031c2495dc27c"
+}

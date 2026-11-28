@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            mi.id               AS \"id!: String\",\n            mi.title            AS \"title!: String\",\n            mi.season_number,\n            mi.episode_number\n        FROM media_items mi\n        LEFT JOIN media_watch_state mws\n            ON mws.media_id = mi.id AND mws.user_id = ?\n        WHERE mi.series_id = ? AND mi.type = 'episode'\n          AND COALESCE(mws.played, 0) = 0\n          AND (\n            mi.season_number > ?\n            OR (mi.season_number = ? AND mi.episode_number > ?)\n          )\n        ORDER BY mi.season_number ASC, mi.episode_number ASC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "season_number",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_number",
+        "ordinal": 3,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "4201e78149618f4751cabb3c79cda8aa81ab3765fe422616fde12d3709703c1c"
+}

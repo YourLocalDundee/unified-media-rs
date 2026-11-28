@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id                  AS \"id!: String\",\n            title               AS \"title!: String\",\n            tmdb_id,\n            subtitle_numbering,\n            skipped_count       AS \"skipped_count!: i64\",\n            total_count         AS \"total_count!: i64\"\n        FROM (\n        SELECT\n            s.id,\n            s.title,\n            s.tmdb_id,\n            s.subtitle_numbering,\n            (SELECT COUNT(*) FROM subtitle_wants sw\n                JOIN media_items e ON e.id = sw.media_item_id\n                WHERE e.series_id = s.id AND sw.status = 'skipped') AS skipped_count,\n            (SELECT COUNT(*) FROM subtitle_wants sw\n                JOIN media_items e ON e.id = sw.media_item_id\n                WHERE e.series_id = s.id)                           AS total_count\n        FROM media_items s\n        WHERE s.type = 'series'\n        )\n        WHERE skipped_count > 0 OR subtitle_numbering IS NOT NULL\n        ORDER BY skipped_count DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "tmdb_id",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "subtitle_numbering",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "skipped_count!: i64",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "total_count!: i64",
+        "ordinal": 5,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "bdda3e47e15f420c927e827fa3fd59d1d0fb6029ca0478b16fa619799c16b65f"
+}

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            (SELECT COUNT(*) FROM media_items WHERE type = 'movie')   AS \"movies!: i64\",\n            (SELECT COUNT(*) FROM media_items WHERE type = 'episode') AS \"episodes!: i64\",\n            (SELECT COUNT(*) FROM media_items WHERE type = 'series')  AS \"series!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "movies!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episodes!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "series!: i64",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d46cef08d6ece043f76d77850ed86dc5bc3e395ea5aaea869aae44640b63d3af"
+}

@@ -2854,6 +2854,7 @@ dependencies = [
  "anyhow",
  "axum",
  "bcrypt",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

@@ -34,6 +34,7 @@ pub mod grab_history;
 pub mod grab_results;
 pub mod import_lists;
 pub mod indexers;
+pub mod library;
 pub mod media;
 pub mod media_requests;
 pub mod monitored_items;

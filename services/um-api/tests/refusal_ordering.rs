@@ -209,6 +209,17 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
             "/api/admin/indexers/compare",
             Some(json!({ "indexerAId": 1, "indexerBId": 2, "q": "x" })),
         ),
+        // The two library overrides, admin writes outside `/api/admin`.
+        (
+            "PATCH",
+            "/api/media/display-mode/1399",
+            Some(json!({ "mode": "arcs" })),
+        ),
+        (
+            "PATCH",
+            "/api/media/series/show/subtitle-numbering",
+            Some(json!({ "mode": null })),
+        ),
     ]
 }
 
