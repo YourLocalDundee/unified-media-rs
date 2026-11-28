@@ -120,9 +120,25 @@ async fn grab_one(
     shared: &um_grab::SharedInputs,
     now_ms: i64,
 ) -> anyhow::Result<Outcome> {
-    // The claim is the double-grab guard. Losing it is an ordinary outcome: another caller — the
-    // approve path, or an overlapping tick — is already working on this item.
-    if !writes::monitored_items::claim_for_grab(pool, item.id, now_ms).await? {
+    grab_item(pool, indexer, client, item, shared, false, now_ms).await
+}
+
+/// Search for one item and grab the best release, as one grab tick does for each wanted item.
+///
+/// `force` is the admin's "grab now": it skips the claim, so an item in any status is searched,
+/// as the reference's `grabItem(item, { force: true })` does. Without it the claim is the
+/// double-grab guard, and losing it is an ordinary `NotFound`: another caller — the approve path,
+/// or an overlapping tick — is already working on this item.
+pub async fn grab_item(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    item: &um_models::MonitoredItem,
+    shared: &um_grab::SharedInputs,
+    force: bool,
+    now_ms: i64,
+) -> anyhow::Result<Outcome> {
+    if !force && !writes::monitored_items::claim_for_grab(pool, item.id, now_ms).await? {
         return Ok(Outcome::NotFound);
     }
 

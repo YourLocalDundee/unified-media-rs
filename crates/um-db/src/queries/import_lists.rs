@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use crate::error::Result;
 
 /// A list the app is following.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, sqlx::FromRow)]
 pub struct ImportList {
     pub id: i64,
     pub name: String,

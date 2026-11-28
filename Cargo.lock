@@ -2852,6 +2852,7 @@ name = "um-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "bcrypt",
  "rand 0.9.5",
@@ -2866,6 +2867,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "um-auth",
+ "um-automation",
  "um-clients",
  "um-collections",
  "um-config",

@@ -7,6 +7,11 @@
 //! answer, and the model it implements — public by default, with a short gated list — is written
 //! up in `docs/auth-model.md`.
 
+// A route helper here returns its refusal as `Err(Response)`: the refusal is the answer, built
+// once on a path that ends the request. Boxing it would add an allocation and a deref at every
+// call site for no gain, so the size lint is off for this crate rather than allowed per helper.
+#![allow(clippy::result_large_err)]
+
 use std::sync::Arc;
 
 use axum::routing::get;
@@ -27,6 +32,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(routes::library::router())
         .merge(routes::subtitles::router())
         .merge(routes::indexers::router())
+        .merge(routes::automation::router())
         .merge(routes::search::router())
         .merge(routes::tmdb::router())
         .merge(routes::account::router())

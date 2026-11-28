@@ -319,15 +319,67 @@ pub async fn scan(
     now_ms: i64,
 ) -> anyhow::Result<u64> {
     let items = queries::monitored_items::due_for_upgrade_scan(pool, DEFAULT_SCAN_LIMIT).await?;
+    Ok(scan_items(pool, indexer, client, items, now_ms)
+        .await?
+        .upgraded)
+}
+
+/// What one upgrade scan did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct ScanCounts {
+    /// Items looked at.
+    pub scanned: u64,
+    /// Upgrades grabbed.
+    pub upgraded: u64,
+    /// Items nothing came of.
+    pub skipped: u64,
+}
+
+/// Scan one imported movie on demand, as the admin page's per-item button does. An item that is
+/// not an imported movie is not scanned at all (`scanned: 0`), as in the reference.
+pub async fn scan_item(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    item_id: i64,
+    now_ms: i64,
+) -> anyhow::Result<ScanCounts> {
+    let item = queries::monitored_items::by_id(pool, item_id)
+        .await?
+        .filter(|item| item.r#type == "movie" && item.status == "imported");
+    scan_items(pool, indexer, client, item.into_iter().collect(), now_ms).await
+}
+
+/// Scan the batch the scheduler would, and say how it went: the admin page's "scan now".
+pub async fn scan_due(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    now_ms: i64,
+) -> anyhow::Result<ScanCounts> {
+    let items = queries::monitored_items::due_for_upgrade_scan(pool, DEFAULT_SCAN_LIMIT).await?;
+    scan_items(pool, indexer, client, items, now_ms).await
+}
+
+async fn scan_items(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    items: Vec<um_models::MonitoredItem>,
+    now_ms: i64,
+) -> anyhow::Result<ScanCounts> {
+    let mut counts = ScanCounts {
+        scanned: items.len() as u64,
+        ..ScanCounts::default()
+    };
     if items.is_empty() {
-        return Ok(0);
+        return Ok(counts);
     }
 
     let tiers = tier_table(pool).await?;
     let blocked = blocklist(pool).await?;
     let gates = gate_config(pool, um_rank::MediaType::Movie).await?;
 
-    let mut upgraded = 0;
     for item in items {
         writes::monitored_items::touch_upgrade_scan(pool, item.id, now_ms).await?;
         match scan_one(
@@ -335,18 +387,21 @@ pub async fn scan(
         )
         .await
         {
-            Ok(true) => upgraded += 1,
-            Ok(false) => {}
+            Ok(true) => counts.upgraded += 1,
+            Ok(false) => counts.skipped += 1,
             // Per item: one title whose search failed must not end the scan for the rest.
-            Err(err) => warn!(
-                item_id = item.id,
-                title = %sanitize(&item.title),
-                error = %err,
-                "upgrade scan failed for this item"
-            ),
+            Err(err) => {
+                counts.skipped += 1;
+                warn!(
+                    item_id = item.id,
+                    title = %sanitize(&item.title),
+                    error = %err,
+                    "upgrade scan failed for this item"
+                )
+            }
         }
     }
-    Ok(upgraded)
+    Ok(counts)
 }
 
 #[allow(clippy::too_many_arguments)]
