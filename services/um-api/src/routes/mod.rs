@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod library;
 pub mod media;
 pub mod party;
+pub mod playback;
 pub mod profiles;
 pub mod qbit;
 pub mod requests;

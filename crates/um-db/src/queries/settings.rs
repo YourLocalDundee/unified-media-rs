@@ -74,6 +74,11 @@ pub async fn all(pool: &SqlitePool) -> Result<Vec<(String, String)>> {
     Ok(rows.into_iter().map(|row| (row.key, row.value)).collect())
 }
 
+/// Whether the database answers a trivial query: the health check.
+pub async fn ping(pool: &SqlitePool) -> bool {
+    sqlx::query("SELECT 1").execute(pool).await.is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::js_parse_int;

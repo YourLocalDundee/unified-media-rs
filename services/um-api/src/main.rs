@@ -132,7 +132,12 @@ async fn main() -> anyhow::Result<()> {
             .with_tmdb(tmdb)
             .with_downloads(downloads)
             .with_indexer(indexer)
-            .with_subtitles(Some(subtitles), Some(opensubtitles)),
+            .with_subtitles(Some(subtitles), Some(opensubtitles))
+            .with_media_url(
+                std::env::var("UM_MEDIA_URL")
+                    .ok()
+                    .filter(|url| !url.trim().is_empty()),
+            ),
     );
     let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);
