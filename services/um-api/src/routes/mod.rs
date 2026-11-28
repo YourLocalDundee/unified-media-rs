@@ -18,6 +18,7 @@ pub mod search;
 pub mod season;
 pub mod subtitles;
 pub mod tmdb;
+pub mod torrent_search;
 pub mod watch;
 
 use axum::http::{HeaderMap, StatusCode};
