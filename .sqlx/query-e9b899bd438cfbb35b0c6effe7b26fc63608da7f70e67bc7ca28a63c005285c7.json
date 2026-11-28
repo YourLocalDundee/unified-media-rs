@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE indexers SET caps_categories = ?, caps_checked_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "e9b899bd438cfbb35b0c6effe7b26fc63608da7f70e67bc7ca28a63c005285c7"
+}

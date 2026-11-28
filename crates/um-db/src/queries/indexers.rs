@@ -165,3 +165,41 @@ pub async fn id_by_name(pool: &SqlitePool, name: &str) -> Result<Option<i64>> {
     .await?;
     Ok(id)
 }
+
+/// Every indexer, by name: the admin list.
+pub async fn all(pool: &SqlitePool) -> Result<Vec<Indexer>> {
+    let rows = sqlx::query_as!(
+        Indexer,
+        r#"
+        SELECT
+            id                         AS "id!: i64",
+            name,
+            torznab_url,
+            api_key,
+            enabled,
+            last_health_check,
+            health_status,
+            requires_auth,
+            requires_flaresolverr,
+            search_type,
+            description,
+            pending_credentials,
+            base_url,
+            consecutive_failures,
+            disabled_until,
+            rate_limit_per_min,
+            rate_limit_queries_per_day,
+            rate_limit_grabs_per_day,
+            daily_query_count,
+            daily_grab_count,
+            daily_stats_date,
+            caps_categories,
+            caps_checked_at
+        FROM indexers
+        ORDER BY name
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}

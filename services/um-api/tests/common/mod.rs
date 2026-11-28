@@ -195,3 +195,58 @@ pub async fn read(response: Response) -> (StatusCode, Value) {
 pub async fn send(app: &axum::Router, request: Request<Body>) -> (StatusCode, Value) {
     read(raw(app, request).await).await
 }
+
+/// The router under test with extra state attached by `attach` (an indexer service, a download
+/// client, …), on the same auth context as [`app`].
+pub fn app_with_state(pool: SqlitePool, attach: impl FnOnce(AppState) -> AppState) -> axum::Router {
+    let auth = AuthContext {
+        pool,
+        proxy: ProxyConfig {
+            trusted_proxy_count: 1,
+        },
+        admin_network: AdminNetwork::from_specs(["10.0.0.0/8"]),
+        origins: AllowedOrigins::new([ORIGIN]),
+        secure_cookies: true,
+    };
+    router(Arc::new(attach(AppState::new(auth))))
+}
+
+/// An admin request from the admin network and the app's own origin, with an optional JSON body.
+/// Needs a session `s-admin` belonging to an admin.
+pub fn admin_request(method: &str, uri: &str, body: Option<&str>) -> Request<Body> {
+    let mut request = request(method, uri, Some("s-admin"), Some(ORIGIN), body);
+    request
+        .headers_mut()
+        .insert("x-forwarded-for", ADMIN_IP.parse().expect("ip"));
+    request
+}
+
+/// The usual cast: `admin1` (admin, session `s-admin`) and `u1` (user, session `s-alice`).
+pub async fn seed_admin_and_user(pool: &SqlitePool) {
+    insert_user_as(pool, "admin1", "root", 0, "not-a-hash", "admin").await;
+    insert_user(pool, "u1", "alice", 0).await;
+    insert_session(pool, "s-admin", "admin1").await;
+    insert_session(pool, "s-alice", "u1").await;
+}
+
+/// Every `(method, uri)` answers 401 with no session and 403 for a signed-in non-admin.
+pub async fn assert_admin_only(app: &axum::Router, routes: &[(&str, &str)]) {
+    for (method, uri) in routes {
+        let (status, _) = send(app, request(method, uri, None, Some(ORIGIN), None)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri} anonymous");
+        let (status, _) = send(
+            app,
+            request(method, uri, Some("s-alice"), Some(ORIGIN), None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri} as a user");
+    }
+}
+
+/// Every `(method, uri)` refuses a request from another origin with 403, before any session.
+pub async fn assert_cross_origin_refused(app: &axum::Router, routes: &[(&str, &str)]) {
+    for (method, uri) in routes {
+        let (status, _) = send(app, cross_origin(method, uri, None, None)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+}

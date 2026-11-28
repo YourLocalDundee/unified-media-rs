@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE indexers SET last_health_check = ?, health_status = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7b38a8809e7b864d5bb74f00de63ea25e61c5fb56d1dc8c2f1ff6d345788880b"
+}

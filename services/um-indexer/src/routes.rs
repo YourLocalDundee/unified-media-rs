@@ -44,6 +44,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/search", get(search))
         .route("/indexers/status", get(indexer_status))
         .route("/compare", post(compare))
+        .route("/test", post(test_indexer))
         .with_state(state)
 }
 
@@ -443,4 +444,16 @@ mod tests {
         assert_eq!(hash_overlap(&unhashed, &hashed), None);
         assert_eq!(hash_overlap(&hashed, &failed), None);
     }
+}
+
+/// `POST /test` — the admin "test" button for one indexer row, sent whole in the body.
+///
+/// The row comes from the caller rather than the database because activating an indexer tests
+/// credentials that are not saved yet. Like `/compare`, it records nothing: no breaker, no rate
+/// limit, no health columns. The caller decides what to write.
+async fn test_indexer(
+    State(state): State<Arc<AppState>>,
+    Json(indexer): Json<um_models::Indexer>,
+) -> impl IntoResponse {
+    Json(state.fanout.health(&indexer).await)
 }

@@ -4,6 +4,7 @@ pub mod account;
 pub mod admin;
 pub mod auth;
 pub mod grab;
+pub mod indexers;
 pub mod jobs;
 pub mod library;
 pub mod media;

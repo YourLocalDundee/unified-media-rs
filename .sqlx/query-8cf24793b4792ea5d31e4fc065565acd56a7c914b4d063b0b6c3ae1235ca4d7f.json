@@ -1,0 +1,152 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            id                         AS \"id!: i64\",\n            name,\n            torznab_url,\n            api_key,\n            enabled,\n            last_health_check,\n            health_status,\n            requires_auth,\n            requires_flaresolverr,\n            search_type,\n            description,\n            pending_credentials,\n            base_url,\n            consecutive_failures,\n            disabled_until,\n            rate_limit_per_min,\n            rate_limit_queries_per_day,\n            rate_limit_grabs_per_day,\n            daily_query_count,\n            daily_grab_count,\n            daily_stats_date,\n            caps_categories,\n            caps_checked_at\n        FROM indexers\n        ORDER BY name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "torznab_url",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "api_key",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "enabled",
+        "ordinal": 4,
+        "type_info": "Integer"
+      },
+      {
+        "name": "last_health_check",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "health_status",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "requires_auth",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "requires_flaresolverr",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "search_type",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "description",
+        "ordinal": 10,
+        "type_info": "Text"
+      },
+      {
+        "name": "pending_credentials",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_url",
+        "ordinal": 12,
+        "type_info": "Text"
+      },
+      {
+        "name": "consecutive_failures",
+        "ordinal": 13,
+        "type_info": "Integer"
+      },
+      {
+        "name": "disabled_until",
+        "ordinal": 14,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rate_limit_per_min",
+        "ordinal": 15,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rate_limit_queries_per_day",
+        "ordinal": 16,
+        "type_info": "Integer"
+      },
+      {
+        "name": "rate_limit_grabs_per_day",
+        "ordinal": 17,
+        "type_info": "Integer"
+      },
+      {
+        "name": "daily_query_count",
+        "ordinal": 18,
+        "type_info": "Integer"
+      },
+      {
+        "name": "daily_grab_count",
+        "ordinal": 19,
+        "type_info": "Integer"
+      },
+      {
+        "name": "daily_stats_date",
+        "ordinal": 20,
+        "type_info": "Text"
+      },
+      {
+        "name": "caps_categories",
+        "ordinal": 21,
+        "type_info": "Text"
+      },
+      {
+        "name": "caps_checked_at",
+        "ordinal": 22,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "8cf24793b4792ea5d31e4fc065565acd56a7c914b4d063b0b6c3ae1235ca4d7f"
+}

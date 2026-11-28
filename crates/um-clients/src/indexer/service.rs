@@ -142,6 +142,29 @@ impl IndexerService {
         Ok(envelope.results)
     }
 
+    /// The admin "test" for one indexer row, which um-indexer runs without recording anything.
+    pub async fn test(
+        &self,
+        indexer: &um_models::Indexer,
+    ) -> Result<crate::indexer::IndexerHealth> {
+        let response = self
+            .http
+            .post(format!("{}/test", self.base_url))
+            .json(indexer)
+            .timeout(COMPARE_TIMEOUT)
+            .send()
+            .await?;
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            return Err(ServiceError::Http {
+                status: status.as_u16(),
+                message: text.chars().take(200).collect(),
+            });
+        }
+        serde_json::from_str(&text).map_err(|err| ServiceError::Decode(err.to_string()))
+    }
+
     /// Run one search against two indexers and get both sides back.
     ///
     /// The body and the answer are passed through as JSON rather than typed here: this is an

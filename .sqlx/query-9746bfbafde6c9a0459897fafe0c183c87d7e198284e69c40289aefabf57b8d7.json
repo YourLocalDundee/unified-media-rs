@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE indexers SET torznab_url = ?, api_key = ?, enabled = 1 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9746bfbafde6c9a0459897fafe0c183c87d7e198284e69c40289aefabf57b8d7"
+}

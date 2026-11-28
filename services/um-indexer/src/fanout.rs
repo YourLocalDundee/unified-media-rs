@@ -199,6 +199,38 @@ impl FanOut {
         }
     }
 
+    /// The admin "test" for one indexer, **recording nothing**: the client's own health check
+    /// (a caps probe for Torznab, a real search for the native adapters) under its own timeout.
+    /// The breaker, the rate limiter and the health columns are untouched, for the same reason
+    /// [`FanOut::probe`] leaves them alone; the caller decides what to write.
+    pub async fn health(&self, indexer: &Indexer) -> um_clients::indexer::IndexerHealth {
+        use um_clients::indexer::{HealthStatus, IndexerHealth};
+        let started = Instant::now();
+        let client = match self.registry.build(indexer) {
+            Ok(client) => client,
+            Err(err) => {
+                return IndexerHealth {
+                    status: HealthStatus::Error,
+                    response_time_ms: started.elapsed().as_millis() as u64,
+                    result_count: None,
+                    error_message: Some(err.to_string()),
+                    categories: None,
+                }
+            }
+        };
+        let timeout = client.timeout();
+        match tokio::time::timeout(timeout, client.health()).await {
+            Ok(health) => health,
+            Err(_) => IndexerHealth {
+                status: HealthStatus::Error,
+                response_time_ms: started.elapsed().as_millis() as u64,
+                result_count: None,
+                error_message: Some(format!("timed out after {}ms", timeout.as_millis())),
+                categories: None,
+            },
+        }
+    }
+
     /// One search against one indexer, **recording nothing**.
     ///
     /// The circuit breaker and the rate limiter are deliberately not consulted and not updated. This
