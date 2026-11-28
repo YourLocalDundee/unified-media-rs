@@ -17,111 +17,47 @@ this is queued to replace. There is no cutover to plan and nothing is blocked on
 
 ## What is done
 
-**The indexer, the automation and the media service are all complete**, and all three build,
-containerise and run against a seeded copy of the real database. Where any of them deliberately
-behaves differently from the old app, [`PLAN.md`](PLAN.md) lists it and says why.
+**The whole server side is done: all 141 operations in `contracts/openapi.yaml` are served**
+(as of 2026-11-28). Count it with the script below rather than trusting this line.
 
-* **`um-indexer`** serves `/search` and `/indexers/status` across the same 24 indexers the
-  TypeScript covers — one generic Torznab client plus twenty native adapters — with per-indexer
-  timeouts, a circuit breaker and rate limits. Results come back **ranked by quality**, from
-  `um-rank`, rather than by seeder count.
-* **`um-automation`** runs all eight background jobs: grab (5m), import (2m), upgrade-scan (6h),
-  reaper (10m), availability (30m), import-lists (6h at :20), collections (03:40), auto-delete
-  (hourly). Registration is conditional, so a job whose dependency is unset is skipped with one
-  warning rather than failing every tick. It searches through um-indexer's `/search` over HTTP
-  rather than duplicating the fan-out.
-* **`um-media`** decides the transcode tier, runs ffmpeg, serves HLS, probes files, extracts
-  embedded subtitles to WebVTT, and runs the three subtitle passes (recheck Sunday 02:30, scan
-  03:00, download 03:30 — in that order on purpose).
-* **`crates/um-jobs`** is the shared job runner both services schedule on.
+* **`um-indexer`** — `/search`, `/indexers/status`, `/compare`, and `/test` (one indexer's health
+  check, recording nothing; um-api writes the result back).
+* **`um-automation`** — the eight jobs, plus `library-scan` (every 15 minutes, standing in for the
+  reference's file watcher) and `media-enrich` (04:00). Its notification sink now also sends Web
+  Push to whoever asked.
+* **`um-media`** — transcode tiers, HLS, probing, subtitle extraction and the three subtitle passes.
+* **`um-api`** — everything else. The groups added on 2026-11-28: the library routes, subtitles
+  admin, indexer settings, the automation admin pages, playback and health (direct play with byte
+  ranges here; HLS and subtitle tracks passed through to um-media at `UM_MEDIA_URL`), manual torrent
+  search and the Torznab fan-out, the player's subtitle search and grab, Web Push, and the media
+  scan.
+* **`crates/um-library`** (new) — the filename parser, scanner and TMDB enricher. Replayed against
+  a dump of the running app's rows, it gives the same id, type, series, season and episode for all
+  946 rows it would have created (`crates/um-library/tests/scan.rs`, ignored by default, needs
+  `LIBRARY_DUMP`).
+* **Web Push** (`um_clients::webpush`) — RFC 8291 encryption and RFC 8292 VAPID on `ring`; a test
+  decrypts what is sent the way a browser would.
 
-**Unported:** Web Push, which needs VAPID signing and the subscription table.
+**Checked on real data, 2026-11-28:** um-api run against a seeded copy of the live database served
+health, the library lists, filters, search, and a byte-range stream of a real episode; the contract
+harness passed every anonymous case except the two deliberate 401-instead-of-307 departures.
+
+Counting what is served (prints anything missing):
+
+```bash
+python3 tools/served.py
+```
 
 ## What is next
 
-**`um-api`** — everything else server-side. Auth, library and metadata endpoints, watch state, the
-request and grab-confirmation flow, availability badges, the Downloads page, WebSocket party play,
-deep-health. `contracts/openapi.yaml` describes all 141 operations and `tools/um-contract` checks
-an implementation against it, which is the accept gate per route group.
+**The Leptos frontend** (`frontend/um-web`) — step 5 of the plan, and the first part that is not
+server-side: the 45 pages under the reference's `app/src/app`. Leptos is not in the offline cargo
+cache, so the first build needs the network (crates.io answers from this host), the
+`wasm32-unknown-unknown` target in the build image, and `cargo-leptos`. Order by risk, as the plan
+says: settings and downloads, then library browse and detail, then search and requests, the player
+last (hls.js through `wasm-bindgen`).
 
-**Do auth first in that area.** `um-media` serves without checking anything — no session, no
-header, nothing — which is fine while it only listens on the compose network and is the reason it
-should stay there until this is done.
-
-The model to build toward, the full route matrix, and the two decisions already taken (gated
-routes answer 401/403 rather than redirecting; auth lives in a shared crate rather than only in
-`um-api`) are in [`auth-model.md`](auth-model.md). **Read that before writing a handler** — the
-default is optional-session, and building gate-by-default reproduces the wall the reference
-deliberately removed.
-
-Where that area stands:
-
-* **Contract auth matrix — done.** `contracts/openapi.yaml` now records what the reference
-  actually does: 24 public, 2 optional-session, 40 user, 75 admin, and the admin-network gate
-  that was documented nowhere. The contract and the reference agree operation-for-operation,
-  141 on each side.
-* **Auth core — done.** `crates/um-auth` holds the whole of it: the password policy, the session
-  lifecycle, the cookie, client-IP attribution, the admin-network gate, origin checking, the rate
-  limiter, and the three extractors. `services/um-api` serves `login`, `logout` and `me` on it.
-* **Public read surface — done** (`20e8207`). Ten operations, all public:
-  `media/items` (three queries behind one route), `media/items/{id}`, `media/items/{id}/similar`,
-  `media/filters`, `search`, and all five of `tmdb/*`. `um-clients::tmdb` grew `browse` (the
-  paginated feeds) and `detail` (the projections the detail pages render). Four claims in the
-  contract turned out to be wrong when measured against the running app and are now corrected —
-  including `MediaItem.genres`, which is JSON text rather than an array.
-* **Account surface — done.** `profile/*`, sessions list and revoke, change/forgot/reset
-  password, `auth/history`. The first group that needed a session on a write.
-* **Watch state — done.** `media/progress` and `media/resume`.
-* **Downloads and party play — done.** The qbit proxy, and the durable half of watch parties —
-  who is in a party and what happens when one of them leaves. The realtime socket the reference
-  runs on :3002 is not part of this service.
-* **The requests lane — done.** All 21 operations: `requests/*`, `grab/*`, `jobs/{id}`,
-  `automation/profiles` and `quality-profiles`. Five things in it are worth knowing before
-  touching any of them.
-
-  **The approval gate.** Retention and method are independent, and only quick + auto-pick skips
-  the admin queue. An interactive pick is queued at either retention, because the shortcut that
-  used to grab it immediately also skipped the slot accounting.
-
-  **Only a pending request can be approved.** Re-approving an `available` quick request resets
-  its status, which frees it from the auto-delete sweep, and the user's 48-hour slot never comes
-  back. Re-grabbing something already approved is `POST /api/requests/{id}/grab`, which is open
-  to any status on purpose.
-
-  **`quality-profiles/{id}` checks the row before the caller.** Origin, then a 404 for an unknown
-  id *before any auth check*, then admin for a shared profile or the owner for an owned one. The
-  contract describes this fully; `x-auth-level` on it is the floor, not the rule.
-
-  **`grab/confirm` is the only route here a non-admin can reach the download client through.**
-  Four guards, in order: origin-then-session, 20/hour, ownership of a request for the title, and
-  one-release-per-item. The release is re-scored against a fresh search rather than trusted from
-  the body.
-
-  **A TV grab's search depends on its scope** — see below.
-
-* **The pack searches were missing, and are not any more.** The reference dispatches a TV grab to
-  three search shapes, and this port implemented one until 2026-09-11. An arc (`scope_label` plus
-  `scope_episodes`) runs two queries and keeps releases naming an overlapping range; a
-  single-season scope runs one and keeps releases naming the season but not one episode;
-  everything else takes the general path. The tell was `scope_label`: stored, read, carried
-  through six files, and branched on nowhere.
-
-  The narrowing lives in `um-rank` beside `filter_by_scope`, under the same JavaScript-regex
-  parity rules — three of its assertions need `captures_asserted`, and the bare-number fallback's
-  `(?![0-9a-fA-F])` is load-bearing, because release names carry a CRC32 tail. The pack paths
-  gate less than the general one, which is the reference's shape and is reproduced rather than
-  tightened.
-
-* **`um-grab` is where the pipeline lives now.** The decision, the search, the pack dispatch and
-  the commit, so the grab job and the API's confirmation routes cannot drift. `um-automation`
-  keeps only what is job-shaped: the claim, the retry, the per-item error handling.
-
-**Next: the Leptos frontend** — step 5, and the first thing in the plan that is not server-side.
-`um-api` still has route groups outside this lane (the admin surface, media scan, subtitles,
-deep-health among them); `contracts/openapi.yaml` is the list, and `tools/um-contract` is the
-accept gate per group.
-
-After that: the Leptos frontend, then Tauri for the native apps.
+After that: Tauri for the native apps.
 
 ## How to work in this repo
 

@@ -31,24 +31,9 @@ frontend/
 
 ## Status
 
-**The indexer, the automation and the media service are all complete.** All three build,
-containerise, and run against a seeded copy of the real database.
-
-- **`um-indexer`** covers the same 24 indexers the old app does — one generic Torznab client plus
-  twenty native adapters — with per-indexer timeouts, circuit breaking and Prometheus metrics.
-  Results are ranked by quality rather than seeder count, from `um-rank`, which passes all 56,408
-  captured cases.
-- **`um-automation`** runs all eight background jobs: grab, import, upgrade-scan, reaper,
-  availability, import-lists, collections, auto-delete. Registration is conditional on the
-  environment, so a partial configuration runs what it can instead of failing every tick.
-- **`um-media`** picks the transcode tier, runs ffmpeg with kill-on-drop sessions, serves HLS with
-  the path-traversal class designed out rather than blocked, and handles subtitles — embedded
-  extraction to WebVTT, OpenSubtitles, and the scan/download/recheck passes.
-
-Web Push is the one piece not ported; it needs VAPID signing and the subscription table.
-
-Next is **`um-api`**: auth first, then the rest of the server-side surface against
-`contracts/openapi.yaml`, which describes all 118 routes.
+**The server side is complete: all 141 contract operations are served**, across um-indexer,
+um-automation, um-media and um-api, with Web Push and the library scanner included. Next is the
+Leptos frontend, then Tauri for the native apps. Details and how to check: [`docs/RESUME.md`](docs/RESUME.md).
 
 The services run on **their own database**, built from a snapshot by `um-seed` so everything runs
 against real data without touching the original — see
