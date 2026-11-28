@@ -98,7 +98,7 @@ pub async fn format_scores(
 /// owns that shape and a format whose specs do not parse has to be skipped rather than fail the
 /// whole load.
 ///
-/// Deliberately unordered, matching the TS query it replaces: the order rows come back in is the
+/// Deliberately unordered, matching the old app query it replaces: the order rows come back in is the
 /// order matched formats are reported in, and imposing one here would change that output.
 pub async fn profile_formats(pool: &SqlitePool, profile_id: i64) -> Result<Vec<ProfileFormatRow>> {
     let rows = sqlx::query_as!(

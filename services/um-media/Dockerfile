@@ -67,7 +67,7 @@ FROM debian:trixie-slim AS runtime
 # for the transcode and ffprobe for the stream probe — along with the VAAPI drivers, and it is the
 # same package the app image installs, so both sides run the same encoder during the cutover.
 # It is most of the image size, and there is no way around it: the alternative is a static build
-# with a different codec set to the one the TypeScript was validated against.
+# with a different codec set to the one the old app was validated against.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
  && rm -rf /var/lib/apt/lists/*

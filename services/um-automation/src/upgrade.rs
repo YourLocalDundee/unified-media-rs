@@ -8,7 +8,7 @@
 //! **Movies only, deliberately.** A movie is one file, so a replacement is a clean swap: the
 //! library keys on `file_path`, so the upgrade's file is a distinct row and the old row and file can
 //! go without touching it. A season pack overlaps the episodes already on disk in ways that cannot
-//! be resolved by comparing paths, so TV upgrades are out of scope here as they are on the TS side.
+//! be resolved by comparing paths, so TV upgrades are out of scope here as they are on the old app.
 //!
 //! **Two phases, and the order is the whole safety story.** [`plan`] decides what to grab and the
 //! caller records a `pending_upgrades` row; nothing is deleted. [`complete`] runs later, and only

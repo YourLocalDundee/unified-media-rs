@@ -1,11 +1,11 @@
 -- Background job runs, for the deep-health endpoint.
 --
--- The scheduler kept these in memory because the schema was frozen while the TS owned the database.
--- With the Rust services on their own database that no longer applies, and in-memory history has
+-- The scheduler kept these in memory because the schema was frozen while the old app owned the database.
+-- With the services on their own database that no longer applies, and in-memory history has
 -- the flaw that it is emptiest exactly when it is most wanted: after a restart, which is usually
 -- what you are investigating.
 --
--- Rust-owned. The TS knows nothing about this table and the seeder never touches it.
+-- Owned here. The old app knows nothing about this table and the seeder never touches it.
 CREATE TABLE IF NOT EXISTS job_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL,

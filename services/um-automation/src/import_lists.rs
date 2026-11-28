@@ -36,7 +36,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 ///
 /// A regex rather than the XML parser used for Torznab, on purpose: this reads feeds from anywhere,
 /// and a feed with a bare `&` in a title is common enough that a strict parser would reject whole
-/// lists that the TS reads without complaint. Only the title is wanted, and it is taken from a known
+/// lists that the old app reads without complaint. Only the title is wanted, and it is taken from a known
 /// position rather than from a document that has to be valid as a whole.
 static FEED_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)<(?:item|entry)\b[^>]*>(.*?)</(?:item|entry)>").expect("static pattern")
@@ -59,7 +59,7 @@ pub struct FeedTitle {
 
 /// Undo the few XML entities that show up in feed titles.
 ///
-/// Deliberately the same short list as the TS. A feed that arrives double-encoded is a feed
+/// Deliberately the same short list as the old app. A feed that arrives double-encoded is a feed
 /// problem, and expanding the list here would start changing titles that are already correct.
 fn decode_entities(raw: &str) -> String {
     raw.replace("&amp;", "&")
@@ -115,7 +115,7 @@ pub struct Candidate {
     pub media_type: &'static str,
 }
 
-/// The clients a sync needs. Trakt is optional: a Rust deployment with no client id configured can
+/// The clients a sync needs. Trakt is optional: a deployment with no client id configured can
 /// still run RSS lists.
 pub struct Sources<'a> {
     pub http: &'a reqwest::Client,

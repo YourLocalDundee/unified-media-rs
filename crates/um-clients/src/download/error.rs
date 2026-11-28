@@ -6,7 +6,7 @@ pub type Result<T> = std::result::Result<T, DownloadError>;
 
 #[derive(Debug, Error)]
 pub enum DownloadError {
-    /// Non-2xx from the client's API. The TS side reports
+    /// Non-2xx from the client's API. The old app reports
     /// `qBittorrent {method} {path}: {status}`; the same three facts are kept here so a log grep
     /// works against either side.
     #[error("{method} {path}: {status}")]

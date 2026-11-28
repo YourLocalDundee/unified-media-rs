@@ -5,9 +5,9 @@
 //! Phase 3.2. The decision about *what* to run is [`crate::transcode`] and stays pure; this module
 //! is the I/O wrapper around it.
 //!
-//! Three things here are deliberately not what the TypeScript does.
+//! Three things here are deliberately not what the old app does.
 //!
-//! **A child cannot outlive the session that started it.** The TypeScript registers the process in
+//! **A child cannot outlive the session that started it.** The old app registers the process in
 //! a map and never kills it, so an ffmpeg started for a player that closed a second later keeps
 //! encoding to the end of the file — on an N100 that is one of two encode slots held for however
 //! long a feature film takes. Here the child is owned by a task that is aborted when the job is
@@ -15,7 +15,7 @@
 //! calling [`TranscodeRegistry::stop`] ends the encode. What it costs is the half-built cache: the
 //! TypeScript's runaway transcode does at least leave a complete set of segments behind.
 //!
-//! **Claiming a key is one locked operation.** The TypeScript checks two collections and then
+//! **Claiming a key is one locked operation.** The old app checks two collections and then
 //! awaits before inserting into either, so two requests for the same track that arrive together
 //! can both pass the check and spawn. Here the map is consulted and claimed under one lock, and
 //! the state is an enum rather than two collections that can disagree.

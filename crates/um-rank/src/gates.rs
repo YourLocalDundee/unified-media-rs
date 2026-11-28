@@ -9,7 +9,7 @@
 //! The interactive picker still lists gated releases with their reasons and an admin can
 //! override-grab any of them; only the automatic path excludes them.
 //!
-//! Thresholds are runtime settings on the TS side (`gate_min_seeders`, `gate_max_size_movie_gb`,
+//! Thresholds are runtime settings on the old app (`gate_min_seeders`, `gate_max_size_movie_gb`,
 //! `gate_max_size_tv_gb`, where 0 disables the size cap). Resolving them is a database read, so it
 //! stays with the caller — this module takes the resolved [`GateConfig`].
 

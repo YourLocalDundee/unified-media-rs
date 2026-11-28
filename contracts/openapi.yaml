@@ -5,8 +5,8 @@ info:
   license:
     name: Proprietary — internal use only, not published
   description: |
-    Contract extraction for the unified-media Next.js app, produced for the Rust
-    conversion (Phase 0.1 of docs/incomplete/RUST_CONVERSION_PLAN.md in the
+    Contract extraction for the unified-media Next.js app, produced for the
+    conversion (Phase 0.1 of docs/incomplete/CONVERSION_PLAN.md in the
     unified-media repo). This documents actual TS behavior, not an idealized
     contract. Known-odd behavior is called out in operation descriptions rather
     than "fixed" here.
@@ -71,7 +71,7 @@ info:
 servers:
   - url: /
     description: |
-      Paths below are relative to the API root, which is where the Rust services serve them.
+      Paths below are relative to the API root, which is where the services serve them.
   - url: /unified
     description: |
       The reference TypeScript deployment sets `basePath: '/unified'` (app/next.config.ts), so
@@ -1113,7 +1113,7 @@ paths:
         only visible on the Next.js instance/process that enqueued it, and is purged 1h after
         completion. Any authenticated user can fetch any job by id; results are not scoped to the
         user who triggered the job (there is no ownership concept on JobRecord at all). Worth
-        revisiting in the Rust port if job payloads ever carry another user's data.
+        revisiting in this app if job payloads ever carry another user's data.
       security: [{ sessionCookie: [] }]
       parameters:
         - name: id
@@ -1141,7 +1141,7 @@ paths:
         the same resource, which allow the owning user (see below); a non-admin owner can edit or
         delete their own profile but cannot GET it by id through this route (they can still see it
         via GET /api/automation/profiles, which lists it). Worth resolving one way or the other in
-        the Rust port rather than porting the inconsistency.
+        this app rather than porting the inconsistency.
       security: [{ sessionCookie: [] }]
       parameters:
         - name: id
@@ -3159,7 +3159,7 @@ paths:
         compare:
           ignore_body: true
         description: |
-          Shadow-run pairing for Phase 1 cutover (see the plan's Phase 1.5): the TS app
+          Shadow-run pairing for Phase 1 cutover (see the plan's Phase 1.5): the old app
           serves this at /api/torznab/search, um-indexer serves it at /search. Response
           shapes differ ({results,count} JSON here vs. um-indexer's own shape) so an
           initial compare pass should treat this as status/behavior-only
@@ -4689,7 +4689,7 @@ components:
       description: |
         ACTUAL BEHAVIOR: authenticated but role != 'admin'. `requireAdmin()`
         redirects to `/` (not `/login`, and not a 403 JSON body) — this is a
-        deliberate choice in the TS app to avoid leaking route existence to
+        deliberate choice in the old app to avoid leaking route existence to
         non-admins, per the comment in src/lib/dal.ts. Also a real HTTP 307,
         confirmed by tools/um-contract's README ("a non-admin on an admin
         route with a 307 to /").

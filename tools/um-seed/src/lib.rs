@@ -1,7 +1,7 @@
-//! Build the Rust services' database from the running TypeScript app's.
+//! Build this app's database from the running old app's.
 //!
-//! The conversion runs two databases rather than one. The TS app keeps its own and never stops
-//! writing to it; the Rust services get their own, seeded from it. That is what lets the Rust side
+//! The conversion runs two databases rather than one. The old app keeps its own and never stops
+//! writing to it; the services get their own, seeded from it. That is what lets this app
 //! have the schema it needs — a seeded quality ladder, a uniqueness constraint on grabs, a job-run
 //! table — without a single migration touching a database a live app depends on. The cost is that
 //! the copy is a snapshot, not a replica, and this is what refreshes it.
@@ -10,8 +10,8 @@
 //!
 //! * **The source is opened read-only** and is never written, not even to set a pragma. It belongs
 //!   to a running application.
-//! * **Only tables the TS owns are copied.** Anything the Rust side owns — `job_runs`, and
-//!   `_sqlx_migrations` — is left alone, so a refresh never discards Rust-side state.
+//! * **Only tables the old app owns are copied.** Anything this app owns — `job_runs`, and
+//!   `_sqlx_migrations` — is left alone, so a refresh never discards this app's state.
 //! * **Columns are matched by name**, not by position, so a column added on either side does not
 //!   silently shift every value in a row one place to the left.
 
@@ -23,14 +23,14 @@ use sqlx::sqlite::SqliteConnection;
 use sqlx::{Connection, Row, SqlitePool};
 use tracing::{info, warn};
 
-/// Tables the Rust side owns. Never read from the source, never cleared on a refresh.
+/// Tables this app owns. Never read from the source, never cleared on a refresh.
 ///
-/// `quality_tiers` is here for a subtler reason than the others. It is reference data the TS app
+/// `quality_tiers` is here for a subtler reason than the others. It is reference data the old app
 /// writes at runtime rather than schema, so a source that has not written it yet has an empty
-/// ladder — and copying that over would leave the Rust side unable to score a release at all.
+/// ladder — and copying that over would leave this app unable to score a release at all.
 /// A migration seeds it instead, and migrations only run once, so a copy would win permanently.
 /// Nothing edits the ladder, so there is nothing to carry across.
-const RUST_OWNED: [&str; 3] = ["job_runs", "_sqlx_migrations", "quality_tiers"];
+const OWN_TABLES: [&str; 3] = ["job_runs", "_sqlx_migrations", "quality_tiers"];
 
 /// What a seed run did to one table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub struct TableReport {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeedReport {
     pub tables: Vec<TableReport>,
-    /// Tables the target has that the source does not — Rust-owned ones, and anything new.
+    /// Tables the target has that the source does not — Owned here ones, and anything new.
     pub skipped: Vec<String>,
 }
 
@@ -83,11 +83,11 @@ async fn column_names(
 
 /// Whether the automation service has already written to this database.
 ///
-/// `job_runs` is Rust-owned and is appended to by every tick of every job, so a non-empty table
+/// `job_runs` is owned here and is appended to by every tick of every job, so a non-empty table
 /// means this database is live rather than a fresh copy. It is a proxy, and a deliberately cheap
-/// one: the tables that would actually be lost are TS-owned, so their contents cannot distinguish a
-/// Rust write from a copied row.
-pub async fn has_rust_writes(target: &SqlitePool) -> Result<bool> {
+/// one: the tables that would actually be lost belong to the old app, so their contents cannot distinguish
+/// this app's own write from a copied row.
+pub async fn has_own_writes(target: &SqlitePool) -> Result<bool> {
     let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM job_runs")
         .fetch_one(target)
         .await
@@ -104,7 +104,7 @@ pub async fn has_rust_writes(target: &SqlitePool) -> Result<bool> {
 /// them — grabs, blocklist entries, item statuses, the collection and import-list ledgers. Once
 /// this service has run, a refresh discards all of that: re-grabbing what was already downloading,
 /// re-adding titles a ledger had marked done, and losing the blocklist that keeps the reaper from
-/// picking the same dead release again. [`has_rust_writes`] is how a caller checks before asking
+/// picking the same dead release again. [`has_own_writes`] is how a caller checks before asking
 /// for one; `seed` itself does not refuse, because rebuilding deliberately is a real thing to want.
 pub async fn seed(target: &SqlitePool, source_path: &Path) -> Result<SeedReport> {
     let source = source_path
@@ -117,7 +117,7 @@ pub async fn seed(target: &SqlitePool, source_path: &Path) -> Result<SeedReport>
     let mut conn = target.acquire().await?;
 
     // ATTACH rather than a second pool: the copy is then a plain INSERT ... SELECT inside one
-    // transaction, with no row ever crossing into Rust and back.
+    // transaction, with no row ever crossing into this app and back.
     sqlx::query(&format!("ATTACH DATABASE '{source_uri}' AS src"))
         .execute(&mut *conn)
         .await
@@ -145,7 +145,7 @@ async fn copy_all(conn: &mut SqliteConnection) -> Result<SeedReport> {
         .await?;
 
     for table in target_tables {
-        if RUST_OWNED.contains(&table.as_str()) || !source_tables.contains(&table) {
+        if OWN_TABLES.contains(&table.as_str()) || !source_tables.contains(&table) {
             report.skipped.push(table);
             continue;
         }

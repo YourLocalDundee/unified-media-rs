@@ -32,7 +32,7 @@ pub trait IndexerClient: Send + Sync {
 
     /// Run one search. Errors are real failures (auth, rate limit, network, non-2xx) and feed the
     /// circuit breaker. An empty result set from a healthy response is `Ok(vec![])`, never an
-    /// error — the TS side is explicit about that distinction and the backoff logic depends on it.
+    /// error — the old app is explicit about that distinction and the backoff logic depends on it.
     async fn search(&self, params: &SearchParams) -> Result<Vec<SearchResult>>;
 
     /// Categories the indexer advertises. Only Torznab has a caps endpoint; everything else keeps

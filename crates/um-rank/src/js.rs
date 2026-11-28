@@ -76,7 +76,7 @@ pub(crate) fn captures_asserted<'h>(
     None
 }
 
-/// Boolean form of [`captures_asserted`], for patterns the TS side only ever calls `.test()` on.
+/// Boolean form of [`captures_asserted`], for patterns the old app only ever calls `.test()` on.
 pub(crate) fn is_match_asserted(
     pattern: &Regex,
     hay: &str,

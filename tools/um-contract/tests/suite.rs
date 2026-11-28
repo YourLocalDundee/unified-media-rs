@@ -4,7 +4,7 @@
 //! a real run:
 //!   1. the shipped manifest passes clean against a target that implements the contract,
 //!   2. compare mode finds real drift and does not flag the fields tolerance covers,
-//!   3. the same case list reaches a real Rust service (um-indexer) and the TS-shaped mock, and
+//!   3. the same case list reaches a real service (um-indexer) and the old app-shaped mock, and
 //!      diffs them.
 
 use std::collections::BTreeMap;
@@ -195,7 +195,7 @@ async fn compare_finds_drift_and_tolerates_volatile_fields() {
     let selection = Selection::read_only();
 
     let mut left = stub_target("ts", reference);
-    let mut right = stub_target("rust", candidate);
+    let mut right = stub_target("new", candidate);
     let no_gaps = runner::establish_sessions(&mut left, &manifest, &selection, true)
         .await
         .unwrap();
@@ -286,8 +286,8 @@ fn metrics_handle() -> metrics_exporter_prometheus::PrometheusHandle {
         .clone()
 }
 
-/// The first real cross-implementation diff: the TS-shaped mock of `/api/torznab/search` against
-/// um-indexer's `/search`, the route with a Rust implementation to compare against.
+/// The first real cross-implementation diff: the old app-shaped mock of `/api/torznab/search` against
+/// um-indexer's `/search`, the route with an implementation here to compare against.
 ///
 /// The database has the baseline schema and no indexer rows, so the fan-out has nothing to call
 /// and makes no outbound request — the case is about the envelope and the 400, which is the part
@@ -309,14 +309,14 @@ async fn um_indexer_matches_the_ts_search_envelope() {
         metrics: metrics_handle(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let rust_addr = listener.local_addr().unwrap();
+    let new_addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         let _ = axum::serve(listener, um_indexer::router(state)).await;
     });
 
     let manifest = manifest();
     // Only the cases that are meaningful for a bare service: the indexer routes, minus everything
-    // that asserts the TS app's own auth gating.
+    // that asserts the old app's own auth gating.
     let selection = Selection {
         tiers: vec![Tier::Read],
         tags: vec!["indexer".into()],
@@ -334,7 +334,7 @@ async fn um_indexer_matches_the_ts_search_envelope() {
     );
 
     let mut left = stub_target("ts", ts_addr);
-    let mut right = Target::new("rust", &format!("http://{rust_addr}"), None, false).unwrap();
+    let mut right = Target::new("new", &format!("http://{new_addr}"), None, false).unwrap();
     // um-indexer has no auth of its own and spells the route differently.
     right.auth_mode = AuthMode::None;
     right.path_rewrites = vec![("/api/torznab".to_string(), String::new())];
@@ -361,7 +361,7 @@ async fn um_indexer_matches_the_ts_search_envelope() {
     assert_eq!(
         Summary::of(&outcomes).failed,
         0,
-        "um-indexer diverges from the TS search contract:\n{}",
+        "um-indexer diverges from the old app search contract:\n{}",
         describe(&outcomes)
     );
     assert!(outcomes

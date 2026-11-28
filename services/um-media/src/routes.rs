@@ -4,7 +4,7 @@
 //! files. It builds no paths itself — [`crate::segments`] does that from parsed types, which is
 //! where the traversal class is closed.
 //!
-//! One behaviour here is deliberately not the TypeScript's. A request for an audio track the file
+//! One behaviour here is deliberately not the old app's. A request for an audio track the file
 //! does not have used to fall back to the intended track for the *manifest* while segments kept
 //! being looked up under the track that was asked for, so the client got a playlist and then a
 //! permanent 503 on every segment in it. The fallback now redirects to the canonical `aN` URL

@@ -1,7 +1,7 @@
 # um-contract — the parity harness
 
 A black-box contract suite that runs against a base URL. The same case list validates the
-TypeScript app and each Rust service that reimplements a route group, and `compare` runs it against
+TypeScript app and each service that reimplements a route group, and `compare` runs it against
 two base URLs and diffs the responses, which is how the two implementations get held against each
 other.
 
@@ -140,11 +140,11 @@ applied. A case fails if either side breaks the contract or the two differ.
 Three flags make a two-target run workable, because a route rarely keeps its URL or its auth in the
 rewrite:
 
-- `--compare-rewrite /api/torznab=` — the TS app serves `/api/torznab/search`; um-indexer serves
+- `--compare-rewrite /api/torznab=` — the old app serves `/api/torznab/search`; um-indexer serves
   `/search`.
 - `--compare-no-auth` — um-indexer sits on the internal network and has no auth of its own, so the
   candidate side sends no cookie.
-- `--exclude-tag ts-gate` — cases that assert the TS app's own gating cannot be true of a bare
+- `--exclude-tag ts-gate` — cases that assert the old app's own gating cannot be true of a bare
   service, so a two-target run drops them.
 
 ### Tolerance
@@ -257,7 +257,7 @@ x-um-contract:
     ignore: ["$.results"]
     unordered: ["$"]
     ignore_body: false
-  rewrite:                # where this route lives in the Rust service, for two-target runs
+  rewrite:                # where this route lives in the service, for two-target runs
     um-indexer: /search
 ```
 
@@ -286,7 +286,7 @@ here. It is not a reimplementation of the app and must not become one.
 ## What this does not do yet
 
 - No docker-compose test stack, so the authenticated cases have only ever run against the mock.
-  Their expectations come from reading the TS route handlers; the first authenticated run against
+  Their expectations come from reading the old app's route handlers; the first authenticated run against
   the real app is a calibration pass.
 - Cases run sequentially. Fine for 28, wants revisiting at 118.
 - Golden-file tests for release parsing, ranking and TMDB episode groups (the other half of Phase

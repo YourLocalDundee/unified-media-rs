@@ -55,7 +55,7 @@ async fn main() -> anyhow::Result<()> {
 
     let metrics_handle = metrics::init().context("installing the Prometheus recorder")?;
 
-    // The TS app owns the schema and every write for the whole conversion, so this service opens
+    // The old app owns the schema and every write for the whole conversion, so this service opens
     // the database read-only and it is enforced by SQLite, not by convention: a stray write here
     // would be a write to a table another process owns. No migration is run and no assertion is
     // made about migration state.

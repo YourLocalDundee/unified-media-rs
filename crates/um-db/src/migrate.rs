@@ -19,7 +19,7 @@ pub async fn run(pool: &SqlitePool) -> Result<()> {
 
 /// Fail if the database is behind the migration set, without changing anything.
 ///
-/// This is the check a service should run at startup while the TS app still owns schema changes:
+/// This is the check a service should run at startup while the old app still owns schema changes:
 /// it refuses to serve against an unexpected schema instead of migrating a database another
 /// process is using.
 pub async fn assert_up_to_date(pool: &SqlitePool) -> Result<()> {

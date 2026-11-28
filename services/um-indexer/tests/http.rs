@@ -100,7 +100,7 @@ async fn search_requires_a_query_or_an_imdb_id() {
     let body: serde_json::Value = res.json().await.expect("json");
     assert_eq!(body["error"], "At least one of q or imdbid is required");
 
-    // An empty q is an absent q, same as the TS route's falsy check.
+    // An empty q is an absent q, same as the old app's route's falsy check.
     let res = harness.get("/search?q=").await;
     assert_eq!(res.status(), 400);
 
@@ -254,7 +254,7 @@ async fn the_envelope_says_what_the_search_actually_did() {
     assert_eq!(body["results"].as_array().expect("results").len(), 2);
     // Which ordering was applied, so a caller knows rather than inferring it from the order.
     assert_eq!(body["ranking"], "quality");
-    // The TypeScript returned results and a count and threw the rest away, so a search of 24
+    // The old app returned results and a count and threw the rest away, so a search of 24
     // indexers where 20 were in backoff looked exactly like one where all 24 answered.
     assert_eq!(body["indexers"]["searched"], 1);
     assert_eq!(body["indexers"]["failed"], 0);

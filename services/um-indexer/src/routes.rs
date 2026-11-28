@@ -1,12 +1,12 @@
 //! HTTP surface.
 //!
-//! `/search` takes the same parameters as the TypeScript route it replaces and answers the same
-//! questions, but it is not a copy of it. Authentication is absent: the TS route gates on
+//! `/search` takes the same parameters as the old app route it replaces and answers the same
+//! questions, but it is not a copy of it. Authentication is absent: the old app's route gates on
 //! `requireAuth`, and this service has no equivalent yet — wiring it is the first piece of the
 //! um-api work, and until then this belongs on the internal network only.
 //!
 //! **Results come back ranked by quality**, which is the point of having a release-name parser at
-//! all. Seeder order answers "what will download fastest"; it is what the TypeScript returns, and
+//! all. Seeder order answers "what will download fastest"; it is what the old app returns, and
 //! it is why a heavily-seeded 480p CAM used to beat a lightly-seeded 2160p remux. `rank=seeders`
 //! is still there for a caller that genuinely wants download speed.
 //!
@@ -121,7 +121,7 @@ fn ranking_from(query: &SearchQuery) -> Result<Ranking, String> {
     }
 }
 
-/// Empty strings are absent parameters. The TS route tests `!q`, so `?q=` never counted as a
+/// Empty strings are absent parameters. The old app route tests `!q`, so `?q=` never counted as a
 /// query there either.
 fn present(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.is_empty())
@@ -180,7 +180,7 @@ async fn search(
         }
     };
 
-    // The envelope says what the search actually did. The TypeScript returned results and a count
+    // The envelope says what the search actually did. The old app returned results and a count
     // and threw the rest away, so a caller could not tell a search of 24 indexers from one where
     // 20 were in backoff and four answered — both look like "some results".
     let searched = outcome.searched();
@@ -211,7 +211,7 @@ struct BreakerStatus {
     open: bool,
 }
 
-/// Circuit-breaker state this process is holding. Not part of the TS contract — it exists for the
+/// Circuit-breaker state this process is holding. Not part of the old app contract — it exists for the
 /// deep-health endpoint in Phase 4 and for eyeballing a scan that came back thin.
 async fn indexer_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let now = now_ms();

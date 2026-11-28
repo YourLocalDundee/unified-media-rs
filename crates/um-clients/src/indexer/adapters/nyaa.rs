@@ -28,7 +28,7 @@ pub(super) fn parse_binary_size(raw: &str) -> u64 {
         "MIB" => 1024f64.powi(2),
         "KIB" => 1024.0,
         "B" => 1.0,
-        // The TS anchors its pattern with ^...$, so a trailing unit it does not know is no match.
+        // The old app anchors its pattern with ^...$, so a trailing unit it does not know is no match.
         _ => return 0,
     };
     (value * multiplier).round() as u64
@@ -71,7 +71,7 @@ impl NativeAdapter for Nyaa {
                     seeders: js_parse_int_or_zero(field(item, "nyaa:seeders")) as u32,
                     leechers: js_parse_int_or_zero(field(item, "nyaa:leechers")) as u32,
                     indexer_name: self.indexer_name().to_string(),
-                    // The feed's pubDate is not read on the TS side, so neither is it here.
+                    // The feed's pubDate is not read on the old app, so neither is it here.
                     publish_date: String::new(),
                     categories: vec!["5070".to_string()],
                     title,

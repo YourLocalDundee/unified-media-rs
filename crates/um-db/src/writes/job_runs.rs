@@ -1,6 +1,6 @@
 //! Recording background job runs.
 //!
-//! Rust-owned: the TS app knows nothing about this table, and the seeder never copies it.
+//! Owned here: the old app knows nothing about this table, and the seeder never copies it.
 
 use sqlx::SqlitePool;
 
@@ -63,7 +63,7 @@ pub async fn latest_per_job(pool: &SqlitePool) -> Result<Vec<JobRunRow>> {
 /// Drop runs older than `before` (unix ms), returning how many went.
 ///
 /// Without this the table grows by roughly 800 rows a day from the eight jobs alone, forever — the
-/// same slow bloat the TS side had to add a prune for on its auth tables.
+/// same slow bloat the old app had to add a prune for on its auth tables.
 pub async fn prune(pool: &SqlitePool, before: i64) -> Result<u64> {
     let result = sqlx::query!("DELETE FROM job_runs WHERE started_at < ?", before)
         .execute(pool)

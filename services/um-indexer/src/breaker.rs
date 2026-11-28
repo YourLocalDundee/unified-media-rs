@@ -10,12 +10,12 @@
 //!
 //! ## Persistence seam
 //!
-//! On the TS side this state lives in the `indexers` row (`consecutive_failures`,
+//! On the old app this state lives in the `indexers` row (`consecutive_failures`,
 //! `disabled_until`, `health_status`, `last_health_check`) and `getSearchableIndexers()` filters
 //! on it in SQL. Here it is process-local, seeded from the row on first sight
-//! ([`CircuitBreaker::seed`]) so a restart inherits whatever the TS app last wrote, and readable
+//! ([`CircuitBreaker::seed`]) so a restart inherits whatever the old app last wrote, and readable
 //! back out with [`CircuitBreaker::snapshot`]. Writing it back needs an `um-db` update query that
-//! does not exist yet; until it does, the Rust service does not write to the database at all and
+//! does not exist yet; until it does, the service does not write to the database at all and
 //! backoff resets on restart.
 
 use std::collections::HashMap;
@@ -131,7 +131,7 @@ impl CircuitBreaker {
 ///
 /// This is a soft local cap for account safety on private trackers, not a correctness mechanism —
 /// a throttled indexer is skipped for that search, which is explicitly *not* a failure and does
-/// not touch the breaker. Per-process and lost on restart, same as the TS version.
+/// not touch the breaker. Per-process and lost on restart, same as the old app's version.
 #[derive(Default)]
 pub struct RateLimiter {
     buckets: Mutex<HashMap<i64, Bucket>>,

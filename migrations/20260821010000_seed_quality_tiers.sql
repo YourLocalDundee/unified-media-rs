@@ -1,16 +1,16 @@
 -- Seed the quality ladder.
 --
 -- The baseline creates quality_tiers but never fills it: the 19 rows exist in the live database
--- because the TS app writes them at runtime, so a database built from the schema alone has an empty
--- ladder and every release resolves to no tier at all. That was invisible while the Rust side read
--- the TS's database and only surfaced once it had its own.
+-- because the old app writes them at runtime, so a database built from the schema alone has an empty
+-- ladder and every release resolves to no tier at all. That was invisible while this app read
+-- the old app's database and only surfaced once it had its own.
 --
 -- The ids are meaningful and referenced by quality_profiles.cutoff_quality_id, so they are stated
 -- rather than autoincremented. Weights are not unique — WEBRip-480p and WEBDL-480p are both 3,
 -- HDTV-720p ties with WEBRip-720p — which is why ordering elsewhere breaks ties on id.
 --
 -- Values are the live rows, read from a read-only snapshot on 2026-08-20. OR IGNORE so seeding a
--- database that already has them (one copied from the TS side) is a no-op rather than a conflict.
+-- database that already has them (one copied from the old app) is a no-op rather than a conflict.
 INSERT OR IGNORE INTO quality_tiers (id, name, label, weight) VALUES
     (1,  'Unknown',            'Unknown',            1),
     (2,  'SDTV',               'SDTV',               2),

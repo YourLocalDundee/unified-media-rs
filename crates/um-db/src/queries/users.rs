@@ -38,7 +38,7 @@ pub async fn by_username(pool: &SqlitePool, username: &str) -> Result<Option<Use
 }
 
 /// A session that has not expired yet. Expiry is checked in SQL so a stale row can never
-/// authenticate anything, matching the TS `getSession()` behaviour.
+/// authenticate anything, matching the old app `getSession()` behaviour.
 pub async fn live_session(pool: &SqlitePool, id: &str, now_ms: i64) -> Result<Option<Session>> {
     let row = sqlx::query_as!(
         Session,
@@ -66,7 +66,7 @@ pub async fn live_session(pool: &SqlitePool, id: &str, now_ms: i64) -> Result<Op
 /// A live session and the account behind it, or nothing.
 ///
 /// Expiry and `is_active` are both checked in SQL so neither a stale row nor a suspended account
-/// can authenticate anything, matching the TS `getSession()` join.
+/// can authenticate anything, matching the old app `getSession()` join.
 pub async fn session_with_user(
     pool: &SqlitePool,
     id: &str,

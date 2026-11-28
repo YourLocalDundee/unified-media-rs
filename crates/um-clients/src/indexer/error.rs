@@ -9,7 +9,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum IndexerError {
-    /// Non-2xx response. The TS side reports exactly `HTTP {status}`; keep the same text so log
+    /// Non-2xx response. The old app reports exactly `HTTP {status}`; keep the same text so log
     /// greps written against either side line up.
     #[error("HTTP {0}")]
     Http(u16),
@@ -41,7 +41,7 @@ pub enum IndexerError {
     #[error("FlareSolverr: {0}")]
     FlareSolverr(String),
 
-    /// A `search_type` with no Rust client yet. The registry returns this instead of silently
+    /// A `search_type` with no client yet. The registry returns this instead of silently
     /// falling through to Torznab for a search type that is known to be a native adapter.
     #[error("no client implementation for search_type {0:?}")]
     UnsupportedSearchType(String),

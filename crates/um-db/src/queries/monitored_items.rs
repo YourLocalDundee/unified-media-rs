@@ -132,7 +132,7 @@ pub async fn grabbed(pool: &SqlitePool) -> Result<Vec<MonitoredItem>> {
 ///
 /// `NULLS FIRST` puts items that have never been scanned ahead of stale ones, so a library larger
 /// than one tick's limit rotates through fairly instead of the same head of the list being scanned
-/// forever. Movies only, as on the TS side: replacing a single file is a clean swap, and a season
+/// forever. Movies only, as on the old app: replacing a single file is a clean swap, and a season
 /// pack overlaps what is already on disk in ways paths cannot resolve.
 pub async fn due_for_upgrade_scan(pool: &SqlitePool, limit: i64) -> Result<Vec<MonitoredItem>> {
     let rows = sqlx::query_as!(
@@ -213,7 +213,7 @@ pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<Option<MonitoredItem>> 
     Ok(row)
 }
 
-/// The scope-aware dedup lookup: `(tmdb_id, type, scope_key)` is the unique index the TS app
+/// The scope-aware dedup lookup: `(tmdb_id, type, scope_key)` is the unique index the old app
 /// backfilled and enforced, so this returns at most one row.
 pub async fn by_scope(
     pool: &SqlitePool,

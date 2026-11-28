@@ -40,7 +40,7 @@ use um_models::Indexer;
 /// 5 MB is generous for any real Torznab response. Larger payloads are dropped to bound the memory
 /// and CPU cost of parsing malformed or adversarial XML (TS audit item A21-05).
 ///
-/// The TS check is on `xml.length`, which counts UTF-16 code units; this one counts bytes. They
+/// The old app check is on `xml.length`, which counts UTF-16 code units; this one counts bytes. They
 /// agree for ASCII XML and the cap is a safety bound, not a contract.
 pub const MAX_XML_BYTES: usize = 5 * 1024 * 1024;
 
@@ -77,7 +77,7 @@ impl TorznabClient {
     /// Build the `t=search` URL for this indexer.
     ///
     /// Parameters are *set*, not appended, so a `torznab_url` that already carries e.g. `apikey`
-    /// behaves the way `URL.searchParams.set` does on the TS side.
+    /// behaves the way `URL.searchParams.set` does on the old app.
     pub fn build_search_url(&self, params: &SearchParams) -> Result<Url> {
         let mut url = self.base_url()?;
 
@@ -177,7 +177,7 @@ impl IndexerClient for TorznabClient {
         let xml = self.fetch_text(url, self.timeout).await?;
 
         // A 200 with a body we cannot parse is a healthy indexer sending us junk, not a failed
-        // request — same call the TS parser makes, and the backoff logic is built on it.
+        // request — same call the old app's parser makes, and the backoff logic is built on it.
         match parse_xml(&xml, &self.config.name, self.config.id) {
             Ok(results) => Ok(results),
             Err(err) => {
@@ -451,7 +451,7 @@ fn read_attr_element(e: &quick_xml::events::BytesStart<'_>, item: &mut RawItem) 
 
 /// Parse a Torznab `t=caps` response into the categories it advertises.
 ///
-/// Entries missing an `id` or a `name` are skipped, same as the TS parser.
+/// Entries missing an `id` or a `name` are skipped, same as the old app's parser.
 pub fn parse_caps_xml(xml: &str) -> Result<Vec<IndexerCategory>> {
     if xml.len() > MAX_XML_BYTES {
         return Err(IndexerError::ResponseTooLarge(xml.len()));
@@ -914,7 +914,7 @@ mod tests {
             ]
         );
 
-        // imdbId is omitted rather than null when the feed has none, matching the TS spread.
+        // imdbId is omitted rather than null when the feed has none, matching the old app spread.
         let json = serde_json::to_value(&results[1]).expect("json");
         assert!(json.get("imdbId").is_none());
     }

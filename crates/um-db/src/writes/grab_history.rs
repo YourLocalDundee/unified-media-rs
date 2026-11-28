@@ -18,7 +18,7 @@ pub enum GrabRecord {
 ///
 /// The uniqueness is enforced by the database, not by a check-then-insert: two callers that both
 /// checked and both found nothing would both insert. `ON CONFLICT DO NOTHING` makes the loser's
-/// insert a no-op and tells it so, which is what closes the race the TS had to clean up after the
+/// insert a no-op and tells it so, which is what closes the race the old app had to clean up after the
 /// fact.
 ///
 /// Requires the `idx_grab_history_item_release` index. Without it the conflict never fires and both

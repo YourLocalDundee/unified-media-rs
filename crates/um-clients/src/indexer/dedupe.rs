@@ -11,7 +11,7 @@ use super::types::SearchResult;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DedupeMode {
     /// Exactly what `searchAllIndexers` does today: dedupe on infohash, keep every hash-less
-    /// result untouched. Use this when comparing against the TS implementation.
+    /// result untouched. Use this when comparing against the old app's implementation.
     InfoHashOnly,
     /// Infohash, falling back to GUID and then download URL when the indexer exposes no hash.
     /// Catches the duplicate rows that download-URL-only trackers (BT.etree, Shana Project) and
@@ -41,7 +41,7 @@ fn dedupe_key(result: &SearchResult, mode: DedupeMode) -> Option<&str> {
 /// Deduplicate merged results and order them.
 ///
 /// Duplicates collapse to the entry with the higher seeder count (first one seen wins a tie, as on
-/// the TS side). Keyless results are kept as-is. The final order is keyed results in first-seen
+/// the old app). Keyless results are kept as-is. The final order is keyed results in first-seen
 /// order, then keyless ones, then a stable sort by seeders descending — the same sequence
 /// `searchAllIndexers` produces, so equal-seeder ordering matches too.
 pub fn dedupe_and_sort(results: Vec<SearchResult>, mode: DedupeMode) -> Vec<SearchResult> {

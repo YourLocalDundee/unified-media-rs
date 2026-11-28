@@ -9,9 +9,9 @@
 //! it. [`Notifier::send`] returns per-channel results rather than an error for the same reason —
 //! the admin "send test" page wants to know what worked, and the pipeline wants to carry on.
 //!
-//! **Web Push is not here.** The TS side also pushes to the requesting user's browser, which needs
+//! **Web Push is not here.** The old app also pushes to the requesting user's browser, which needs
 //! VAPID signing and the subscription table; that belongs with the phase that ports the web push
-//! stack, and until then the two webhook channels are what the Rust side sends.
+//! stack, and until then the two webhook channels are what this app sends.
 
 use std::time::Duration;
 
@@ -23,7 +23,7 @@ use tracing::warn;
 const TMDB_IMG: &str = "https://image.tmdb.org/t/p/w200";
 /// A webhook that has not answered in this long is not going to.
 const SEND_TIMEOUT: Duration = Duration::from_secs(8);
-/// The green the TS embed uses.
+/// The green the old app embed uses.
 const EMBED_COLOUR: u32 = 0x22_c5_5e;
 
 /// One "now available" event, in the shape both channels render from.

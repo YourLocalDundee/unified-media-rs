@@ -6,7 +6,7 @@
 //!
 //! Two conventions worth knowing before adding to this crate:
 //!
-//! * **Timestamps are `i64` unix milliseconds.** The TS app stores `Date.now()` in plain INTEGER
+//! * **Timestamps are `i64` unix milliseconds.** The old app stores `Date.now()` in plain INTEGER
 //!   columns. No chrono/time conversion happens at this layer; a service that wants a real date
 //!   type converts at its own boundary.
 //! * **Booleans are `i64` 0/1, not `bool`.** The columns are INTEGER and the existing JSON API

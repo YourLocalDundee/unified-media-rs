@@ -1,8 +1,8 @@
 ## unified-media contract suite — hand-written slice.
 ##
-## The TS app is the spec, quirks included. Where it does something odd (307 instead of 401, an
+## The old app is the spec, quirks included. Where it does something odd (307 instead of 401, an
 ## admin redirect to /, a typo path that answers with HTML) the case asserts the odd behaviour,
-## because that is what a client depends on and what the Rust replacement has to reproduce.
+## because that is what a client depends on and what the new app has to reproduce.
 ##
 ## Tiers: everything here is `read` unless marked `tier = "mutate"`. The read tier is safe to point
 ## at a live deployment. The mutate tier writes and is opt-in (`--tiers read,mutate`); it is refused
@@ -10,7 +10,7 @@
 ##
 ## Tags in use:
 ##   smoke     — the handful worth running as a liveness check
-##   ts-gate   — asserts the TS app's own auth gating; meaningless against a bare Rust service, so
+##   ts-gate   — asserts the old app's own auth gating; meaningless against a bare service, so
 ##               shadow runs drop these with `--exclude-tag ts-gate`
 ##   gotcha    — encodes a documented trap from unified-media/CLAUDE.md §7
 ##   safe-post — a POST that does not change state (rejected before any write)
@@ -111,7 +111,7 @@ expect.set_cookie = { name = "unified-session", present = false }
 id = "auth.login.session_cookie_flags"
 description = """
 A successful login must set unified-session HttpOnly, SameSite=Lax, Path=/. The cookie contract \
-is as much a part of the API as the JSON body — a Rust service that drops HttpOnly is a \
+is as much a part of the API as the JSON body — a service that drops HttpOnly is a \
 regression the shape check would never see. Note this writes a sessions row, hence mutate tier."""
 method = "POST"
 path = "/api/auth/login"
@@ -146,7 +146,7 @@ id = "public.media_items.anonymous"
 description = """
 Browsing is public: an anonymous library read answers 200, not a redirect. This was a 307 to \
 /login?from=… until 2026-08-25 (unified-media 59a9c64) removed the login wall and the /login \
-route with it. Kept as a case because it is the load-bearing half of that change — a Rust \
+route with it. Kept as a case because it is the load-bearing half of that change — a new \
 service that gates this route is wrong even though gating looks like the safer default."""
 method = "GET"
 path = "/api/media/items"
@@ -211,7 +211,7 @@ expect.body_shape = [{ id = "string", type = "string", title = "string", file_pa
 id = "library.items.by_type_series"
 description = """
 Series containers exist as FK targets only and carry file_path = NULL — never generate /play/{id} \
-for them. The shape assertion pins file_path as nullable so a Rust port cannot quietly make it \
+for them. The shape assertion pins file_path as nullable so a rewrite cannot quietly make it \
 non-null."""
 method = "GET"
 path = "/api/media/items"
@@ -286,7 +286,7 @@ compare.ignore = ["$.results", "$.totalResults", "$.totalPages"]
 [[case]]
 id = "indexer.search.missing_query"
 description = """
-Neither q nor imdbid → 400 with this exact message. `?q=` (empty) counts as absent because the TS \
+Neither q nor imdbid → 400 with this exact message. `?q=` (empty) counts as absent because the old app \
 route tests `!q`. um-indexer reproduces both, which is why this case is comparable across the two \
 implementations with --compare-rewrite /api/torznab=."""
 method = "GET"
@@ -301,13 +301,13 @@ expect.body_subset = { error = "At least one of q or imdbid is required" }
 id = "indexer.search.envelope"
 description = """
 The { results, count } envelope both implementations answer with. The contract is that a search \
-returns results and a count, not that the Rust service says nothing more — it also reports which \
-ranking it applied, how many indexers answered, and how long it took, none of which the TS route \
+returns results and a count, not that the service says nothing more — it also reports which \
+ranking it applied, how many indexers answered, and how long it took, none of which the old app's route \
 carries. Those are ignored here rather than treated as divergence.
 
 Counts are out of the diff too. Against a database with no enabled torznab rows this is an empty \
 result set on both sides, and against the live one only 1 of the 24 enabled rows is a torznab \
-type — the other 23 are native adapters, which the TS route does not reach through this path at \
+type — the other 23 are native adapters, which the old app's route does not reach through this path at \
 all."""
 method = "GET"
 path = "/api/torznab/search"

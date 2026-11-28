@@ -18,7 +18,7 @@ pub async fn get(pool: &SqlitePool, key: &str) -> Result<Option<String>> {
 /// An integer setting, falling back to `default`.
 ///
 /// Zero is allowed through — the size caps use it to mean "no cap". Only a missing, unparseable or
-/// negative value falls back, matching `intSetting` on the TS side.
+/// negative value falls back, matching `intSetting` on the old app.
 pub async fn int(pool: &SqlitePool, key: &str, default: i64) -> Result<i64> {
     let Some(raw) = get(pool, key).await? else {
         return Ok(default);
@@ -32,7 +32,7 @@ pub async fn int(pool: &SqlitePool, key: &str, default: i64) -> Result<i64> {
 ///
 /// Distinct from [`int`] on purpose: for a threshold in minutes or a retry ceiling, 0 is not a
 /// meaningful value the way it is for a size cap, and letting it through would make the reaper
-/// treat every torrent as older than its threshold. Matches `positiveIntSetting` on the TS side.
+/// treat every torrent as older than its threshold. Matches `positiveIntSetting` on the old app.
 pub async fn positive_int(pool: &SqlitePool, key: &str, default: i64) -> Result<i64> {
     let Some(raw) = get(pool, key).await? else {
         return Ok(default);

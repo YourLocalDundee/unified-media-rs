@@ -1,9 +1,9 @@
-//! Database access for the unified-media Rust services.
+//! Database access for the unified-media services.
 //!
-//! One database, one schema. The TypeScript app is still the writer of record while the
+//! One database, one schema. The old app is still the writer of record while the
 //! conversion runs, so everything here is built to share a file with a live Node process:
 //!
-//! * WAL journal mode and the same pragmas the TS app sets, so no connection flips a mode
+//! * WAL journal mode and the same pragmas the old app sets, so no connection flips a mode
 //!   underneath the other process.
 //! * `busy_timeout` rather than assuming exclusive access — SQLite still allows only one writer.
 //! * Migrations are additive and `IF NOT EXISTS`; the baseline is the production schema verbatim.

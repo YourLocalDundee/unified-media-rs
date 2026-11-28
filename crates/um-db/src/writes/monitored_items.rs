@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 
 use crate::error::Result;
 
-/// Move an item to a new status, stamping `updated_at` the way the TS `updateItem` does.
+/// Move an item to a new status, stamping `updated_at` the way the old app `updateItem` does.
 ///
 /// Returns whether a row changed. `false` means the id is gone — an item deleted while its torrent
 /// was still downloading — which is an ordinary answer for a background job, not an error.
@@ -48,7 +48,7 @@ pub async fn mark_download_completed(
 }
 
 /// The profile a new item gets when the caller names none. The 1080p profile, not `Any` — the same
-/// constant the TS calls `DEFAULT_QUALITY_PROFILE_ID`.
+/// constant the old app calls `DEFAULT_QUALITY_PROFILE_ID`.
 pub const DEFAULT_QUALITY_PROFILE_ID: i64 = 2;
 
 /// What a caller wants monitored. Only the fields the automation's own callers set; the admin

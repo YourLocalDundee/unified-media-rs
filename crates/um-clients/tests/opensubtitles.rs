@@ -136,7 +136,7 @@ async fn results_with_no_downloadable_file_are_dropped_and_the_rest_are_capped()
 async fn a_search_result_missing_almost_every_field_still_parses() {
     let server = MockServer::start().await;
     // The v3 response omits fields freely. `format` in particular is undefined on essentially
-    // every result, and filtering on it is what made this feature look dead in the TypeScript.
+    // every result, and filtering on it is what made this feature look dead in the old app.
     Mock::given(method("GET"))
         .and(path("/api/v1/subtitles"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(

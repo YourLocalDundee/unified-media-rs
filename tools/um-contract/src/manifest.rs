@@ -53,7 +53,7 @@ fn default_timeout_ms() -> u64 {
 }
 
 /// How the runner obtains a session. Kept in the manifest so the runner stays generic: when the
-/// Rust API takes over these paths, the cookie name and login route are still whatever the
+/// new API takes over these paths, the cookie name and login route are still whatever the
 /// contract says they are.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -179,7 +179,7 @@ pub struct Expect {
     /// Deep subset: every key/value here must be present in the body with an equal value.
     pub body_subset: Option<Value>,
     pub body_contains: Option<String>,
-    /// Reject keys the shape does not mention. Off by default: the contract is a floor, and a Rust
+    /// Reject keys the shape does not mention. Off by default: the contract is a floor, and a new
     /// service adding a field is caught by compare mode, not by the shape check.
     #[serde(default)]
     pub shape_strict: bool,

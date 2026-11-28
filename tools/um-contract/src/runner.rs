@@ -39,7 +39,7 @@ pub struct Selection {
     pub id_filter: Option<String>,
     pub tags: Vec<String>,
     /// Cases carrying any of these tags are dropped. Shadow runs use it to drop the cases that are
-    /// about the TS app's own gating (`ts-gate`) and cannot be true of a bare service.
+    /// about the old app's own gating (`ts-gate`) and cannot be true of a bare service.
     pub exclude_tags: Vec<String>,
 }
 
@@ -131,7 +131,7 @@ pub async fn establish_sessions(
 ) -> Result<BTreeMap<String, String>> {
     let mut unavailable = BTreeMap::new();
     if target.auth_mode == crate::target::AuthMode::None {
-        // The target has no auth of its own (a bare Rust service on the internal network). Cases
+        // The target has no auth of its own (a bare service on the internal network). Cases
         // still run, just without a session cookie.
         return Ok(unavailable);
     }

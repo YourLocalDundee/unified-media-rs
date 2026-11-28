@@ -2,7 +2,7 @@
 //!
 //! The app talks to whichever torrent client is configured through one trait, so nothing above
 //! this layer knows which is in use. [`umt::UmtClient`] is the qBittorrent-compatible one and the
-//! default; Transmission and Deluge are also configurable on the TS side and are not ported yet.
+//! default; Transmission and Deluge are also configurable on the old app and are not ported yet.
 
 pub mod error;
 pub mod types;

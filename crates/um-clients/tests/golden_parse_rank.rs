@@ -96,7 +96,7 @@ fn scope_inputs() -> Value {
 /// `ReleaseMeta` from `lib/automation/types.ts`, in its captured JSON shape.
 ///
 /// Deriving `Deserialize` here is deliberate: it pins the field names and null-vs-absent handling
-/// the Rust port must reproduce, and the integrity test below fails if a captured record stops
+/// this app must reproduce, and the integrity test below fails if a captured record stops
 /// fitting it. `Serialize` is what lets the adapter cross-check that the production type in
 /// `um-rank` serialises to the same shape (see `transcode`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -165,7 +165,7 @@ pub struct ProfileScore {
     pub quality_tier_id: Option<i64>,
     pub quality_tier_weight: i64,
     pub total_score: i64,
-    /// `custom_formats[].id` of every format that matched, in the order the TS scorer emitted them.
+    /// `custom_formats[].id` of every format that matched, in the order the old app scorer emitted them.
     pub matched_format_ids: Vec<i64>,
 }
 
@@ -285,7 +285,7 @@ pub trait ParseRankPort {
 
     /// Index into `pool` of the auto-pick winner, or `None` when the pool is empty or the winner
     /// is dead. `profile` is a `quality_profiles` row; its `conditions` column may be malformed
-    /// JSON, which the TS side swallows into "no conditions".
+    /// JSON, which the old app swallows into "no conditions".
     fn find_best_release(
         &self,
         pool: &[Value],
@@ -321,7 +321,7 @@ pub trait ParseRankPort {
 ///
 /// The adapter exists because the trait is written in the shape the *fixtures* were captured in —
 /// JSON values, profile ids, indices into shared input tables — while the production API takes
-/// borrowed candidates and pre-loaded rows. Everything database-backed in the TS is loaded here
+/// borrowed candidates and pre-loaded rows. Everything database-backed in the old app is loaded here
 /// from `inputs/scoring_config.json`, which is what the capture ran against.
 pub struct UmRank {
     tiers: um_rank::TierTable,
@@ -973,7 +973,7 @@ fn live_parity_parse_xml() {
         let id = c[0].as_str().unwrap();
         let expected = &c[1];
         let xml = expand_xml(by_id[id]);
-        // The TS parser returns [] where the Rust one returns Err (oversize / malformed); the
+        // The old app parser returns [] where this one returns Err (oversize / malformed); the
         // client folds that Err into an empty result set, so that is what parity compares.
         let got = parse_xml(&xml, "fixture-indexer", 0).unwrap_or_default();
         let got = serde_json::to_value(&got).unwrap();

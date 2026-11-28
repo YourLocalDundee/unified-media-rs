@@ -35,7 +35,7 @@ pub enum SkipReason {
     DegenerateScope,
 }
 
-/// One candidate with everything the decision worked out about it, in the shape the TS persists to
+/// One candidate with everything the decision worked out about it, in the shape the old app persists to
 /// `grab_results.candidates` and the admin picker reads back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoredCandidate {
@@ -70,7 +70,7 @@ pub struct DecisionInputs<'a> {
     /// [`fallback_profile`].
     pub profile_id: i64,
     /// The profile's `conditions` column, verbatim. Malformed JSON is treated as no conditions,
-    /// which is what the TS does rather than failing the grab.
+    /// which is what the old app does rather than failing the grab.
     pub profile_conditions: &'a str,
     pub delay_minutes: i64,
     pub formats: &'a [ProfileFormat],

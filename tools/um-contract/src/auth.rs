@@ -220,11 +220,11 @@ mod tests {
             ("UMC_ADMIN_PASSWORD".to_string(), "base-pw".to_string()),
             (
                 "UMC_COMPARE_ADMIN_USERNAME".to_string(),
-                "rust-admin".to_string(),
+                "new-admin".to_string(),
             ),
         ]);
         let creds = credentials_from(&env, Some("COMPARE"), AuthLevel::Admin).unwrap();
-        assert_eq!(creds.username, "rust-admin");
+        assert_eq!(creds.username, "new-admin");
         assert_eq!(creds.password, "base-pw");
     }
 }

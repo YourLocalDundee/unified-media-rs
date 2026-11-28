@@ -1,6 +1,6 @@
 //! The writes the automation service makes.
 //!
-//! Everything in [`crate::queries`] is a read. These are the writes Phase 2 makes against the Rust
+//! Everything in [`crate::queries`] is a read. These are the writes Phase 2 makes against the
 //! side's own database, and each one is written so that losing a race is an ordinary answer rather
 //! than an error.
 

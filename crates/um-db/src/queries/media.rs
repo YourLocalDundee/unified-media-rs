@@ -122,7 +122,7 @@ pub async fn is_owned(pool: &SqlitePool, tmdb_id: i64, media_type: &str) -> Resu
 
 /// Translate a `monitored_items.type` into the `media_items.type` the scanner writes.
 ///
-/// Only `movie` survives the trip unchanged. Everything else is a series, which matches the TS
+/// Only `movie` survives the trip unchanged. Everything else is a series, which matches the old app
 /// `item.type === 'movie' ? 'movie' : 'series'` rather than being stricter than it: an unexpected
 /// type must not silently stop matching.
 pub fn library_type(monitored_type: &str) -> &'static str {
@@ -209,7 +209,7 @@ pub async fn items_for_request(
 
 // --- The browse surface ------------------------------------------------------------------
 //
-// What `/api/media/items`, `/api/media/items/{id}/similar` and `/api/media/filters` read. The TS
+// What `/api/media/items`, `/api/media/items/{id}/similar` and `/api/media/filters` read. The old app
 // reference keeps these in `src/lib/media-server/library.ts`; the ordering and the
 // `type IN ('movie','series')` restrictions below are ported from it rather than reasoned out,
 // because the browse pages depend on the exact order.
@@ -321,7 +321,7 @@ pub async fn items_by_type(
 
 /// Title search across the top-level owned types.
 ///
-/// Two things here are load-bearing, and both were bugs on the TS side first:
+/// Two things here are load-bearing, and both were bugs on the old app first:
 ///
 /// * **LIKE wildcards in the query are escaped.** A user typing `%` would otherwise match the
 ///   whole library, and `_` would match any single character.

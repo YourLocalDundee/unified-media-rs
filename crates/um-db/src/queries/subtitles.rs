@@ -20,10 +20,10 @@ pub struct DownloadedSubtitle {
 ///
 /// The player addresses these by **position in this list**, not by any id, so the ordering is part
 /// of the contract: change it and every subtitle URL a client is holding points at a different
-/// track. `language, forced, hi` is what the TypeScript ordered by and is what the unique index
+/// track. `language, forced, hi` is what the old app ordered by and is what the unique index
 /// on the table already keys on.
 ///
-/// Keyed on `media_path` rather than `media_item_id` because that is what the TypeScript route
+/// Keyed on `media_path` rather than `media_item_id` because that is what the old app route
 /// used, and the two disagree for a file that has been rescanned into a new row.
 pub async fn downloaded_for_path(
     pool: &SqlitePool,

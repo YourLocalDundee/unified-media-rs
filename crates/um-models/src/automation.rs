@@ -39,7 +39,7 @@ pub struct MonitoredItem {
     pub language: String,
     /// Human arc/saga name for a TMDB episode-group grab, e.g. "Impel Down".
     pub scope_label: Option<String>,
-    /// Scope discriminator for the unique index; `computeScopeKey()` in the TS app.
+    /// Scope discriminator for the unique index; `computeScopeKey()` in the old app.
     pub scope_key: String,
     /// `any` | `dub` | `sub`. Soft preference only.
     pub audio_mode: String,

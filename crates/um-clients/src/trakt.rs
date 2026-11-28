@@ -69,7 +69,7 @@ pub fn parse_list(body: &str) -> Result<Vec<ListEntry>> {
         .into_iter()
         .filter_map(|entry| {
             let tmdb = |title: Option<RawTitle>| title.and_then(|t| t.ids).and_then(|ids| ids.tmdb);
-            // Movie first, matching the TS: an entry carrying both is a film.
+            // Movie first, matching the old app: an entry carrying both is a film.
             if let Some(tmdb_id) = tmdb(entry.movie) {
                 Some(ListEntry {
                     tmdb_id,

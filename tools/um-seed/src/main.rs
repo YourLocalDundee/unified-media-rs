@@ -1,4 +1,4 @@
-//! `um-seed` — build or refresh the Rust services' database from the TypeScript app's.
+//! `um-seed` — build or refresh this app's database from the old app's.
 //!
 //! ```bash
 //! um-seed --source /var/lib/docker/volumes/unified-media_unified-db/_data/unified.db \
@@ -37,7 +37,7 @@ fn parse_args() -> Result<Args> {
             "--target" => target = args.next().map(PathBuf::from),
             "--force" => force = true,
             "-h" | "--help" => {
-                println!("usage: um-seed --source <ts.db> --target <rust.db> [--force]");
+                println!("usage: um-seed --source <ts.db> --target <new.db> [--force]");
                 std::process::exit(0);
             }
             other => bail!("unexpected argument {other:?}"),
@@ -75,9 +75,9 @@ async fn main() -> Result<()> {
         .await
         .context("migrating the target database")?;
 
-    if um_seed::has_rust_writes(&target).await? && !args.force {
+    if um_seed::has_own_writes(&target).await? && !args.force {
         bail!(
-            "um-automation has already written to {}: a refresh would replace the TS-owned tables \
+            "um-automation has already written to {}: a refresh would replace the old app-owned tables \
              it writes to, discarding grabs in flight, the reaper's blocklist, item statuses and \
              the collection and import-list ledgers. Pass --force to rebuild anyway.",
             args.target.display()
@@ -91,7 +91,7 @@ async fn main() -> Result<()> {
     }
     if !report.skipped.is_empty() {
         println!(
-            "\nskipped (Rust-owned or absent from the source): {}",
+            "\nskipped (owned here or absent from the source): {}",
             report.skipped.join(", ")
         );
     }

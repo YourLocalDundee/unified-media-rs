@@ -1,7 +1,7 @@
 //! Replay parity for the native indexer adapters.
 //!
 //! Every case in `tests/fixtures/indexer-adapters/` is a real tracker response and the results the
-//! real TypeScript adapter parsed out of it. This feeds the recorded body to the Rust port and
+//! real TypeScript adapter parsed out of it. This feeds the recorded body to this app and
 //! demands the same answer, field for field — the same discipline `golden_parse_rank.rs` applies to
 //! the parser, and for the same reason: these are per-site parsers full of quirks that look
 //! arbitrary and are load-bearing.
@@ -93,7 +93,7 @@ fn every_captured_search_type_has_an_adapter() {
         .collect();
     assert!(
         missing.is_empty(),
-        "captured search types with no Rust adapter: {missing:?}"
+        "captured search types with no adapter: {missing:?}"
     );
 }
 
@@ -117,7 +117,7 @@ fn the_url_each_adapter_builds_is_the_one_that_was_captured() {
 
             let built = adapter.url(&params_for(query));
             match exchanges.first() {
-                // No request recorded means the TS adapter declined the search, and the port has to
+                // No request recorded means the old app's adapter declined the search, and the port has to
                 // decline it too rather than inventing a query.
                 None => assert_eq!(
                     built, None,

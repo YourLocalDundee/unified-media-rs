@@ -73,7 +73,7 @@ impl<'a> ScopeItem<'a> {
     }
 }
 
-/// A column is only used when it is present and non-empty — the TS truthiness check on a nullable
+/// A column is only used when it is present and non-empty — the old app's truthiness check on a nullable
 /// TEXT column.
 fn non_empty(column: Option<&str>) -> Option<&str> {
     column.filter(|raw| !raw.is_empty())
@@ -119,7 +119,7 @@ fn parse_seasons(raw: &str) -> Option<Vec<i64>> {
     )
 }
 
-/// A profile's conditions column, with a malformed value treated as "no conditions" — the TS
+/// A profile's conditions column, with a malformed value treated as "no conditions" — the old app
 /// swallows the parse error rather than failing the grab.
 pub fn parse_conditions(raw: &str) -> Vec<QualityCondition> {
     serde_json::from_str(raw).unwrap_or_default()
@@ -408,7 +408,7 @@ fn audio_mode_penalty(title: &str, audio_mode: &str) -> i64 {
     }
 }
 
-/// The custom formats and quality tiers one profile scores against — what the TS reads from the
+/// The custom formats and quality tiers one profile scores against — what the old app reads from the
 /// database inside `scoreWithProfile`, loaded once by the caller instead.
 #[derive(Debug, Clone, Copy)]
 pub struct ProfileScoring<'a> {
@@ -594,7 +594,7 @@ pub fn select_covering_packs<T>(
         if candidate.seeders == 0 {
             continue; // never auto-grab a dead pack
         }
-        // Bracketed by `(?<![0-9])` / `(?![0-9])` in the TS, so a longer digit run is not read
+        // Bracketed by `(?<![0-9])` / `(?![0-9])` in the old app, so a longer digit run is not read
         // as a range.
         let title = candidate.title;
         let Some(caps) = captures_asserted(&PACK_RANGE_RE, title, |caps| {
@@ -619,7 +619,7 @@ pub fn select_covering_packs<T>(
         }
     }
     // Widest coverage first, so a pack or two is enough, then highest quality on ties. A stable
-    // sort, matching the TS.
+    // sort, matching the old app.
     packs.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(b.2.cmp(&a.2)));
 
     let mut covered: Vec<i64> = Vec::new();
@@ -657,7 +657,7 @@ pub fn season_pack_query(title: &str, season: i64) -> String {
 
 /// Keep the releases that name this season and are **not** a single episode.
 ///
-/// Two patterns, and the asymmetry between them is the TS's:
+/// Two patterns, and the asymmetry between them is the old app's:
 ///
 /// * `S{nn}` has no boundary assertion at all, so `S01` matches inside `S010`. Faithful, and it
 ///   matters — a looser or tighter boundary here changes which releases a season request sees.
@@ -708,7 +708,7 @@ fn episode_marker() -> Regex {
 /// differently. The caller unions the results and de-duplicates — see
 /// [`arc_pack_dedupe_key`].
 ///
-/// Empty when no positive episode number was requested, which is the TS's early return.
+/// Empty when no positive episode number was requested, which is the old app's early return.
 pub fn arc_pack_queries(title: &str, episodes: &[i64]) -> Vec<String> {
     let mut nums: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
     nums.sort_unstable();
@@ -741,7 +741,7 @@ pub fn arc_pack_dedupe_key<'a>(info_hash: &'a str, title: &'a str) -> &'a str {
 /// pull in an unrelated release.
 ///
 /// The range pattern here is `[-–]`, **not** `PACK_RANGE_RE`'s `[-–~]`. The two are different
-/// patterns in the TS and are kept different: this one decides what an arc search looked at, and
+/// patterns in the old app and are kept different: this one decides what an arc search looked at, and
 /// that one decides which packs cover which episodes.
 pub fn filter_arc_packs(titles: &[&str], episodes: &[i64]) -> Vec<usize> {
     let mut nums: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn a_spelled_out_season_does_not_match_a_longer_number() {
-        // `Season.?1` is followed by `(?!\d)` in the TS, which is what keeps season 1 out of
+        // `Season.?1` is followed by `(?!\d)` in the old app, which is what keeps season 1 out of
         // "Season 10".
         let titles = ["Show Season 10 COMPLETE"];
         assert!(filter_season_packs(&titles, 1).is_empty());
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn the_padded_season_branch_has_no_boundary_assertion() {
-        // Faithful to the TS: `S01` carries no lookahead, so it matches inside a longer run.
+        // Faithful to the old app: `S01` carries no lookahead, so it matches inside a longer run.
         // Asserted rather than fixed — changing it would change which releases a request sees.
         let titles = ["Show S010 weird"];
         assert_eq!(filter_season_packs(&titles, 1), vec![0]);
@@ -890,7 +890,7 @@ mod tests {
 
     #[test]
     fn a_longer_digit_run_is_not_a_range() {
-        // Bracketed by `(?<![0-9])`/`(?![0-9])` in the TS.
+        // Bracketed by `(?<![0-9])`/`(?![0-9])` in the old app.
         let titles = ["Show 1422-4567 something"];
         assert!(filter_arc_packs(&titles, &[422, 456]).is_empty());
     }

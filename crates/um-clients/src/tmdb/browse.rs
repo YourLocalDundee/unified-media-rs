@@ -5,7 +5,7 @@
 //! three different ones. That normalization is the reference's (`mapMovie`/`mapTV` in
 //! `src/lib/media-server/tmdb.ts`) and the field names are the JSON the browse UI already
 //! consumes, so they are camelCase on the wire while the detail proxies stay snake_case — a split
-//! inherited from the TS side, not introduced here.
+//! inherited from the old app, not introduced here.
 
 use serde::{Deserialize, Serialize};
 
@@ -233,7 +233,7 @@ impl TmdbClient {
     /// Search movies, shows, or both.
     ///
     /// `All` fetches **both** types at the requested page and interleaves them. Fetching page 1 of
-    /// the second type regardless of `page` was a bug on the TS side (A2-001): every Next click
+    /// the second type regardless of `page` was a bug on the old app (A2-001): every Next click
     /// re-rendered the same shows under advancing movies. When one type runs out of pages first,
     /// TMDB answers an empty list for it and the merge degrades to the other type's rows.
     pub async fn search(&self, query: &str, kind: SearchKind, page: i64) -> Result<SearchPage> {

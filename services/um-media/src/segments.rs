@@ -181,7 +181,7 @@ impl HlsRequest {
     ///
     /// The `aN` component is optional so a client that predates audio-track switching keeps
     /// working, and everything else about the shape is exact: one component after the optional
-    /// track, and it has to name a resource. The TypeScript joined whatever was left with `/` and
+    /// track, and it has to name a resource. The old app joined whatever was left with `/` and
     /// handed the result to a path builder, which is the shape this is written not to have.
     pub fn parse(media_id: &str, rest: &[&str]) -> Result<Self, HlsPathError> {
         let media_id = MediaId::parse(media_id)?;
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(AudioTrack::parse("a0").unwrap().index(), 0);
         assert_eq!(AudioTrack::parse("a63").unwrap().index(), 63);
 
-        // A19-L6: the TypeScript's guard was /^a\d+$/, which `a999999999` satisfies. It built a
+        // A19-L6: the old app's guard was /^a\d+$/, which `a999999999` satisfies. It built a
         // cache path that could not exist and fell through to a 503. Here the bound is the type,
         // so there is nothing to remember to clamp at the call site.
         assert!(AudioTrack::parse("a64").is_err());
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn the_shape_is_exact() {
-        // The TypeScript joined every remaining component with '/' and passed the result to a path
+        // The old app joined every remaining component with '/' and passed the result to a path
         // builder. Extra components are rejected outright here instead.
         assert!(HlsRequest::parse("abc", &[]).is_err());
         assert!(HlsRequest::parse("abc", &["a0", "sub", "seg00000.ts"]).is_err());

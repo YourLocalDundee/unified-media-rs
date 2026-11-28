@@ -1,6 +1,6 @@
 //! When a background job runs.
 //!
-//! The TS schedulers use cron expressions, but only ever a handful of shapes: every N minutes,
+//! The old app schedulers use cron expressions, but only ever a handful of shapes: every N minutes,
 //! every N hours on a given minute, hourly on the hour, daily at a given time, and weekly on a
 //! given day. All of them are "a period, and an offset into that period", which is what this
 //! models — no cron parser, and no expression this cannot express being silently mis-scheduled.

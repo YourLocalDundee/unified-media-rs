@@ -141,9 +141,9 @@ async fn the_blocklist_is_lowercased_for_comparison() {
 async fn the_tier_table_is_indexed_by_the_names_the_scorer_uses() {
     let db = TestDb::new().await.expect("db");
 
-    // The ladder is seeded by a migration now. It used to be written only by the TS app at
+    // The ladder is seeded by a migration now. It used to be written only by the old app at
     // runtime, so a database built from the schema alone had none and every release resolved to no
-    // tier at all — invisible for as long as the Rust side read the TS's database.
+    // tier at all — invisible for as long as this app read the old app's database.
     let tiers = tier_table(db.pool()).await.expect("tiers");
     let (id, weight) = tiers.get("Bluray-1080p").expect("Bluray-1080p");
     assert_eq!((id, weight), (14, 13));

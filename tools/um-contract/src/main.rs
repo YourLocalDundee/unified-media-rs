@@ -17,7 +17,7 @@ use um_contract::target::{AuthMode, Target};
     name = "um-contract",
     about = "Black-box contract suite for unified-media",
     long_about = "Runs a declarative case manifest against a base URL. The same suite validates \
-                  the TypeScript app and each Rust service; `compare` runs it against two base \
+                  the old app and each service; `compare` runs it against two base \
                   URLs and diffs the responses.\n\n\
                   Credentials come from the environment only: UMC_USER_USERNAME/PASSWORD and \
                   UMC_ADMIN_USERNAME/PASSWORD."
@@ -117,10 +117,10 @@ struct RunArgs {
 struct CompareArgs {
     #[command(flatten)]
     manifest: ManifestArgs,
-    /// Reference implementation, normally the TS app.
+    /// Reference implementation, normally the old app.
     #[arg(short, long, env = "UMC_BASE_URL")]
     base_url: String,
-    /// Candidate implementation, normally the Rust service.
+    /// Candidate implementation, normally the service.
     #[arg(short, long, env = "UMC_COMPARE_URL")]
     compare_url: String,
     #[command(flatten)]
@@ -138,7 +138,7 @@ struct CompareArgs {
     /// The reference target has no auth of its own.
     #[arg(long)]
     no_auth: bool,
-    /// The candidate target has no auth of its own (true for a bare Rust service today).
+    /// The candidate target has no auth of its own (true for a bare service today).
     #[arg(long)]
     compare_no_auth: bool,
     #[arg(long)]
@@ -153,7 +153,7 @@ struct CompareArgs {
     #[arg(long, default_value = "ts")]
     base_name: String,
     /// Label for the candidate target in output.
-    #[arg(long, default_value = "rust")]
+    #[arg(long, default_value = "new")]
     compare_name: String,
 }
 

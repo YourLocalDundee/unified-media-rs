@@ -32,7 +32,7 @@ static PACK_RANGE_RE: LazyLock<Regex> =
 
 /// How many episodes a pack title claims, or 1 when it is not a range.
 fn estimate_pack_episode_count(title: &str) -> u32 {
-    // The TS pattern brackets the range with `(?<![0-9])` / `(?![0-9])` so a longer digit run is
+    // The old app pattern brackets the range with `(?<![0-9])` / `(?![0-9])` so a longer digit run is
     // not misread as a range.
     let caps = captures_asserted(&PACK_RANGE_RE, title, |c| {
         let m = c.get(0).expect("group 0");
@@ -84,7 +84,7 @@ pub fn detect_suspicious_upscale(
         suspicious: false,
         reason: None,
     };
-    // NaN is rejected alongside a zero or negative size, as the TS truthiness check does.
+    // NaN is rejected alongside a zero or negative size, as the old app's truthiness check does.
     if !resolution.unwrap_or("").eq_ignore_ascii_case("2160p")
         || size_bytes.is_nan()
         || size_bytes <= 0.0

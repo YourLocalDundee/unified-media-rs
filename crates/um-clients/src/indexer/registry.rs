@@ -1,6 +1,6 @@
 //! Building an [`IndexerClient`] for a configured `indexers` row.
 //!
-//! Dispatch mirrors `searchAllIndexers`/`testIndexer` on the TS side: a registered client for the
+//! Dispatch mirrors `searchAllIndexers`/`testIndexer` on the old app: a registered client for the
 //! row's `search_type` wins, and anything unregistered falls through to the generic Torznab
 //! client. The one deliberate difference is that a `search_type` known to be a native adapter but
 //! not registered returns [`IndexerError::UnsupportedSearchType`] instead of falling through — a
@@ -16,9 +16,9 @@ use super::error::{IndexerError, Result};
 use super::torznab::TorznabClient;
 use um_models::Indexer;
 
-/// Every `search_type` the TS `adapterRegistry` handles natively.
+/// Every `search_type` the old app `adapterRegistry` handles natively.
 ///
-/// All of these now have a Rust adapter, registered by
+/// All of these now have an adapter, registered by
 /// [`crate::indexer::adapters::register_all`]. The list stays because it is what lets the registry
 /// tell "a native source whose adapter was not registered" apart from "an unknown row that should
 /// fall through to Torznab" — a service that forgets to register gets a clear error instead of a
@@ -53,7 +53,7 @@ pub const NATIVE_SEARCH_TYPES: &[&str] = &[
 /// inner timeout is what fires rather than a race against this outer one.
 ///
 /// dmhy and uindex were the only two of eight Cloudflare-gated candidates that solved when they
-/// were tested on the TS side (2026-07-12). BT.etree joined them later, having put itself behind
+/// were tested on the old app (2026-07-12). BT.etree joined them later, having put itself behind
 /// Cloudflare after its adapter was written; it solves too (verified 2026-08-20).
 const CLOUDFLARE_GATED_TYPES: &[&str] = &["btetree", "dmhy", "uindex"];
 

@@ -1,11 +1,12 @@
-# unified-media-rs
+# unified-media
 
-A Rust implementation of [unified-media](https://github.com/YourLocalDundee/unified-media) — a clone
-of that app, rewritten. It stands on its own: the TypeScript app keeps running as it is, and is the
+The unified-media app, rewritten from the ground up. The earlier version
+([github.com/YourLocalDundee/unified-media](https://github.com/YourLocalDundee/unified-media), on
+the host at `/home/joe/unified-media-legacy`) keeps running as it is, and is the
 reference for what the behaviour should be rather than something this is queued to replace. Nothing
 here has to go live.
 
-The reason is that I wanted to write it in Rust. The plan is [`docs/PLAN.md`](docs/PLAN.md);
+The plan is [`docs/PLAN.md`](docs/PLAN.md);
 resuming after a break, start at [`docs/RESUME.md`](docs/RESUME.md).
 
 ## Layout
@@ -33,7 +34,7 @@ frontend/
 **The indexer, the automation and the media service are all complete.** All three build,
 containerise, and run against a seeded copy of the real database.
 
-- **`um-indexer`** covers the same 24 indexers the TypeScript does — one generic Torznab client plus
+- **`um-indexer`** covers the same 24 indexers the old app does — one generic Torznab client plus
   twenty native adapters — with per-indexer timeouts, circuit breaking and Prometheus metrics.
   Results are ranked by quality rather than seeder count, from `um-rank`, which passes all 56,408
   captured cases.

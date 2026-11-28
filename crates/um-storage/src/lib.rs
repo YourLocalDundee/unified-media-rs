@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// Characters that are not safe in a path segment on the filesystems this runs on.
 const UNSAFE_IN_SEGMENT: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
-/// Make a title safe to use as a directory name, the way the TS `sanitizePath` does.
+/// Make a title safe to use as a directory name, the way the old app `sanitizePath` does.
 pub fn sanitize_segment(segment: &str) -> String {
     segment
         .chars()
@@ -74,7 +74,7 @@ impl MediaRoots {
         )
     }
 
-    /// From `MEDIA_ROOTS`, as the TS side reads it. Unset means no roots, which means the directory
+    /// From `MEDIA_ROOTS`, as the old app reads it. Unset means no roots, which means the directory
     /// sweep does nothing — the safe direction to fail in.
     pub fn from_env() -> Self {
         Self::parse(&std::env::var("MEDIA_ROOTS").unwrap_or_default())

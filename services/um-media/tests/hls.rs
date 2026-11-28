@@ -296,7 +296,7 @@ async fn an_audio_track_the_file_does_not_have_redirects_to_one_it_does() {
         .await
         .unwrap();
 
-    // The TypeScript answered this with a playlist transcoded under a different index than the
+    // The old app answered this with a playlist transcoded under a different index than the
     // segment requests would use, so the client got a manifest and then a permanent 503 on every
     // segment in it. Redirecting makes hls.js re-resolve the segment URIs under the track that
     // exists.

@@ -168,7 +168,7 @@ async fn search_interleaves_movies_and_shows_at_the_requested_page() {
     let db = TestDb::new().await.expect("test db");
     let tmdb = MockServer::start().await;
     // Both searches must be asked for page 3. Fetching page 1 of the second type regardless was
-    // the TS bug A2-001, and it is invisible unless the mock asserts the page.
+    // the old app bug A2-001, and it is invisible unless the mock asserts the page.
     Mock::given(method("GET"))
         .and(path("/search/movie"))
         .and(query_param("page", "3"))

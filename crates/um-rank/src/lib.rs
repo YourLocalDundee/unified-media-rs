@@ -1,6 +1,6 @@
 //! Release-name parsing, quality scoring and the grab-decision chain.
 //!
-//! This is the Phase 1.3 port of the TypeScript `lib/automation` parse/rank modules: the parser
+//! This is the Phase 1.3 port of the old app `lib/automation` parse/rank modules: the parser
 //! and its two scorers, the named release flags, quality-profile scoring with custom formats, the
 //! hard decision gates, fake-upscale detection, scope keys and the pure core of the grabber.
 //!
@@ -9,7 +9,7 @@
 //! which is also what makes the whole surface testable against the captured TS corpus in
 //! `tests/fixtures/golden-parse-rank`.
 //!
-//! Parity with the TS is the contract, quirks included; each module documents the ones that would
+//! Parity with the old app is the contract, quirks included; each module documents the ones that would
 //! otherwise look like bugs to fix.
 
 mod js;

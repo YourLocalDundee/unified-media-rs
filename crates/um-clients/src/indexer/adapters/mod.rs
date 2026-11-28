@@ -1,7 +1,7 @@
 //! The native indexer adapters — every source that is not Torznab-shaped.
 //!
 //! Twenty-three of the twenty-four enabled indexers are these: YTS's JSON API, EZTV's IMDB-keyed
-//! feed, a handful of anime RSS feeds, and a set of HTML scrapers. On the TS side each is a
+//! feed, a handful of anime RSS feeds, and a set of HTML scrapers. On the old app each is a
 //! function that fetches and parses in one go. Here the two halves are separated, because that is
 //! what makes them testable: [`NativeAdapter::url`] and [`NativeAdapter::parse`] are pure, so the
 //! captured corpus in `tests/fixtures/indexer-adapters/` can be replayed through the parser with no
@@ -47,7 +47,7 @@ use super::registry::{timeout_for_search_type, ClientRegistry};
 use super::types::{SearchParams, SearchResult};
 use crate::flaresolverr::FlareSolverrClient;
 
-/// Matches `fetchSolvedHtml`'s 35 s default on the TS side: long enough for ordinary solve-time
+/// Matches `fetchSolvedHtml`'s 35 s default on the old app: long enough for ordinary solve-time
 /// variance (uindex has measured anywhere from 15 s to 34 s), short enough to stay under the
 /// registry's outer cap for Cloudflare-gated types so the inner timeout is the one that fires.
 const FLARESOLVERR_SOLVE_TIMEOUT: Duration = Duration::from_secs(35);
@@ -93,7 +93,7 @@ pub trait NativeAdapter: Send + Sync {
     /// The `indexers.search_type` value that selects this adapter.
     fn search_type(&self) -> &'static str;
 
-    /// The display name stamped on every result. The TS adapters hardcode these rather than using
+    /// The display name stamped on every result. The old app adapters hardcode these rather than using
     /// the row's name, and the value ends up in `grab_history`, so it is part of the contract.
     fn indexer_name(&self) -> &'static str;
 
@@ -212,7 +212,7 @@ impl IndexerClient for NativeClient {
                     );
                     self.solve(&url).await?
                 } else {
-                    // The TS adapters throw `HTTP {status}` here, and the fan-out turns that into a
+                    // The old app adapters throw `HTTP {status}` here, and the fan-out turns that into a
                     // breaker hit. Same text, same effect.
                     return Err(IndexerError::Http(status));
                 }

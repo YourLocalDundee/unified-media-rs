@@ -53,13 +53,13 @@ implement it or it ships a materially weaker admin surface than the thing it clo
 The reference redirects `307 → /` rather than returning a status a client can branch on. A caller
 doing `fetch()` and checking `res.ok` sees whatever `/` renders — typically a 200 with an HTML
 body — and reads a refusal as a success. The contract's own preamble called this "almost
-certainly not the contract the Rust port wants to keep."
+certainly not the contract this app wants to keep."
 
 **`um-api` returns `401` (unauthenticated) and `403` (authenticated but not permitted) as JSON.**
 
 This is a deliberate departure under the `PLAN.md` ground rule that departures are allowed and
 written down. The cost is real and worth stating: `um-contract compare` will diff on every gated
-route, so those cases need per-route tolerance or the TS-side expectation stays tagged `ts-gate`
+route, so those cases need per-route tolerance or the old app-side expectation stays tagged `ts-gate`
 and is excluded from shadow runs — which is what that tag already exists for.
 
 The 403-vs-401 split is a second, smaller departure: the reference makes non-admin and
@@ -109,7 +109,7 @@ above was confirmed, and how two claims in the contract were found to be wrong.
   contract described a surface that answers 404. `POST /api/admin/users`, the flow that replaced
   it, added.
 - `servers:` now records the reference's `basePath: '/unified'` without claiming it as the API
-  root, which is where the Rust services serve.
+  root, which is where the services serve.
 - The `/api/qbt` typo path: the contract carried this as an explicit to-verify item, since
   CLAUDE.md records it as a status-200 HTML body. Measured: it is **404** with an HTML body.
   Route registration does not depend on a session, so the authenticated case cannot differ. The

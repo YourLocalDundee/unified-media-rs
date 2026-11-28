@@ -5,7 +5,7 @@
 //! deployment with no TMDB token should still reap stalled torrents, and its run history should not
 //! fill with the same error.
 //!
-//! The schedules are the TS cron expressions, in the same slots. The two six-hourly jobs are twenty
+//! The schedules are the old app cron expressions, in the same slots. The two six-hourly jobs are twenty
 //! minutes apart on purpose, so the upgrade scan and the import-list sync do not contend on the same
 //! tick.
 

@@ -4,7 +4,7 @@
 //! fan-out, the per-indexer timeouts, the circuit breaker and the rate limits — one process holding
 //! that state, rather than two disagreeing about which tracker is currently in a backoff.
 //!
-//! The endpoint is the same `/search` the TS route serves, so this client is what the automation
+//! The endpoint is the same `/search` the old app's route serves, so this client is what the automation
 //! is small, and it can be pointed at either implementation.
 
 use std::time::Duration;

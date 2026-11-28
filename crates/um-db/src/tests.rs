@@ -21,7 +21,7 @@ async fn baseline_migration_creates_the_production_schema() {
     .unwrap();
 
     // 34 tables in the live database as of the snapshot the baseline was taken from, plus
-    // `job_runs`, which the Rust side owns and the TS knows nothing about.
+    // `job_runs`, which this app owns and the old app knows nothing about.
     assert_eq!(tables.len(), 35, "tables: {tables:?}");
     assert!(tables.iter().any(|name| name == "job_runs"));
     for expected in [
@@ -72,7 +72,7 @@ async fn pool_applies_the_same_pragmas_as_the_ts_app() {
 
 #[tokio::test]
 async fn a_read_only_pool_opens_a_wal_database_without_writing_to_it() {
-    // um-indexer reads a database the TS app owns and writes. Opening read-only is what stops a
+    // um-indexer reads a database the old app owns and writes. Opening read-only is what stops a
     // stray write, but setting the journal mode is itself a write, so a read-only connection must
     // not try — it used to, and failed the whole startup with "attempt to write a readonly
     // database" before serving a single request.
@@ -376,7 +376,7 @@ async fn quality_profiles_and_formats() {
 async fn quality_tiers_order_best_first() {
     let db = TestDb::new().await.unwrap();
 
-    // The ladder is seeded by a migration. It used to be written only by the TS app at runtime, so
+    // The ladder is seeded by a migration. It used to be written only by the old app at runtime, so
     // a database built from the schema alone had none and every release resolved to no tier.
     let tiers = queries::quality::tiers(db.pool()).await.unwrap();
     assert_eq!(tiers.len(), 19);

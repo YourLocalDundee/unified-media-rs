@@ -37,7 +37,7 @@ const MAX_CONCURRENT_EXTRACTIONS: usize = 2;
 /// The two formats differ in exactly two ways for the content this sees: WebVTT needs a `WEBVTT`
 /// header line, and it separates milliseconds with a `.` where SubRip uses a `,`. Cue text is
 /// passed through untouched, which is right for plain SubRip and is why SSA/ASS override tags
-/// survive as literal text rather than being interpreted — the same thing the TypeScript does.
+/// survive as literal text rather than being interpreted — the same thing the old app does.
 ///
 /// Line endings are normalised first, because a file written on Windows otherwise keeps its `\r`
 /// inside the cue and some players render it.
@@ -145,7 +145,7 @@ pub struct SubtitleExtractor {
     ///
     /// The concurrency cap alone does not do this. Re-checking the cache inside a slot only helps
     /// against a caller that *waited* for the slot; two callers holding the two slots at once both
-    /// miss and both extract. The TypeScript has the same shape and the same hole.
+    /// miss and both extract. The old app has the same shape and the same hole.
     inflight: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 

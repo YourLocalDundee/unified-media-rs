@@ -30,7 +30,7 @@ pub type Result<T> = std::result::Result<T, TmdbError>;
 
 #[derive(Debug, Error)]
 pub enum TmdbError {
-    /// Same text as the TS side, so a log grep written against one works against the other.
+    /// Same text as the old app, so a log grep written against one works against the other.
     #[error("TMDB {status}: {path}")]
     Http { status: u16, path: String },
 
@@ -200,7 +200,7 @@ impl TmdbClient {
         }
     }
 
-    /// Build from `TMDB_ACCESS_TOKEN`, as the TS side reads it.
+    /// Build from `TMDB_ACCESS_TOKEN`, as the old app reads it.
     pub fn from_env(http: reqwest::Client) -> Result<Self> {
         let token = std::env::var("TMDB_ACCESS_TOKEN")
             .ok()
@@ -237,7 +237,7 @@ impl TmdbClient {
 
     /// Best match for a movie title, or `None` when there is none.
     ///
-    /// A failed lookup is `None` rather than an error, matching the TS: the enricher treats "no
+    /// A failed lookup is `None` rather than an error, matching the old app: the enricher treats "no
     /// match" and "TMDB was unreachable" the same way, by leaving the item unenriched and trying
     /// again later.
     pub async fn search_movie(&self, title: &str, year: Option<i32>) -> Option<Movie> {
@@ -289,7 +289,7 @@ impl TmdbClient {
 
     /// Every film in a collection.
     ///
-    /// An error rather than `None` on failure, unlike the TS wrapper: the caller records the reason
+    /// An error rather than `None` on failure, unlike the old app wrapper: the caller records the reason
     /// on the collection row, and "TMDB was down" and "this collection was deleted" call for
     /// different things being written there.
     pub async fn collection(&self, collection_id: i64) -> Result<Collection> {

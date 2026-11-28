@@ -305,7 +305,7 @@ impl SearchParams {
 /// Reduce an IMDB id to the bare number OpenSubtitles wants.
 ///
 /// The API rejects the `tt` prefix and leading zeros. An id that is nothing but a prefix and zeros
-/// becomes `"0"` rather than an empty parameter, which is what the TypeScript's `|| '0'` did — an
+/// becomes `"0"` rather than an empty parameter, which is what the old app's `|| '0'` did — an
 /// empty `imdb_id` is a different search, not a narrower one.
 pub fn strip_imdb(id: &str) -> String {
     let without_prefix = id.strip_prefix("tt").unwrap_or(id);
@@ -364,7 +364,7 @@ pub struct OpenSubtitlesClient {
     http: reqwest::Client,
     config: Config,
     /// Held across the login round-trip, so concurrent callers wait for one login rather than
-    /// each starting their own. This is the Rust shape of the TypeScript's in-flight promise.
+    /// each starting their own. The same shape as the old app's in-flight promise.
     auth: Mutex<Option<AuthState>>,
 }
 

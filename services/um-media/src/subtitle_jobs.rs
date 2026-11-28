@@ -42,7 +42,7 @@ pub struct SubtitleService {
     languages: Vec<String>,
     /// Whether downloaded files may be written beside the media.
     ///
-    /// The TypeScript gates this on `SUBTITLE_MEDIA_ROOT` being set but never uses its value — the
+    /// The old app gates this on `SUBTITLE_MEDIA_ROOT` being set but never uses its value — the
     /// path comes from the want's own `media_path`. It is kept as the same on/off switch rather
     /// than quietly given a new meaning, because a deployment that has it unset is one that has
     /// decided not to write into the library yet.

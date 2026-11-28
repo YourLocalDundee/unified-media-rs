@@ -12,7 +12,7 @@ use crate::error::Result;
 ///
 /// Called before any read of a limit, which is what makes the reset lazy: nothing has to run at
 /// midnight, and a service that was down over the boundary still starts the new day at zero.
-/// `today` is a UTC `YYYY-MM-DD` string, as the TS writes it.
+/// `today` is a UTC `YYYY-MM-DD` string, as the old app writes it.
 pub async fn reset_daily_stats_if_stale(pool: &SqlitePool, id: i64, today: &str) -> Result<bool> {
     let result = sqlx::query!(
         "UPDATE indexers

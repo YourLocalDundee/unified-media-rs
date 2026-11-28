@@ -4,7 +4,7 @@
 //! A custom format's `flag` spec names one of these keys; an unknown key falls back to a
 //! word-boundary match of the value itself, so a new tag works before it is added here.
 //!
-//! [`FLAG_KEYS`] is the evaluation and display order, and matches the TS object's insertion
+//! [`FLAG_KEYS`] is the evaluation and display order, and matches the old app object's insertion
 //! order — `matching_flags` returns hits in it, and the admin UI's dropdown is derived from it
 //! rather than hand-listed.
 

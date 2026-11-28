@@ -20,7 +20,7 @@ pub struct Credentials {
 
 /// How a target authenticates.
 ///
-/// The TS app and the future `um-api` use the SQLite cookie session. A single Rust service behind
+/// The old app and the future `um-api` use the SQLite cookie session. A single service behind
 /// the internal network (um-indexer today) has no auth of its own, and a two-target run has to be
 /// able to say so instead of pretending a 307 is a payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,7 +47,7 @@ impl Sessions {
 }
 
 pub struct Target {
-    /// Label used in output: `A`, `B`, `ts`, `rust`, …
+    /// Label used in output: `A`, `B`, `old`, `new`, …
     pub name: String,
     pub base_url: Url,
     pub origin: String,
@@ -57,7 +57,7 @@ pub struct Target {
     pub admin_creds: Option<Credentials>,
     pub auth_mode: AuthMode,
     /// Prefix rewrites applied to every case path for this target, longest prefix first. The
-    /// strangler fig moves routes without keeping their URLs: `/api/torznab/search` on the TS app
+    /// strangler fig moves routes without keeping their URLs: `/api/torznab/search` on the old app
     /// is `/search` on um-indexer, and the same case has to reach both.
     pub path_rewrites: Vec<(String, String)>,
 }
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn longest_prefix_rewrite_wins() {
-        let mut target = Target::new("rust", "http://localhost:8081", None, false).unwrap();
+        let mut target = Target::new("new", "http://localhost:8081", None, false).unwrap();
         target.path_rewrites = vec![
             ("/api".to_string(), "".to_string()),
             ("/api/torznab".to_string(), "".to_string()),
@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn rewrite_reaches_the_url() {
-        let mut target = Target::new("rust", "http://localhost:8081", None, false).unwrap();
+        let mut target = Target::new("new", "http://localhost:8081", None, false).unwrap();
         target.path_rewrites = vec![("/api/torznab".to_string(), "".to_string())];
         let url = target
             .url_for("/api/torznab/search", &BTreeMap::new())

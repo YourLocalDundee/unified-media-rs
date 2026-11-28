@@ -1,6 +1,6 @@
 //! A minimal RSS/XML reader for the feed-shaped adapters.
 //!
-//! The TS side runs `xml2js` with `explicitArray: true` and then indexes `[0]` everywhere, so what
+//! The old app runs `xml2js` with `explicitArray: true` and then indexes `[0]` everywhere, so what
 //! it actually uses is "the first occurrence of each child element". That is all this reproduces:
 //! each `<item>` becomes a map from child tag name to its first text content, namespace prefix
 //! included (`nyaa:infoHash` stays `nyaa:infoHash`), which is how the adapters address them.
@@ -37,7 +37,7 @@ impl Item {
 
 /// Every `<item>` in a feed, in document order.
 ///
-/// A malformed document yields whatever was read before the break rather than an error: the TS
+/// A malformed document yields whatever was read before the break rather than an error: the old app
 /// parser throws and the adapter turns that into an empty list, and an adapter that returns nothing
 /// is indistinguishable from one that parsed nothing.
 pub fn items(xml: &str) -> Vec<Item> {
@@ -99,7 +99,7 @@ pub fn items_named(xml: &str, item_tag: &str) -> Vec<Item> {
                     field = None;
                 } else if let (Some(item), Some(open)) = (current.as_mut(), field.as_ref()) {
                     if *open == name {
-                        // First occurrence wins, matching the `[0]` indexing on the TS side.
+                        // First occurrence wins, matching the `[0]` indexing on the old app.
                         item.text.entry(name).or_insert_with(|| text.clone());
                         field = None;
                         text.clear();

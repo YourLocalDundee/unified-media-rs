@@ -1,6 +1,6 @@
 //! Indexer clients.
 //!
-//! Port of `app/src/lib/indexer/` from the TS app. Release-name parsing and ranking landed in
+//! Port of `app/src/lib/indexer/` from the old app. Release-name parsing and ranking landed in
 //! in `um-rank`; [`rank`] is the stage that plugs them into a search, and
 //! [`seam`] documents the boundary they plug in at.
 //!

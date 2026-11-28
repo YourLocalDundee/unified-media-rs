@@ -1,17 +1,17 @@
-//! Seeding a Rust database from a TypeScript-owned one.
+//! Seeding this app's database from a old-app one.
 //!
 //! The properties worth proving are the ones that would be quietly destructive: that the source is
-//! never written, that Rust-owned tables survive a refresh, and that a schema difference between
+//! never written, that Owned here tables survive a refresh, and that a schema difference between
 //! the two sides does not shift a row's values along by one column.
 
 use sqlx::Row;
 use tempfile::TempDir;
 use um_db::{connect, DbConfig, SqlitePool};
 
-/// A stand-in for the TS app's database.
+/// A stand-in for the old app's database.
 ///
-/// Built from the baseline alone, not from the Rust migration set: the TS app's schema is the
-/// baseline, and a source that already had the Rust-side tables would not exercise anything.
+/// Built from the baseline alone, not from this app's migration set: the old app's schema is the
+/// baseline, and a source that already had the this app's tables would not exercise anything.
 async fn source_db(dir: &TempDir) -> (SqlitePool, String) {
     let path = dir.path().join("ts.db");
     let pool =
@@ -45,7 +45,7 @@ async fn source_db(dir: &TempDir) -> (SqlitePool, String) {
 }
 
 async fn target_db(dir: &TempDir) -> SqlitePool {
-    let path = dir.path().join("rust.db");
+    let path = dir.path().join("new.db");
     let pool =
         connect(&DbConfig::from_path(path.to_string_lossy().as_ref()).create_if_missing(true))
             .await
@@ -90,7 +90,7 @@ async fn it_copies_the_typescript_tables_and_leaves_the_source_alone() {
             .expect("count");
     assert_eq!(
         source_has_job_runs, 0,
-        "the source must not gain Rust tables"
+        "the source must not gain this app's tables"
     );
 
     assert!(report.total_rows() >= 2);
@@ -101,8 +101,8 @@ async fn it_copies_the_typescript_tables_and_leaves_the_source_alone() {
 async fn the_quality_ladder_survives_a_source_that_never_had_one() {
     let dir = TempDir::new().expect("tmp");
     let (source, source_path) = source_db(&dir).await;
-    // The TS app writes the ladder at runtime, so a database built from the schema alone has an
-    // empty one. Copying that over would leave the Rust side unable to score a release at all, and
+    // The old app writes the ladder at runtime, so a database built from the schema alone has an
+    // empty one. Copying that over would leave this app unable to score a release at all, and
     // the migration that seeds it only runs once, so the copy would win permanently.
     let source_tiers: i64 = sqlx::query_scalar("SELECT count(*) FROM quality_tiers")
         .fetch_one(&source)
@@ -125,12 +125,12 @@ async fn the_quality_ladder_survives_a_source_that_never_had_one() {
         .expect("count");
     assert_eq!(
         tiers, 19,
-        "a Rust database always has a ladder to score against"
+        "this app's database always has a ladder to score against"
     );
 }
 
 #[tokio::test]
-async fn a_refresh_replaces_typescript_rows_but_keeps_rust_owned_ones() {
+async fn a_refresh_replaces_old_rows_but_keeps_own_ones() {
     let dir = TempDir::new().expect("tmp");
     let (source, source_path) = source_db(&dir).await;
     let target = target_db(&dir).await;
@@ -138,7 +138,7 @@ async fn a_refresh_replaces_typescript_rows_but_keeps_rust_owned_ones() {
         .await
         .expect("first seed");
 
-    // Something the Rust side wrote, which a refresh must not discard.
+    // Something this app wrote, which a refresh must not discard.
     sqlx::query(
         "INSERT INTO job_runs (name, started_at, duration_ms, outcome) VALUES ('grab', 1, 2, 'ok')",
     )
@@ -146,7 +146,7 @@ async fn a_refresh_replaces_typescript_rows_but_keeps_rust_owned_ones() {
     .await
     .expect("job run");
 
-    // The TS deletes a row; a refresh has to reflect that rather than merge around it.
+    // The old app deletes a row; a refresh has to reflect that rather than merge around it.
     sqlx::query("DELETE FROM indexers WHERE id = 2")
         .execute(&source)
         .await
@@ -173,7 +173,7 @@ async fn a_refresh_replaces_typescript_rows_but_keeps_rust_owned_ones() {
         .fetch_one(&target)
         .await
         .expect("count");
-    assert_eq!(job_runs, 1, "Rust-owned state survives a refresh");
+    assert_eq!(job_runs, 1, "Owned here state survives a refresh");
 }
 
 #[tokio::test]
@@ -215,7 +215,7 @@ async fn a_database_the_automation_has_never_touched_is_free_to_refresh() {
     let dir = tempfile::tempdir().expect("dir");
     let target = target_db(&dir).await;
 
-    assert!(!um_seed::has_rust_writes(&target).await.expect("check"));
+    assert!(!um_seed::has_own_writes(&target).await.expect("check"));
 }
 
 #[tokio::test]
@@ -230,7 +230,7 @@ async fn a_database_the_automation_has_run_against_is_flagged() {
         .expect("record");
 
     assert!(
-        um_seed::has_rust_writes(&target).await.expect("check"),
+        um_seed::has_own_writes(&target).await.expect("check"),
         "a refresh here would discard grabs, the blocklist and the ledgers"
     );
 }

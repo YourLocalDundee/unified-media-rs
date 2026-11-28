@@ -25,7 +25,7 @@ fn is_adult(text: &str) -> bool {
     .any(|word| contains_word(&lower, word))
 }
 
-/// A 40-hex run that is a whole word — the `\b([0-9a-fA-F]{40})\b` the TS uses.
+/// A 40-hex run that is a whole word — the `\b([0-9a-fA-F]{40})\b` the old app uses.
 ///
 /// Because hex digits are word characters, both boundaries can only fall at the edges of a run of
 /// word characters, so this looks for a word run that is exactly 40 characters and all hex.
@@ -53,7 +53,7 @@ fn hex40(text: &str) -> Option<&str> {
 
 /// The first magnet URI in a block of text.
 ///
-/// The TS pattern stops at a quote, whitespace or `<`, and treats `&` as a continuation, so in
+/// The old app pattern stops at a quote, whitespace or `<`, and treats `&` as a continuation, so in
 /// practice the match runs to the first quote, space or tag start. It also requires at least one
 /// character after `btih:`.
 fn find_magnet(text: &str) -> Option<String> {

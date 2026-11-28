@@ -1,6 +1,6 @@
 //! Concurrent fan-out across every searchable indexer.
 //!
-//! Port of `searchAllIndexers`. The shape is the same as the TS version — bounded concurrency,
+//! Port of `searchAllIndexers`. The shape is the same as the old app's version — bounded concurrency,
 //! per-indexer timeout, skip anything in backoff, dedupe, sort by seeders — with the resilience
 //! parts made explicit rather than emergent:
 //!
@@ -29,7 +29,7 @@ use um_models::Indexer;
 use crate::breaker::{now_ms, CircuitBreaker, RateLimiter};
 use crate::metrics;
 
-/// Matches `createLimit(3)` in the TS fan-out.
+/// Matches `createLimit(3)` in the old app fan-out.
 pub const DEFAULT_CONCURRENCY: usize = 3;
 
 /// What happened to one indexer during a search.
@@ -140,7 +140,7 @@ impl FanOut {
     /// [`FanOut::search`] with the ranking stage chosen per request.
     ///
     /// Ranking is the one stage a caller may reasonably want to vary — automation wants quality
-    /// ordering, a comparison against the TS wants the TS ordering — and it is pure, so it does not justify
+    /// ordering, a comparison against the old app wants the old app ordering — and it is pure, so it does not justify
     /// a second fan-out with its own circuit-breaker and rate-limiter state.
     pub async fn search_with_ranker(
         &self,
@@ -290,7 +290,7 @@ impl FanOut {
         let client = match self.registry.build(indexer) {
             Ok(client) => client,
             Err(err) => {
-                // A search type with no Rust client is a configuration gap, not a tracker fault:
+                // A search type with no client is a configuration gap, not a tracker fault:
                 // report it and leave the breaker alone.
                 warn!(indexer = %indexer.name, error = %err, "no client for this indexer");
                 metrics::record_skipped(&indexer.name, "unsupported");

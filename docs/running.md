@@ -162,23 +162,23 @@ docker run --rm --network unified-media_default curlimages/curl \
   -s http://um-automation:8082/health | jq .
 ```
 
-## Where things differ from the TypeScript on purpose
+## Where things differ from the old app on purpose
 
 Worth knowing when comparing behaviour, because these are choices rather than drift:
 
-* **A transcode cannot outlive the session that started it.** The TypeScript registers the ffmpeg
+* **A transcode cannot outlive the session that started it.** The old app registers the ffmpeg
   process and never kills it, so one started for a player that closed a second later keeps encoding
   to the end of the file. The cost of the change is a half-built segment cache where the runaway
   left a complete one.
 * **A request for an audio track the file does not have redirects** to the canonical `aN` URL. The
   TypeScript served a manifest transcoded under a different index than its own segment requests
   used, which meant a playlist followed by a permanent 503 on every segment in it.
-* **Claiming a transcode is one locked operation**, where the TypeScript checks two collections and
+* **Claiming a transcode is one locked operation**, where the old app checks two collections and
   then awaits before inserting into either — so two requests for the same track arriving together
   can both spawn. That is the normal case, not a rare one: a player asks for the manifest and the
   first segment at once.
 * **Subtitle extraction dedupes per track, not per concurrency slot.** Re-checking the cache inside
   a slot only helps a caller that waited for one; two callers holding the two slots both miss and
-  both run ffmpeg. The TypeScript has the same shape and the same hole.
+  both run ffmpeg. The old app has the same shape and the same hole.
 * **`btetree` goes through FlareSolverr.** It had gone silently dead behind a Cloudflare
   interstitial, where a 403 is just another failed indexer in the fan-out. Fixed in both repos.

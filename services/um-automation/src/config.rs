@@ -111,7 +111,7 @@ pub async fn notifier(pool: &SqlitePool, http: reqwest::Client) -> um_db::Result
     ))
 }
 
-/// Whether the master notification toggle is on. Defaults to on, as the TS does.
+/// Whether the master notification toggle is on. Defaults to on, as the old app does.
 pub async fn notifications_enabled(pool: &SqlitePool) -> um_db::Result<bool> {
     Ok(queries::settings::get(pool, "notify_on_available")
         .await?

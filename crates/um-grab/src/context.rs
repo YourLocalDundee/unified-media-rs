@@ -9,7 +9,7 @@ use um_db::queries;
 use um_db::SqlitePool;
 use um_rank::{GateConfig, MediaType, ProfileFormat, TierTable};
 
-/// Gate defaults, matching the TS. A size cap of 0 disables that cap.
+/// Gate defaults, matching the old app. A size cap of 0 disables that cap.
 const DEFAULT_MIN_SEEDERS: i64 = 1;
 const DEFAULT_MAX_SIZE_MOVIE_GB: i64 = 100;
 const DEFAULT_MAX_SIZE_TV_GB: i64 = 200;

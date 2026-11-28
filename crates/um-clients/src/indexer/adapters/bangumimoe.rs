@@ -33,7 +33,7 @@ fn parse_size(raw: &str) -> u64 {
         return 0;
     };
     let multiplier = match unit.trim().to_ascii_uppercase().as_str() {
-        // No bare "B": the TS pattern is `[KMGT]i?B`, which cannot produce one.
+        // No bare "B": the old app's pattern is `[KMGT]i?B`, which cannot produce one.
         "KB" => 1000.0,
         "KIB" => 1024.0,
         "MB" => 1000f64.powi(2),

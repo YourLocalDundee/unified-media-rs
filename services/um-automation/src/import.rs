@@ -19,7 +19,7 @@
 //!
 //! An item that matches none of the three is left `grabbed` and looked at again next tick.
 //!
-//! **The duplicate-grab resolver is not ported yet.** The TS runs it first and treats a failure
+//! **The duplicate-grab resolver is not ported yet.** The old app runs it first and treats a failure
 //! there as "carry on and import the latest grab", which is what happens here.
 
 use std::collections::HashMap;

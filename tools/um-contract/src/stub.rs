@@ -1,4 +1,4 @@
-//! A mock of the TS app's contract slice.
+//! A mock of the old app's contract slice.
 //!
 //! It exists for two reasons. CI has no docker-compose stack with the real Next.js app and a
 //! seeded database yet, so without this there is nothing to run the suite against and the job
@@ -412,7 +412,7 @@ struct SearchQuery {
 async fn search(Query(query): Query<SearchQuery>) -> Response {
     let q = query.q.unwrap_or_default();
     if q.trim().is_empty() {
-        // The TS route returns an empty envelope rather than a 400 when q is blank.
+        // The old app route returns an empty envelope rather than a 400 when q is blank.
         return (
             StatusCode::OK,
             Json(json!({"results": [], "totalResults": 0, "totalPages": 0, "page": 1})),
@@ -437,7 +437,7 @@ struct TorznabQuery {
     imdbid: Option<String>,
 }
 
-/// The TS route this stub models is `app/src/app/api/torznab/search/route.ts`, which um-indexer's
+/// The old app route this stub models is `app/src/app/api/torznab/search/route.ts`, which um-indexer's
 /// `/search` now reproduces. Keeping it here is what lets compare mode diff the two for real.
 async fn torznab_search(
     State(state): State<Arc<StubState>>,

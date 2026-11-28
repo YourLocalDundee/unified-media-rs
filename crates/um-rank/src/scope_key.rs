@@ -12,13 +12,13 @@
 //!
 //! Determinism is the contract, not readability. One quirk is pinned by the corpus and preserved
 //! here: the seasons key sorts **numerically** while the episodes key sorts **lexically**, because
-//! the TS uses a bare `Array#sort` over `SxE` strings — so `1x10` sorts before `1x2`.
+//! the old app uses a bare `Array#sort` over `SxE` strings — so `1x10` sorts before `1x2`.
 
 use serde_json::Value;
 
 /// Coerce a column that may be a JSON array, a JSON string holding one, or null. Anything else —
 /// including a string that does not parse, which is how a malformed column arrives — is an empty
-/// list, matching the TS `try { JSON.parse } catch { [] }`.
+/// list, matching the old app `try { JSON.parse } catch { [] }`.
 fn to_array(value: Option<&Value>) -> Vec<Value> {
     match value {
         None | Some(Value::Null) => Vec::new(),
@@ -111,7 +111,7 @@ pub fn compute_scope_key(
                 format!("{}x{}", js_number_to_string(s), js_number_to_string(ep))
             })
             .collect();
-        // Lexical, not numeric — a bare Array#sort in the TS. Tokens are ASCII, so byte order and
+        // Lexical, not numeric — a bare Array#sort in the old app. Tokens are ASCII, so byte order and
         // the UTF-16 code-unit order JS uses agree.
         tokens.sort();
         return format!("e:{}", tokens.join(","));

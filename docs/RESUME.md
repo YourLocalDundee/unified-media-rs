@@ -11,15 +11,15 @@ Check `git log` and `git status` before believing any of this anyway. A session 
 when it is cut off, so these notes have historically been written before the last commits rather
 than after.
 
-This repo is a Rust clone of unified-media — see [`PLAN.md`](PLAN.md). **Nothing here has to go
-live.** The TypeScript app keeps running as it is; it is the reference for behaviour, not something
+This repo is the rewritten unified-media — see [`PLAN.md`](PLAN.md). **Nothing here has to go
+live.** The old app keeps running as it is; it is the reference for behaviour, not something
 this is queued to replace. There is no cutover to plan and nothing is blocked on a deployment.
 
 ## What is done
 
 **The indexer, the automation and the media service are all complete**, and all three build,
 containerise and run against a seeded copy of the real database. Where any of them deliberately
-behaves differently from the TypeScript, [`PLAN.md`](PLAN.md) lists it and says why.
+behaves differently from the old app, [`PLAN.md`](PLAN.md) lists it and says why.
 
 * **`um-indexer`** serves `/search` and `/indexers/status` across the same 24 indexers the
   TypeScript covers — one generic Torznab client plus twenty native adapters — with per-indexer
@@ -128,28 +128,28 @@ After that: the Leptos frontend, then Tauri for the native apps.
 **There is no cargo, rustc, node or npm on this host.** Everything runs in a container.
 
 ```bash
-# Rust. Always --offline; the cargo home is a mounted volume.
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs test --offline --workspace
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs clippy --offline --all-targets --all-features -- -D warnings
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs fmt --all
+# Build and test. Always --offline; the cargo home is a mounted volume.
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media test --offline --workspace
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media clippy --offline --all-targets --all-features -- -D warnings
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media fmt --all
 
 # The 56k-case parse/rank corpus, which CI always runs.
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs test --offline -p um-clients --features golden-parity
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media test --offline -p um-clients --features golden-parity
 
 # TypeScript, in the other repo.
-docker run --rm -u $(id -u):$(id -g) -v /home/joe/unified-media/app:/app -w /app \
+docker run --rm -u $(id -u):$(id -g) -v /home/joe/unified-media-legacy/app:/app -w /app \
   node:24-slim node_modules/.bin/vitest run
 ```
 
-**Pointing the contract harness at the running TypeScript app** takes two things that are not
+**Pointing the contract harness at the running old app** takes two things that are not
 obvious and cost an afternoon to rediscover:
 
 ```bash
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs build --offline -p um-contract --bin um-contract
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media build --offline -p um-contract --bin um-contract
 
 docker run --rm --user "$(id -u):$(id -g)" \
   --network unified-media_default \
-  -v /home/joe/unified-media-rs:/w -w /w um-rust:1 \
+  -v /home/joe/unified-media:/w -w /w unified-media-build:1 \
   ./target/debug/um-contract run \
     --manifest tools/um-contract/manifests/unified-media.toml \
     --base-url http://unified-frontend:3001/unified

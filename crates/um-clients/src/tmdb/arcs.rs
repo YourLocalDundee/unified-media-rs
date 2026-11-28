@@ -67,7 +67,7 @@ pub fn select_arc_group(episode_groups: &Value) -> Option<&str> {
     chosen.get("id").and_then(Value::as_str)
 }
 
-/// Whether a group name matches the TS `/arcs?\s*\(official\)/i` — "arc" or "arcs", optional
+/// Whether a group name matches the old app `/arcs?\s*\(official\)/i` — "arc" or "arcs", optional
 /// whitespace, then a literal "(official)".
 fn is_official_arcs(name: &str) -> bool {
     let lower = name.to_lowercase();
@@ -79,7 +79,7 @@ fn is_official_arcs(name: &str) -> bool {
     })
 }
 
-/// Whether a group name contains "arc" as a whole word, matching the TS `\barc\b` fallback.
+/// Whether a group name contains "arc" as a whole word, matching the old app `\barc\b` fallback.
 fn has_arc_word(name: &str) -> bool {
     let bytes = name.as_bytes();
     let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';

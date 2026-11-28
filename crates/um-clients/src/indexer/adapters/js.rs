@@ -1,4 +1,4 @@
-//! JavaScript built-ins the TS adapters rely on, reproduced exactly.
+//! JavaScript built-ins the old app's adapters rely on, reproduced exactly.
 //!
 //! Each of these shows up in a URL or a field of every result, so "close enough" is not close
 //! enough: a differently-encoded query string is a different search, and a differently-formatted
@@ -49,7 +49,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 /// `new Date(seconds * 1000).toUTCString()` — for example `Thu, 20 Aug 2026 14:00:00 GMT`.
 ///
-/// The TS adapters build every `publishDate` this way from a Unix timestamp, so the string shape
+/// The old app adapters build every `publishDate` this way from a Unix timestamp, so the string shape
 /// including the two-digit day padding and the trailing `GMT` is part of the wire contract.
 pub fn to_utc_string(unix_seconds: i64) -> String {
     let days = unix_seconds.div_euclid(86_400);

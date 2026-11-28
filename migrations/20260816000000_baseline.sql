@@ -1,9 +1,9 @@
 -- Baseline schema for unified-media.
 --
 -- This is the schema that exists in production today, taken verbatim from the live
--- database (`sqlite3 unified.db '.schema'`) and cross-checked against the TypeScript
+-- database (`sqlite3 unified.db '.schema'`) and cross-checked against the old app
 -- migration runner at app/src/lib/db/migrations.ts. Nothing here is a redesign: the
--- conversion keeps one database and one schema, and the TS app stays the writer until
+-- conversion keeps one database and one schema, and the old app stays the writer until
 -- each phase cuts over.
 --
 -- Two deliberate edits to the dumped DDL:
@@ -12,7 +12,7 @@
 --   * the internal sqlite_sequence table is omitted; SQLite creates it on demand for
 --     AUTOINCREMENT tables.
 -- Column order, types, defaults, CHECK constraints and comments are otherwise exactly
--- what the live database reports, including the artefacts of the TS runner's
+-- what the live database reports, including the artefacts of the old app runner's
 -- table-rebuild migrations (the quoted "monitored_items" name, ALTER-appended columns
 -- landing after a trailing comment on watch_parties.last_paused).
 --

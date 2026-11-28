@@ -50,7 +50,7 @@ pub enum TranscodeTier {
 }
 
 impl TranscodeTier {
-    /// The wire name, matching the TypeScript `TranscodeTier` union so a mid-migration client
+    /// The wire name, matching the old app `TranscodeTier` union so a mid-migration client
     /// reading either side sees the same string.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -246,7 +246,7 @@ pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String>
     args
 }
 
-/// Render a seek position the way `String(n)` does in the TypeScript, so a whole number of seconds
+/// Render a seek position the way `String(n)` does in the old app, so a whole number of seconds
 /// is `12` rather than `12.0` and the two sides produce byte-identical command lines.
 fn format_seek(seconds: f64) -> String {
     if seconds.fract() == 0.0 && seconds.abs() < 1e15 {
@@ -273,7 +273,7 @@ pub fn segment_path(root: &Path, media_id: &str, audio_idx: usize, seg_name: &st
 mod tests {
     use super::*;
 
-    /// Every codec combination the TypeScript currently handles, as a table.
+    /// Every codec combination the old app currently handles, as a table.
     ///
     /// The video column is what decides between copying and re-encoding, so it carries the codecs
     /// that actually turn up in a library — h264 under both of its ffprobe spellings, plus the

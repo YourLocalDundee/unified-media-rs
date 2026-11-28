@@ -36,8 +36,8 @@ dubious ownership. Over the **LAN address `10.10.10.10`, `joe` connects directly
 the whole problem; prefer it when it is reachable.
 
 ```
-/home/joe/unified-media-rs     this repo
-/home/joe/unified-media        the TypeScript reference, v0.11.2, running in Docker
+/home/joe/unified-media     this repo
+/home/joe/unified-media-legacy        the old app reference, v0.11.2, running in Docker
 ```
 
 **The reference repo is read-only.** `PLAN.md` is explicit that a conversion into a separate repo
@@ -57,9 +57,9 @@ There is no cargo, rustc, node or npm on the host — everything is in a contain
 
 ```bash
 # Normal case.
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs test --offline --workspace
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs clippy --offline --all-targets --all-features -- -D warnings
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs fmt --all
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media test --offline --workspace
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media clippy --offline --all-targets --all-features -- -D warnings
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media fmt --all
 ```
 
 CI also runs rustdoc with warnings denied, and `cargo.sh` cannot pass `RUSTDOCFLAGS`, so that one
@@ -69,7 +69,7 @@ rustdoc stops at the first failing crate and looks like one error.
 
 ```bash
 docker run --rm --user "$(id -u joe):$(id -g joe)" -e CARGO_HOME=/cargo -e RUSTDOCFLAGS="-D warnings" \
-  -v /home/joe/rs-wt/.cargo-home:/cargo -v /home/joe/unified-media-rs:/w -w /w um-rust:1 \
+  -v /home/joe/unified-media-work/.cargo-home:/cargo -v /home/joe/unified-media:/w -w /w unified-media-build:1 \
   cargo doc --offline --workspace --no-deps --keep-going
 ```
 
@@ -87,17 +87,17 @@ docker run --rm --user "$(id -u joe):$(id -g joe)" \
   -e CARGO_HOME=/cargo \
   -e DATABASE_URL=sqlite:///w/target/dev.db \
   -e SQLX_OFFLINE_DIR=/w/.sqlx \
-  -v /home/joe/rs-wt/.cargo-home:/cargo \
-  -v /home/joe/unified-media-rs:/w -w /w um-rust:1 \
+  -v /home/joe/unified-media-work/.cargo-home:/cargo \
+  -v /home/joe/unified-media:/w -w /w unified-media-build:1 \
   cargo test --offline --workspace
 ```
 
 `target/dev.db` is the scratch database the macros check against. **There is no `sqlite3` binary
-on the host**, so build it with `/home/joe/rs-wt/mkdevdb.py`, which applies every migration in
+on the host**, so build it with `/home/joe/unified-media-work/mkdevdb.py`, which applies every migration in
 order:
 
 ```bash
-python3 /home/joe/rs-wt/mkdevdb.py /home/joe/unified-media-rs   # 5 migrations, 36 tables
+python3 /home/joe/unified-media-work/mkdevdb.py /home/joe/unified-media   # 5 migrations, 36 tables
 ```
 
 Commit the `.sqlx/*.json` files that appear. Stale ones are not pruned, so delete `.sqlx/` first
@@ -122,26 +122,26 @@ cannot. Expect the column list to be repeated — that is the existing conventio
 conflict, because the split was by file ownership rather than by feature:
 
 ```bash
-git worktree add -b lane/<area> /home/joe/rs-wt/<name> main
-python3 /home/joe/rs-wt/mkdevdb.py /home/joe/rs-wt/<name>    # each worktree needs its own
+git worktree add -b lane/<area> /home/joe/unified-media-work/<name> main
+python3 /home/joe/unified-media-work/mkdevdb.py /home/joe/unified-media-work/<name>    # each worktree needs its own
 ```
 
 Each worktree gets its own `target/`, so a cold build costs ~50s per lane; the cargo registry
-cache under `/home/joe/rs-wt/.cargo-home` is shared. Give each lane the files it owns and say
+cache under `/home/joe/unified-media-work/.cargo-home` is shared. Give each lane the files it owns and say
 plainly which files belong to someone else. `lane/account-watch` and `lane/qbit-party` are the two
-that have been merged; their worktrees are still on disk at `/home/joe/rs-wt/lane-a` and `lane-b`
+that have been merged; their worktrees are still on disk at `/home/joe/unified-media-work/lane-a` and `lane-b`
 and can be removed with `git worktree remove` whenever.
 
-### Pointing the contract harness at the running TypeScript app
+### Pointing the contract harness at the running old app
 
 Two non-obvious things, both of which cost time to rediscover:
 
 ```bash
-/home/joe/rs-wt/cargo.sh /home/joe/unified-media-rs build --offline -p um-contract --bin um-contract
+/home/joe/unified-media-work/cargo.sh /home/joe/unified-media build --offline -p um-contract --bin um-contract
 
 docker run --rm --user "$(id -u joe):$(id -g joe)" \
   --network unified-media_default \
-  -v /home/joe/unified-media-rs:/w -w /w um-rust:1 \
+  -v /home/joe/unified-media:/w -w /w unified-media-build:1 \
   ./target/debug/um-contract run \
     --manifest tools/um-contract/manifests/unified-media.toml \
     --base-url http://unified-frontend:3001/unified
@@ -158,7 +158,7 @@ and `UMC_ADMIN_USERNAME` / `UMC_ADMIN_PASSWORD` to run the rest.
 ### Measuring the reference directly
 
 The app is running, and `curl` settles a question in seconds. Do that rather than reasoning about
-what the TypeScript probably does — it has now caught more wrong claims than any other technique,
+what the old app probably does — it has now caught more wrong claims than any other technique,
 including several this repo had written down as settled fact.
 
 ```bash
@@ -260,7 +260,7 @@ Settled. Reopen deliberately if at all.
    structs, and serde rejects what JavaScript carries forward. All three are refusals on both
    sides and none writes a row:
 
-   | body | reference | rust |
+   | body | reference | new |
    | --- | --- | --- |
    | `/api/party` `{"mediaId": 5}` | 400 Media item not found | 400 mediaId is required |
    | `/api/party/join` `{"joinCode": 5}` | 404 Party not found | 400 joinCode or partyId is required |
@@ -372,7 +372,7 @@ Settled. Reopen deliberately if at all.
   exists; wiring them up is not scheduled anywhere in the plan and probably should be.
 * `contracts/openapi.yaml` describes the *reference's* auth model. As `um-api` implements each
   group, the 401/403 departure means the contract's `AuthRedirect` responses stop describing the
-  Rust side. Decide per group whether to record both or to tag and exclude.
+  new services. Decide per group whether to record both or to tag and exclude.
 * **Nothing machine-reads `contracts/openapi.yaml` yet.** `um-contract` runs off a hand-written
   TOML manifest and `manifest.rs` says the manifest is to be generated from the YAML later. Until
   that happens the contract can drift from the manifest silently — the YAML not parsing at all

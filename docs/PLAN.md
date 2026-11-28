@@ -1,15 +1,14 @@
-# unified-media-rs
+# unified-media
 
-A Rust implementation of unified-media. It is a clone of that app, rewritten — a separate repo that
+The unified-media app, rewritten — a separate repo that
 stands on its own, not a migration of the running one.
 
-**Nothing here has to go live.** The TypeScript app keeps running as it is, untouched. It is the
+**Nothing here has to go live.** The old app keeps running as it is, untouched. It is the
 reference for what the behaviour should be, not something this is queued to replace. There is no
 cutover, no shadow mode, no flip, no deleting the other side. If this repo reaches parity and never
 serves a single request, it has done what it was for.
 
-The reason is that the author wanted to write it in Rust. That is a sufficient reason and the plan
-does not pretend otherwise. What follows is an order of work, not a migration schedule.
+What follows is an order of work, not a migration schedule.
 
 ## Target stack
 
@@ -20,12 +19,12 @@ does not pretend otherwise. What follows is an order of work, not a migration sc
 
 ## Ground rules
 
-- **Behaviour is copied from the TypeScript, and where it is subtle it is captured first.** Two
+- **Behaviour is copied from the old app, and where it is subtle it is captured first.** Two
   corpora were recorded by running the real thing — 56,408 release-name parse/rank cases and 23
   live indexer search types — and they replay offline. When something in a parser looks arbitrary,
   capture before porting. It has already caught a size parser reading a hex hash as a size and a
   malformed `..GB` that had to stay malformed.
-- **Departures from the TypeScript are allowed and are written down.** This is a rewrite, so a bug
+- **Departures from the old app are allowed and are written down.** This is a rewrite, so a bug
   faithfully reproduced is a choice, not an obligation. Several are deliberate — see the "differs
   on purpose" list in each area's notes.
 - **Its own database.** `um-seed` builds one from a snapshot of the real database, so development
@@ -39,7 +38,7 @@ does not pretend otherwise. What follows is an order of work, not a migration sc
 
 ## Where it is
 
-Areas, in the order they were taken. Each is done when its behaviour matches the TypeScript's and
+Areas, in the order they were taken. Each is done when its behaviour matches the old app's and
 the tests say so.
 
 ### 1. Indexer (`um-indexer`) — done
@@ -167,7 +166,7 @@ fine while nothing outside the compose network reaches it, and is the thing to f
 does.
 
 **Reference behavior changed 2026-08-25 — build toward this, not the old forced-login model.**
-The TypeScript app used to gate every route on a session and bounce a cookie-less request to a
+The old app used to gate every route on a session and bounce a cookie-less request to a
 `/login` page. As of `unified-media` commit `59a9c64` it doesn't: browsing and streaming
 (library, search, watch, play, and their backing routes) are public with no session at all, and
 sign-in moved from a page to an inline widget in the header corner — there's no `/login` route to
@@ -204,17 +203,17 @@ Two places, both already flagged by the work so far:
 - **Ranking parity** was the first, and the corpus is why it is behind us rather than ahead.
 - **Android TV**, for the reasons above.
 
-## Where it deliberately differs from the TypeScript
+## Where it deliberately differs from the old app
 
 This is a rewrite, so faithfully reproducing a bad decision is a choice rather than an obligation.
 The departures so far, each with its reason:
 
-* **A refused request says so.** The TypeScript redirects `307` to `/` for both "not signed
+* **A refused request says so.** The old app redirects `307` to `/` for both "not signed
   in" and "not allowed here", so a caller doing `fetch()` and checking `res.ok` reads a refusal
   as a success — it gets whatever `/` renders, usually a 200 with an HTML body. `um-api` answers
   `401` and `403` as JSON. The property worth keeping from the original is kept: a non-admin and
   an admin on the wrong network get the identical `403`, so route existence still does not leak.
-* **The 90-day session ceiling actually fires.** The TypeScript measures it from `created_at` and
+* **The 90-day session ceiling actually fires.** The old app measures it from `created_at` and
   then rewrites `created_at` every time it rotates an id, which is every 24 hours of use — so on
   any session in continuous use the ceiling is never more than a day away from now, and the
   branch is unreachable. Its own comments assert both that the ceiling holds "regardless of
@@ -223,22 +222,22 @@ The departures so far, each with its reason:
   `rotated_at` (an additive migration), so the ceiling is measured from the real beginning.
 * **`/search` ranks by quality, not seeder count.** Seeder order answers "what will download
   fastest", which is not the question a search is asking — a heavily-seeded 480p CAM outranking a
-  lightly-seeded 2160p remux is the TypeScript's actual behaviour. `rank=seeders` is still there
+  lightly-seeded 2160p remux is the old app's actual behaviour. `rank=seeders` is still there
   for a caller that wants it. `collapse=title` stays opt-in for its own reason: it *drops* results,
   deciding two rows are the same release by comparing parsed names rather than proving it from an
   infohash.
 * **The search envelope says what the search did** — which ranking was applied, how many indexers
-  answered, how many failed, how long it took. The TypeScript returned results and a count and
+  answered, how many failed, how long it took. The old app returned results and a count and
   threw the rest away, so a search of 24 indexers where 20 were in backoff looked exactly like one
   where all 24 answered.
-* **A transcode cannot outlive the session that started it.** The TypeScript registers the ffmpeg
+* **A transcode cannot outlive the session that started it.** The old app registers the ffmpeg
   process and never kills it, so one started for a player that closed a second later keeps encoding
   to the end of the file. The cost is a half-built segment cache where the runaway left a complete
   one.
 * **A request for an audio track a file does not have redirects** to the canonical `aN` URL, rather
   than serving a manifest transcoded under one index while segment requests use another — which
   meant a playlist followed by a permanent 503 on every segment in it.
-* **A malformed pagination parameter does not produce a 500.** The TypeScript clamps
+* **A malformed pagination parameter does not produce a 500.** The old app clamps
   `/api/media/items?limit=` into range but never rounds, so `?limit=1.5` reaches SQLite as a float
   and better-sqlite3 throws — a 500 on precisely the input the clamp was added to prevent, since
   its own comment says the clamp exists so bad parameters "can't reach LIMIT and 500". Here the
@@ -257,14 +256,14 @@ The departures so far, each with its reason:
   service's own version instead. Reporting a plausible Node version would be a lie a reader might
   act on, and dropping the field would break the page that renders it.
 * **The admin user roster does not serve password hashes.** `GET /api/admin/users` selects `u.*`
-  in the TypeScript, so every account's bcrypt hash is in the JSON behind the admin user list.
+  in the old app, so every account's bcrypt hash is in the JSON behind the admin user list.
   Nothing renders it, `contracts/openapi.yaml` does not name it among `AdminUserSummary`'s
   properties, and an admin page is still a page — it reaches devtools, proxy logs, screenshots and
   anything that caches a response. The projection here names its columns and leaves that one out.
   `GET /api/admin/users/{id}/monitoring` needed no change: the reference already names its columns
   there.
 * **Claiming a transcode is one locked operation**, and **subtitle extraction dedupes per track
-  rather than per concurrency slot.** Both are races the TypeScript has, and both are the normal
+  rather than per concurrency slot.** Both are races the old app has, and both are the normal
   case rather than a rare one: a player asks for the manifest and the first segment together, and
   attaches every subtitle track at once.
 
@@ -306,18 +305,18 @@ reader does not mistake them for gaps. The third was found in party play:
   render a broken page where it currently renders an empty one.
 
 None of this weakens parity testing. The corpora compare parsed and scored output, and
-`um-contract` compares the parts of a response that are the contract — not the fields the Rust
+`um-contract` compares the parts of a response that are the contract — not the fields the new
 service adds.
 
 ## What this is not
 
 It is not a strangler-fig migration, and earlier drafts of this document said it was. Everything
-that framing produced — cutover runbooks, shadow-mode seams, per-phase flips, "delete the TS layer"
+that framing produced — cutover runbooks, shadow-mode seams, per-phase flips, "delete the old app layer"
 exit criteria — was scaffolding for a deployment that is not happening. What survived it is the
 part that was always worth having: captured corpora, a contract spec that describes the real API,
 and services that build and run.
 
-**It also produced edits to the TypeScript repo, and those were a mistake.** A `UM_INDEXER_MODE`
+**It also produced edits to the old app repo, and those were a mistake.** A `UM_INDEXER_MODE`
 shadow seam and a `UM_AUTOMATION_MODE` kill switch were added to the running app so it could hand
 work over to these services. Both are gone, along with this repo's plan document that was living
 over there. **A conversion into a separate repo needs nothing from the original but source to

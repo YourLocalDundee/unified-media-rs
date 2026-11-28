@@ -8,14 +8,14 @@ use crate::error::{DbError, Result};
 
 /// Environment variable holding a full `sqlite://` URL. Takes precedence over [`DB_PATH_ENV`].
 pub const DATABASE_URL_ENV: &str = "DATABASE_URL";
-/// Environment variable holding a bare filesystem path, which is what the TS app uses.
+/// Environment variable holding a bare filesystem path, which is what the old app uses.
 pub const DB_PATH_ENV: &str = "DB_PATH";
-/// Same fallback the TS app applies when `DB_PATH` is unset.
+/// Same fallback the old app applies when `DB_PATH` is unset.
 pub const DEFAULT_DB_PATH: &str = "./unified.db";
 
 /// How um-db opens the database.
 ///
-/// The pragma defaults mirror `app/src/lib/db/index.ts` exactly, because the Rust services share
+/// The pragma defaults mirror `app/src/lib/db/index.ts` exactly, because the services share
 /// one file with the still-running TS app during every phase of the conversion. In particular the
 /// database is already in WAL mode; a connection that set `journal_mode = DELETE` would flip the
 /// mode for every other process on the file.
@@ -31,7 +31,7 @@ pub struct DbConfig {
     pub busy_timeout: Duration,
     pub create_if_missing: bool,
     pub read_only: bool,
-    /// SQLite leaves foreign keys off per connection; the TS app turns them on and so do we.
+    /// SQLite leaves foreign keys off per connection; the old app turns them on and so do we.
     pub foreign_keys: bool,
     /// Page cache in KiB, passed through as a negative `cache_size`.
     pub cache_size_kib: u32,

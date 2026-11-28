@@ -4,7 +4,7 @@
 //! a choice this port gets to make: an existing account's hash has to verify, so the algorithm and
 //! the cost come from the data rather than from preference.
 //!
-//! The policy is ported from the TypeScript `validatePassword()` and returns *every* rule a
+//! The policy is ported from the old app `validatePassword()` and returns *every* rule a
 //! candidate breaks rather than the first, because the registration form lists them all at once.
 
 use bcrypt::{hash, verify};
@@ -15,10 +15,10 @@ use rand::Rng;
 /// this app's hashes.
 pub const BCRYPT_COST: u32 = 12;
 
-/// The characters the policy counts as special, from the TypeScript's `SPECIAL_CHARS`.
+/// The characters the policy counts as special, from the old app's `SPECIAL_CHARS`.
 const SPECIAL_CHARS: &str = "!@#$%^&*()-_=+[]{}|;:,.<>?/~`'\"\\";
 
-/// Passwords rejected by name. The TypeScript keeps this as a `Set` of 49 entries; it is compared
+/// Passwords rejected by name. The old app keeps this as a `Set` of 49 entries; it is compared
 /// against the lowercased candidate, so every entry here is already lowercase.
 const COMMON_PASSWORDS: &[&str] = &[
     "123456",
@@ -73,14 +73,14 @@ const COMMON_PASSWORDS: &[&str] = &[
     "qwertyuiop",
 ];
 
-/// Every policy rule a candidate password breaks, in the order the TypeScript reports them.
+/// Every policy rule a candidate password breaks, in the order the old app reports them.
 ///
 /// Empty means it passes. The messages are the reference's verbatim, because they are what the
 /// registration and change-password forms render.
 pub fn validate(password: &str, username: &str) -> Vec<String> {
     let mut errors = Vec::new();
 
-    // Counted in characters rather than bytes: the TypeScript measures UTF-16 code units, and for
+    // Counted in characters rather than bytes: the old app measures UTF-16 code units, and for
     // anything outside the BMP the two disagree. Characters is the closer of the two and is the
     // one a user would count.
     let length = password.chars().count();

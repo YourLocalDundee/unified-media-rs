@@ -40,7 +40,7 @@ pub struct SearchedCandidates {
 
 /// One candidate in the shape `grab_results.candidates` holds and the admin picker reads back.
 ///
-/// The TS writes the whole indexer result inside each entry, so the picker can offer a release the
+/// The old app writes the whole indexer result inside each entry, so the picker can offer a release the
 /// automation declined without searching again. That shape is the contract here.
 #[derive(Debug, Serialize)]
 struct RecordedCandidate<'a> {

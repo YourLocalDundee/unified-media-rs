@@ -4,7 +4,7 @@
 //! evaluates the profile's custom formats against it, and returns the tier plus the summed format
 //! score.
 //!
-//! The TS version reads `quality_tiers` and `quality_profile_formats` itself. Here both arrive as
+//! The old app version reads `quality_tiers` and `quality_profile_formats` itself. Here both arrive as
 //! arguments: the caller loads them once per search instead of once per candidate, and this module
 //! stays a pure function of its inputs.
 
@@ -164,14 +164,14 @@ fn size_matches(value: &str, size_bytes: Option<u64>) -> bool {
         return false;
     };
     let (lo_raw, hi_raw) = (lo_raw.trim_end(), hi_raw.trim_start());
-    // The TS pattern is /^(\d*\.?\d*)\s*-\s*(\d*\.?\d*)$/ — digits with at most one dot, and a
+    // The old app pattern is /^(\d*\.?\d*)\s*-\s*(\d*\.?\d*)$/ — digits with at most one dot, and a
     // single hyphen. Reject anything else rather than guessing.
     let numeric =
         |s: &str| s.chars().all(|c| c.is_ascii_digit() || c == '.') && s.matches('.').count() <= 1;
     if !numeric(lo_raw) || !numeric(hi_raw) {
         return false;
     }
-    // An endpoint of "." parses to NaN in the TS, and every comparison against NaN is false, so
+    // An endpoint of "." parses to NaN in the old app, and every comparison against NaN is false, so
     // the format simply does not match — the same answer a parse failure gives here.
     let lo = if lo_raw.is_empty() {
         0.0
@@ -223,7 +223,7 @@ fn spec_matches(
                 Some(pattern) => pattern.is_match(raw_title),
                 // An unknown key falls back to a word-boundary match of the value itself, so a new
                 // tag works before it is added to FLAG_PATTERNS. The value is interpolated into
-                // the pattern unescaped, exactly as the TS does it — `DDP5.1` therefore matches
+                // the pattern unescaped, exactly as the old app does it — `DDP5.1` therefore matches
                 // `DDP5x1` too.
                 None => user_regex_i(&format!("\\b{}\\b", spec.value))
                     .is_some_and(|re| re.is_match(raw_title)),

@@ -1,15 +1,15 @@
 //! The background job runner.
 //!
-//! Ported from the TS `initScheduler`, which registers eight cron jobs for the pipeline. What is
+//! Ported from the old app `initScheduler`, which registers eight cron jobs for the pipeline. What is
 //! here is the machinery around them — scheduling, failure isolation, overlap handling and run
 //! recording. The job bodies live with the service that owns them.
 //!
 //! Three things it does that the node-cron version could not:
 //!
 //! * **A failing job never takes another one with it.** Each runs in its own task and its own
-//!   error path, which the TS approximates with a `safeCron` wrapper.
+//!   error path, which the old app approximates with a `safeCron` wrapper.
 //! * **A slow tick does not stack.** node-cron fires regardless of whether the last run finished,
-//!   so a grab loop that outruns its five-minute interval overlaps itself; the TS relies on a
+//!   so a grab loop that outruns its five-minute interval overlaps itself; the old app relies on a
 //!   database claim to survive that. Here a tick that arrives while the previous one is still
 //!   running is skipped and counted, which is visible in the metrics rather than implicit.
 //! * **Every run is recorded.** Name, when it started, how long it took, and what happened, in the

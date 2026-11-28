@@ -16,7 +16,7 @@
 /// Audio codecs a browser can decode from the source container during direct play.
 pub const DIRECT_PLAY_SAFE_AUDIO: [&str; 5] = ["aac", "mp3", "opus", "flac", "vorbis"];
 
-/// One stream as ffprobe reported it. Mirrors the TS `ProbeStream`.
+/// One stream as ffprobe reported it. Mirrors the old app `ProbeStream`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProbeStream {
     /// Absolute stream index within the file.
@@ -126,7 +126,7 @@ const ISO_639_TO_1: [(&str, &str); 31] = [
 
 /// Normalise a language tag to its ISO 639-1 form where it is known.
 ///
-/// An unknown tag falls back to its first two characters, which is what the TypeScript does and is
+/// An unknown tag falls back to its first two characters, which is what the old app does and is
 /// right often enough to be worth keeping: an unlisted three-letter code usually shares its first
 /// two with the two-letter one. Taking characters rather than bytes so a tag that is not ASCII
 /// cannot split a character in half.

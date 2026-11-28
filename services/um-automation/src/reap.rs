@@ -19,7 +19,7 @@
 //! metadata branch additionally demands zero seeds *and* zero leechers. Everything the decision
 //! rests on is an argument, so the conservatism is testable without a download client.
 //!
-//! Where the TS resolves its download client inside the job and bails when the configured one is
+//! Where the old app resolves its download client inside the job and bails when the configured one is
 //! unimplemented, here the client arrives as an argument and that branch does not exist.
 
 use std::collections::HashMap;

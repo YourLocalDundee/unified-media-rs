@@ -65,10 +65,10 @@ pub struct SearchParams {
 
 /// One release returned by an indexer.
 ///
-/// The serialised shape is exactly the TS `TorznabResult` (camelCase, `imdbId` omitted when
-/// absent) so a comparison against the TS implementation is like for like.
+/// The serialised shape is exactly the old app `TorznabResult` (camelCase, `imdbId` omitted when
+/// absent) so a comparison against the old app's implementation is like for like.
 /// `guid` and `indexer_id` are carried for dedup and metrics and are deliberately not serialised —
-/// the TS type has no such fields and the wire shape is what the corpus was captured against.
+/// the old app type has no such fields and the wire shape is what the corpus was captured against.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
@@ -83,7 +83,7 @@ pub struct SearchResult {
     pub seeders: u32,
     pub leechers: u32,
     pub indexer_name: String,
-    /// Raw RFC-822 string straight from `<pubDate>`, unparsed — same as the TS side.
+    /// Raw RFC-822 string straight from `<pubDate>`, unparsed — same as the old app.
     pub publish_date: String,
     pub categories: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,7 +112,7 @@ pub struct SubCategory {
     pub name: String,
 }
 
-/// Result of a health probe, mirroring the TS `IndexerHealth`.
+/// Result of a health probe, mirroring the old app `IndexerHealth`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexerHealth {

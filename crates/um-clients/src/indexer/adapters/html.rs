@@ -1,6 +1,6 @@
 //! The cheerio idioms the HTML-scraping adapters use, on top of `scraper`.
 //!
-//! The TS side reaches for a small, repeated vocabulary — `find(sel).text()`, `find(sel).attr()`,
+//! The old app reaches for a small, repeated vocabulary — `find(sel).text()`, `find(sel).attr()`,
 //! `find('td').eq(n)`, `.first()`, `.last()` — and the differences from `scraper`'s API are exactly
 //! the kind that silently change a scrape. In particular cheerio's `.text()` concatenates **every**
 //! match's text, not the first one's, which matters wherever a row has more than one of something.
@@ -70,7 +70,7 @@ pub fn parse_size_binary(raw: &str) -> u64 {
             unit_start += 1;
         }
         let rest = &raw[unit_start..];
-        // No bare "B": the TS pattern is `[KMGT]i?B`, which cannot match one. Accepting it here
+        // No bare "B": the old app's pattern is `[KMGT]i?B`, which cannot match one. Accepting it here
         // made the `b` of a hex info hash in a description look like a zero-byte size, and the
         // real size later in the same text was never reached.
         let unit = ["KiB", "MiB", "GiB", "TiB", "KB", "MB", "GB", "TB"]
@@ -85,7 +85,7 @@ pub fn parse_size_binary(raw: &str) -> u64 {
         let Some(unit) = unit else { continue };
         // A unit *did* follow, so this is the first match — and the first match is the only one the
         // TS regex considers. A number it cannot parse becomes NaN there and the function returns
-        // 0, so scanning on for a later, better-formed size would invent a size the TS never
+        // 0, so scanning on for a later, better-formed size would invent a size the old app never
         // reported. Tokyo Toshokan really does emit runs like "..GB".
         let Ok(value) = number.parse::<f64>() else {
             return 0;

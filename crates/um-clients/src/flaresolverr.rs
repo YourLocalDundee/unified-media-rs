@@ -6,7 +6,7 @@
 //! rather than merely run slower. So every call is serialised through one lock, independently of
 //! the search fan-out's concurrency limit.
 //!
-//! No client in this crate calls it yet. On the TS side FlareSolverr is only reached from the
+//! No client in this crate calls it yet. On the old app FlareSolverr is only reached from the
 //! native adapters for `dmhy` and `uindex` (the only two of eight Cloudflare-gated candidates that
 //! ever solved), and those adapters are not ported — see `um-clients::indexer::registry`. The
 //! Torznab client never uses it.
@@ -18,10 +18,10 @@ use tokio::sync::Mutex;
 
 use crate::indexer::error::{IndexerError, Result};
 
-/// Same default as the TS side; the compose stack resolves `flaresolverr` on the internal network.
+/// Same default as the old app; the compose stack resolves `flaresolverr` on the internal network.
 pub const DEFAULT_FLARESOLVERR_URL: &str = "http://flaresolverr:8191";
 
-/// Matches the TS default of 60 s for `maxTimeout`.
+/// Matches the old app default of 60 s for `maxTimeout`.
 pub const DEFAULT_SOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
@@ -63,7 +63,7 @@ pub struct FlareSolverrClient {
     base_url: String,
     http: reqwest::Client,
     /// One solve at a time, process-wide. `tokio::sync::Mutex` is FIFO, so queued callers keep
-    /// their arrival order like the TS promise chain did.
+    /// their arrival order like the old app promise chain did.
     lock: Mutex<()>,
 }
 

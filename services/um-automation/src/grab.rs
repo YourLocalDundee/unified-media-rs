@@ -31,7 +31,7 @@ use um_jobs::sanitize;
 /// a process that died mid-grab.
 const STALE_CLAIM_MS: i64 = 15 * 60 * 1000;
 
-/// How many wanted items one tick will look at. The TS has no limit; this bounds a single tick so a
+/// How many wanted items one tick will look at. The old app has no limit; this bounds a single tick so a
 /// backlog of hundreds cannot outrun the five-minute interval and stack ticks against the
 /// indexers.
 const MAX_ITEMS_PER_TICK: i64 = 200;

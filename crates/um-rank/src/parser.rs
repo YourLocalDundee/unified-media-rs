@@ -116,7 +116,7 @@ static DUB_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         re("(?i-u:\\bDub(?:bed)?\\b)"),
         re("(?i-u:\\bDual[ ._-]?Audio\\b)"),
         re("(?i-u:\\bMulti[ ._-]?Audio\\b)"),
-        // Case-sensitive in the TS — only bare uppercase MULTI counts as a dub tag.
+        // Case-sensitive in the old app — only bare uppercase MULTI counts as a dub tag.
         re("(?-u:\\bMULTI\\b)"),
     ]
 });
@@ -161,7 +161,7 @@ static RE_SEPARATORS: LazyLock<Regex> = LazyLock::new(|| re("[._]+"));
 
 /// A21-04: bound regex cost on crafted indexer releases by parsing at most 512 characters.
 ///
-/// The TS slices UTF-16 code units. This cuts at the same count, on a character boundary, so the
+/// The old app slices UTF-16 code units. This cuts at the same count, on a character boundary, so the
 /// two agree on every input that is not truncated mid-astral-character (a lone surrogate, which
 /// Rust cannot represent anyway).
 fn cap_length(name: &str) -> &str {
