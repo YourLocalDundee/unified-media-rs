@@ -1,0 +1,257 @@
+//! The reference's small shared pieces: badge and button styles, the spinner, the modal, and the
+//! formatting helpers its pages repeat.
+
+use leptos::prelude::*;
+
+/// `Badge` variants, as class strings.
+pub fn badge(variant: &str) -> String {
+    let colours = match variant {
+        "success" => "bg-green-500/20 text-green-400 border-green-500/30",
+        "warning" => "bg-yellow-500/20 text-yellow-400 border-yellow-500/30",
+        "error" => "bg-red-500/20 text-red-400 border-red-500/30",
+        "info" => "bg-blue-500/20 text-blue-400 border-blue-500/30",
+        "outline" => "border-border text-foreground",
+        _ => "bg-primary/20 text-primary border-primary/30",
+    };
+    format!(
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {colours}"
+    )
+}
+
+/// `buttonVariants({ variant, size })`.
+pub fn button(variant: &str, size: &str) -> String {
+    let colours = match variant {
+        "secondary" => "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+        "ghost" => "hover:bg-accent hover:text-accent-foreground",
+        "outline" => {
+            "border border-border bg-background hover:bg-accent hover:text-accent-foreground"
+        }
+        "destructive" => "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        "link" => "text-primary underline-offset-4 hover:underline",
+        _ => "bg-primary text-primary-foreground hover:bg-primary/90",
+    };
+    let size = match size {
+        "sm" => "h-8 px-3 text-xs rounded-md",
+        "lg" => "h-11 px-8 text-base rounded-md",
+        "icon" => "h-10 w-10 rounded-md",
+        _ => "h-10 px-4 py-2 text-sm rounded-md",
+    };
+    format!(
+        "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors \
+         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring \
+         disabled:pointer-events-none disabled:opacity-50 {colours} {size}"
+    )
+}
+
+/// The input style the reference's forms share.
+pub const INPUT: &str =
+    "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground \
+     placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary";
+
+/// The card style the reference's pages share.
+pub const CARD: &str = "rounded-xl border border-border bg-card p-5";
+
+#[component]
+pub fn Spinner(
+    #[prop(optional)] size: &'static str,
+    #[prop(optional)] class: &'static str,
+) -> impl IntoView {
+    let size = match size {
+        "sm" => "h-4 w-4",
+        "lg" => "h-10 w-10",
+        _ => "h-6 w-6",
+    };
+    view! {
+        <div
+            class=format!("animate-spin rounded-full border-2 border-current border-t-transparent {size} {class}")
+            role="status"
+            aria-label="Loading"
+        ></div>
+    }
+}
+
+/// The centred spinner a page shows while its data loads.
+#[component]
+pub fn Loading() -> impl IntoView {
+    view! {
+        <div class="flex items-center justify-center py-20 text-muted-foreground">
+            <Spinner size="lg" />
+        </div>
+    }
+}
+
+/// A red notice, the reference's inline error box.
+#[component]
+pub fn ErrorNote(#[prop(into)] message: String) -> impl IntoView {
+    view! {
+        <p class="rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-400">{message}</p>
+    }
+}
+
+/// A modal over the page. Clicking the backdrop or the close button calls `on_close`.
+#[component]
+pub fn Modal(
+    #[prop(into)] open: Signal<bool>,
+    on_close: Callback<()>,
+    #[prop(optional, into)] title: String,
+    #[prop(optional)] class: &'static str,
+    children: ChildrenFn,
+) -> impl IntoView {
+    let children = StoredValue::new(children);
+    let title = StoredValue::new(title);
+    view! {
+        <Show when=move || open.get()>
+            <div
+                class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+                on:click=move |_| on_close.run(())
+            >
+                <div
+                    class=format!("w-full max-w-md rounded-xl border border-border bg-card text-foreground shadow-2xl {class}")
+                    on:click=|ev| ev.stop_propagation()
+                    role="dialog"
+                    aria-modal="true"
+                >
+                    <div class="flex items-center justify-between border-b border-border px-6 py-4">
+                        <h2 class="text-lg font-semibold">{title.get_value()}</h2>
+                        <button
+                            on:click=move |_| on_close.run(())
+                            aria-label="Close"
+                            class="ml-auto rounded p-1 hover:bg-accent"
+                        >
+                            {crate::icons::x("h-4 w-4")}
+                        </button>
+                    </div>
+                    <div class="max-h-[75vh] overflow-y-auto p-6">{children.with_value(|c| c())}</div>
+                </div>
+            </div>
+        </Show>
+    }
+}
+
+/// `1.4 GB`, the reference's `formatBytes`.
+pub fn bytes(n: f64) -> String {
+    if !n.is_finite() || n <= 0.0 {
+        return "0 B".to_owned();
+    }
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = n;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < units.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{value:.0} {}", units[unit])
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
+
+/// `1h 23m` from 100-ns ticks, the reference's `formatRuntime`.
+pub fn runtime(ticks: i64) -> String {
+    let minutes = ticks / 600_000_000;
+    let (h, m) = (minutes / 60, minutes % 60);
+    if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m")
+    }
+}
+
+/// `3:07` or `1:02:03` from seconds.
+pub fn clock(seconds: f64) -> String {
+    let total = seconds.max(0.0) as i64;
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// "5 minutes ago" from a millisecond timestamp, against `now_ms`.
+pub fn ago(then_ms: i64, now_ms: i64) -> String {
+    let secs = (now_ms - then_ms).max(0) / 1000;
+    let (n, unit) = match secs {
+        0..60 => return "just now".to_owned(),
+        60..3600 => (secs / 60, "minute"),
+        3600..86_400 => (secs / 3600, "hour"),
+        86_400..2_592_000 => (secs / 86_400, "day"),
+        2_592_000..31_536_000 => (secs / 2_592_000, "month"),
+        _ => (secs / 31_536_000, "year"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+/// A date as `Nov 28, 2026` from a millisecond timestamp (UTC).
+pub fn date(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    // Civil-from-days (Howard Hinnant), so no date crate is needed in the wasm build.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][(m - 1) as usize];
+    format!("{month} {d}, {y}")
+}
+
+/// Now, in milliseconds. On the server, the system clock; in the browser, `Date.now()`.
+pub fn now_ms() -> i64 {
+    #[cfg(feature = "hydrate")]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(not(feature = "hydrate"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
+
+/// A TMDB image URL at a size (`w342`, `w780`, `original`), or `None` for no path.
+pub fn tmdb_image(path: Option<&str>, size: &str) -> Option<String> {
+    let path = path.filter(|p| !p.is_empty())?;
+    if path.starts_with("http") {
+        return Some(path.to_owned());
+    }
+    Some(format!("https://image.tmdb.org/t/p/{size}{path}"))
+}
+
+/// Percent-encode a query value.
+pub fn enc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatting_matches_the_reference() {
+        assert_eq!(bytes(1536.0), "1.5 KB");
+        assert_eq!(bytes(0.0), "0 B");
+        assert_eq!(runtime(83 * 600_000_000), "1h 23m");
+        assert_eq!(clock(3723.0), "1:02:03");
+        assert_eq!(date(1_795_824_000_000), "Nov 28, 2026");
+        assert_eq!(ago(0, 7_200_000), "2 hours ago");
+        assert_eq!(enc("a b&c"), "a%20b%26c");
+    }
+}

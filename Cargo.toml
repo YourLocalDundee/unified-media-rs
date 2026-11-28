@@ -72,3 +72,28 @@ um-automation = { path = "services/um-automation" }
 [profile.release]
 lto = true
 codegen-units = 1
+
+# cargo-leptos: builds frontend/um-web twice (server binary with `ssr`, browser wasm with
+# `hydrate`) and Tailwind from its stylesheet.
+[[workspace.metadata.leptos]]
+name = "um-web"
+bin-package = "um-web"
+lib-package = "um-web"
+site-root = "target/site"
+site-pkg-dir = "pkg"
+tailwind-input-file = "frontend/um-web/style/main.css"
+assets-dir = "frontend/um-web/public"
+site-addr = "0.0.0.0:3000"
+reload-port = 3001
+bin-features = ["ssr"]
+lib-features = ["hydrate"]
+bin-default-features = false
+lib-default-features = false
+lib-profile-release = "wasm-release"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

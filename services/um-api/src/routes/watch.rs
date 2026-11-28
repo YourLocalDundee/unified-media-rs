@@ -247,10 +247,40 @@ async fn resume(
 
     let limit = clamp_or(js_number(query.limit.as_deref().unwrap_or("12")), 0, 50, 12);
 
-    match um_db::queries::watch::resume_items(&state.pool, &session.user_id, limit).await {
-        Ok(items) => Json(items).into_response(),
-        Err(err) => server_error("reading the resume list", err),
+    let items =
+        match um_db::queries::watch::resume_items(&state.pool, &session.user_id, limit).await {
+            Ok(items) => items,
+            Err(err) => return server_error("reading the resume list", err),
+        };
+    // Each item as the reference's dashboard rendered it, which read these beside the row: how far
+    // in the caller is, and for an episode its show (the card's title and fallback poster). Added
+    // fields only, so a caller reading the bare rows is unaffected.
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let position =
+            um_db::queries::watch::position_ticks(&state.pool, &session.user_id, &item.id)
+                .await
+                .unwrap_or(0);
+        let series = match item.series_id.as_deref() {
+            Some(id) => um_db::queries::media::item_by_id(&state.pool, id)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        let mut row = serde_json::to_value(&item).unwrap_or(Value::Null);
+        if let Value::Object(map) = &mut row {
+            map.insert("positionTicks".into(), json!(position));
+            map.insert(
+                "series".into(),
+                series.map_or(Value::Null, |s| {
+                    json!({ "title": s.title, "poster_path": s.poster_path, "backdrop_path": s.backdrop_path })
+                }),
+            );
+        }
+        out.push(row);
     }
+    Json(out).into_response()
 }
 
 #[cfg(test)]

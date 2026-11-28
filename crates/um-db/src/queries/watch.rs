@@ -265,6 +265,18 @@ pub async fn members(pool: &SqlitePool, party_id: &str) -> Result<Vec<PartyMembe
     Ok(rows)
 }
 
+/// How far a user is into one item, in ticks; 0 when they have not started it.
+pub async fn position_ticks(pool: &SqlitePool, user_id: &str, media_id: &str) -> Result<i64> {
+    let position: Option<i64> = sqlx::query_scalar(
+        "SELECT position_ticks FROM media_watch_state WHERE user_id = ? AND media_id = ?",
+    )
+    .bind(user_id)
+    .bind(media_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(position.unwrap_or(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
