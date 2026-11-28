@@ -35,7 +35,12 @@ pub struct AppState {
     pub indexer: Option<IndexerService>,
     /// Background jobs somebody started and is watching. In-process and unpersisted, which is
     /// what the reference's is — see [`crate::routes::jobs`].
-    pub jobs: crate::routes::jobs::JobRegistry,
+    pub jobs: Arc<crate::routes::jobs::JobRegistry>,
+    /// The subtitle pipeline, for the admin page's manual passes. `None` in a bare state (tests);
+    /// `main` always attaches one, because the scan needs no credentials.
+    pub subtitles: Option<Arc<um_media::subtitle_jobs::SubtitleService>>,
+    /// OpenSubtitles credentials as configured, for the account check. `None` reads as unset.
+    pub opensubtitles: Option<um_clients::opensubtitles::Config>,
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
@@ -57,10 +62,23 @@ impl AppState {
             tmdb: None,
             downloads: None,
             indexer: None,
-            jobs: crate::routes::jobs::JobRegistry::new(),
+            jobs: Arc::new(crate::routes::jobs::JobRegistry::new()),
+            subtitles: None,
+            opensubtitles: None,
             rate_limiter: RateLimiter::new(),
             started_at: std::time::Instant::now(),
         }
+    }
+
+    /// Attach the subtitle pipeline and the OpenSubtitles configuration it was built from.
+    pub fn with_subtitles(
+        mut self,
+        subtitles: Option<Arc<um_media::subtitle_jobs::SubtitleService>>,
+        config: Option<um_clients::opensubtitles::Config>,
+    ) -> Self {
+        self.subtitles = subtitles;
+        self.opensubtitles = config;
+        self
     }
 
     /// Attach a TMDB client.

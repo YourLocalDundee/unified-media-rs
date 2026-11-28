@@ -13,6 +13,7 @@ pub mod qbit;
 pub mod requests;
 pub mod search;
 pub mod season;
+pub mod subtitles;
 pub mod tmdb;
 pub mod watch;
 
@@ -227,4 +228,18 @@ pub(crate) mod params {
             assert_eq!(clamp_or(1.5, 1, 200, 50), 1);
         }
     }
+}
+
+/// An hourly ceiling on one key: `None` to proceed, or the 429 to answer.
+pub(crate) fn hourly_limit(
+    state: &AppState,
+    key: &str,
+    limit: u32,
+    message: &str,
+) -> Option<Response> {
+    let decision =
+        state
+            .rate_limiter
+            .check(key, limit, 60 * 60 * 1000, um_auth::middleware::now_ms());
+    (!decision.allowed).then(|| account::rate_limited(decision, message))
 }

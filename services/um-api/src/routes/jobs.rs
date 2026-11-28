@@ -6,11 +6,8 @@
 //! library scan or a subtitle sweep somebody kicked off and is watching finish; if the process
 //! dies they start it again.
 //!
-//! **Nothing enqueues yet.** The two routes that create jobs — `POST /api/media/scan` and
-//! `POST /api/subtitle/download` — belong to another group and are not ported. Until they are,
-//! this route correctly answers 404 for every id, which is what an empty queue means. The registry
-//! is here rather than waiting for them because the route is in this group's contract and a queue
-//! it can read is what makes it real.
+//! Two routes create jobs: `POST /api/media/scan` and `POST /api/subtitle/download`, through
+//! [`JobRegistry::enqueue`].
 //!
 //! ### The id is not the gate
 //!
@@ -109,6 +106,69 @@ impl JobRegistry {
             .get(id)
             .cloned()
     }
+}
+
+/// Runs queued jobs one at a time, as the reference's queue does (`MAX_CONCURRENCY = 1`): a library
+/// scan and a subtitle sweep both walk the whole library, and two at once only fight over the disk.
+static RUN_ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+impl JobRegistry {
+    fn update(&self, id: &str, change: impl FnOnce(&mut JobRecord)) {
+        if let Some(job) = self
+            .jobs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(id)
+        {
+            change(job);
+        }
+    }
+
+    /// Queue `work` under `label` for `user_id` and return the record as it stands now (queued).
+    ///
+    /// The work runs on its own task; the record moves to `running`, then `done` with the result
+    /// or `failed` with the error text, which is what `GET /api/jobs/{id}` reports.
+    pub fn enqueue<F, Fut>(self: &Arc<Self>, label: &str, user_id: &str, work: F) -> JobRecord
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<serde_json::Value, String>> + Send + 'static,
+    {
+        let id = new_job_id();
+        let record = self.insert(queued(id.clone(), label, user_id), now_ms());
+        let registry = Arc::clone(self);
+        tokio::spawn(async move {
+            let _turn = RUN_ONE_AT_A_TIME.lock().await;
+            registry.update(&id, |job| {
+                job.status = JobStatus::Running;
+                job.started_at = Some(now_ms());
+            });
+            let outcome = work().await;
+            registry.update(&id, |job| {
+                match outcome {
+                    Ok(value) => {
+                        job.status = JobStatus::Done;
+                        job.result = Some(value);
+                    }
+                    Err(err) => {
+                        job.status = JobStatus::Failed;
+                        job.error = Some(err);
+                    }
+                }
+                job.finished_at = Some(now_ms());
+            });
+        });
+        record
+    }
+}
+
+/// 16 hex characters, the reference's `randomBytes(8).toString('hex')`.
+fn new_job_id() -> String {
+    use std::fmt::Write;
+    let bytes: [u8; 8] = rand::random();
+    bytes.iter().fold(String::with_capacity(16), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 pub fn router() -> Router<Arc<AppState>> {

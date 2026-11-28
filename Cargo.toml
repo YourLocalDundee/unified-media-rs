@@ -61,6 +61,7 @@ um-rank = { path = "crates/um-rank" }
 um-grab = { path = "crates/um-grab" }
 um-collections = { path = "crates/um-collections" }
 um-storage = { path = "crates/um-storage" }
+um-media = { path = "services/um-media" }
 
 [profile.release]
 lto = true

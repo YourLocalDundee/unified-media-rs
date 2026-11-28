@@ -58,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("checking migrations")?;
 
-    let auth = AuthContext::from_env(pool);
+    let auth = AuthContext::from_env(pool.clone());
     if !auth.secure_cookies {
         tracing::warn!(
             "UM_INSECURE_COOKIES is set; the session cookie will not be marked Secure. \
@@ -113,11 +113,26 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // The subtitle pipeline for the admin page's manual passes. Always attached: the scan needs
+    // no credentials, and a download run without them fails per want the way the reference does.
+    let opensubtitles = um_clients::opensubtitles::Config::from_env();
+    let subtitles = Arc::new(um_media::subtitle_jobs::SubtitleService::new(
+        pool.clone(),
+        um_clients::opensubtitles::OpenSubtitlesClient::new(
+            reqwest::Client::new(),
+            opensubtitles.clone(),
+        ),
+        reqwest::Client::new(),
+        um_media::subtitle_jobs::languages_from_env(),
+        um_media::subtitle_jobs::writes_enabled_from_env(),
+    ));
+
     let state = Arc::new(
         AppState::new(auth)
             .with_tmdb(tmdb)
             .with_downloads(downloads)
-            .with_indexer(indexer),
+            .with_indexer(indexer)
+            .with_subtitles(Some(subtitles), Some(opensubtitles)),
     );
     let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);

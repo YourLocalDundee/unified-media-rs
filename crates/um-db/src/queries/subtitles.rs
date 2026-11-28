@@ -371,3 +371,109 @@ pub async fn reset_skipped_to_wanted(pool: &SqlitePool, now_ms: i64) -> Result<u
     .await?;
     Ok(result.rows_affected())
 }
+
+/// A whole `subtitle_wants` row, in the shape the admin subtitles page renders: every column, as
+/// the reference's `SELECT *` sends it. `forced` and `hi` stay integers, because that is what the
+/// page receives and compares.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SubtitleWantRow {
+    pub id: i64,
+    pub media_item_id: String,
+    pub media_item_type: String,
+    pub title: String,
+    pub imdb_id: Option<String>,
+    pub media_path: Option<String>,
+    pub language: String,
+    pub forced: i64,
+    pub hi: i64,
+    pub status: String,
+    pub subtitle_file_id: Option<i64>,
+    pub subtitle_path: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The newest 200 wants, optionally only those with one status.
+///
+/// Two literal queries rather than one with a variable clause, because `query_as!` checks a
+/// literal (see the module notes in `queries::media`).
+pub async fn list_wants(pool: &SqlitePool, status: Option<&str>) -> Result<Vec<SubtitleWantRow>> {
+    let rows = match status {
+        None => {
+            sqlx::query_as!(
+                SubtitleWantRow,
+                r#"
+                SELECT id AS "id!: i64", media_item_id, media_item_type, title, imdb_id, media_path,
+                       language, forced AS "forced!: i64", hi AS "hi!: i64", status,
+                       subtitle_file_id, subtitle_path, created_at AS "created_at!: i64",
+                       updated_at AS "updated_at!: i64"
+                FROM subtitle_wants
+                ORDER BY created_at DESC
+                LIMIT 200
+                "#
+            )
+            .fetch_all(pool)
+            .await?
+        }
+        Some(status) => {
+            sqlx::query_as!(
+                SubtitleWantRow,
+                r#"
+                SELECT id AS "id!: i64", media_item_id, media_item_type, title, imdb_id, media_path,
+                       language, forced AS "forced!: i64", hi AS "hi!: i64", status,
+                       subtitle_file_id, subtitle_path, created_at AS "created_at!: i64",
+                       updated_at AS "updated_at!: i64"
+                FROM subtitle_wants
+                WHERE status = ?
+                ORDER BY created_at DESC
+                LIMIT 200
+                "#,
+                status
+            )
+            .fetch_all(pool)
+            .await?
+        }
+    };
+    Ok(rows)
+}
+
+/// One want by id.
+pub async fn want_by_id(pool: &SqlitePool, id: i64) -> Result<Option<SubtitleWantRow>> {
+    let row = sqlx::query_as!(
+        SubtitleWantRow,
+        r#"
+        SELECT id AS "id!: i64", media_item_id, media_item_type, title, imdb_id, media_path,
+               language, forced AS "forced!: i64", hi AS "hi!: i64", status,
+               subtitle_file_id, subtitle_path, created_at AS "created_at!: i64",
+               updated_at AS "updated_at!: i64"
+        FROM subtitle_wants
+        WHERE id = ?
+        "#,
+        id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// Set only the status, as the admin page's status change does: the file id and path are left
+/// exactly as they were.
+pub async fn set_status_only(pool: &SqlitePool, id: i64, status: &str, now_ms: i64) -> Result<()> {
+    sqlx::query!(
+        "UPDATE subtitle_wants SET status = ?, updated_at = ? WHERE id = ?",
+        status,
+        now_ms,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Delete a want. `true` when there was one to delete.
+pub async fn delete_want(pool: &SqlitePool, id: i64) -> Result<bool> {
+    let result = sqlx::query!("DELETE FROM subtitle_wants WHERE id = ?", id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}

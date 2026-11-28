@@ -181,7 +181,7 @@ pub(crate) fn ok() -> Response {
 }
 
 /// The standard 429, carrying the `Retry-After` a caller needs to back off correctly.
-fn rate_limited(decision: Decision, message: &str) -> Response {
+pub(crate) fn rate_limited(decision: Decision, message: &str) -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
         [(

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "\n                SELECT id AS \"id!: i64\", media_item_id, media_item_type, title, imdb_id, media_path,\n                       language, forced AS \"forced!: i64\", hi AS \"hi!: i64\", status,\n                       subtitle_file_id, subtitle_path, created_at AS \"created_at!: i64\",\n                       updated_at AS \"updated_at!: i64\"\n                FROM subtitle_wants\n                WHERE status = ?\n                ORDER BY created_at DESC\n                LIMIT 200\n                ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "media_item_id",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "media_item_type",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "imdb_id",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "media_path",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "language",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "forced!: i64",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "hi!: i64",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "status",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "subtitle_file_id",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "subtitle_path",
+        "ordinal": 11,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 12,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 13,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "81d8bf2a13ef91fb5858587cbcffa0c0409bea7376db941a01d6c46dd7fc487e"
+}
