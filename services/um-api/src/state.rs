@@ -44,6 +44,8 @@ pub struct AppState {
     /// Where um-media listens (`UM_MEDIA_URL`), for the HLS and subtitle-track routes passed
     /// through to it. `None` answers those routes `503`.
     pub media_url: Option<String>,
+    /// The VAPID identity for Web Push. `None` means push is off.
+    pub vapid: Option<Arc<um_clients::webpush::Vapid>>,
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
@@ -69,6 +71,7 @@ impl AppState {
             subtitles: None,
             opensubtitles: None,
             media_url: None,
+            vapid: None,
             rate_limiter: RateLimiter::new(),
             started_at: std::time::Instant::now(),
         }
@@ -88,6 +91,12 @@ impl AppState {
     /// Attach um-media's base URL. A trailing slash is dropped.
     pub fn with_media_url(mut self, url: Option<String>) -> Self {
         self.media_url = url.map(|url| url.trim_end_matches('/').to_owned());
+        self
+    }
+
+    /// Attach the VAPID identity, switching Web Push on.
+    pub fn with_vapid(mut self, vapid: Option<um_clients::webpush::Vapid>) -> Self {
+        self.vapid = vapid.map(Arc::new);
         self
     }
 

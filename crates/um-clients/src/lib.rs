@@ -14,3 +14,4 @@ pub mod notify;
 pub mod opensubtitles;
 pub mod tmdb;
 pub mod trakt;
+pub mod webpush;

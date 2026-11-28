@@ -13,6 +13,7 @@ pub mod media_subtitles;
 pub mod party;
 pub mod playback;
 pub mod profiles;
+pub mod push;
 pub mod qbit;
 pub mod requests;
 pub mod search;

@@ -36,6 +36,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(routes::playback::router())
         .merge(routes::torrent_search::router())
         .merge(routes::media_subtitles::router())
+        .merge(routes::push::router())
         .merge(routes::search::router())
         .merge(routes::tmdb::router())
         .merge(routes::account::router())

@@ -133,6 +133,7 @@ async fn main() -> anyhow::Result<()> {
             .with_downloads(downloads)
             .with_indexer(indexer)
             .with_subtitles(Some(subtitles), Some(opensubtitles))
+            .with_vapid(um_clients::webpush::Vapid::from_env())
             .with_media_url(
                 std::env::var("UM_MEDIA_URL")
                     .ok()

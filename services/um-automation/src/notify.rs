@@ -58,6 +58,67 @@ impl NotifySink for Configured {
             Ok(notifier) => notifier.send_all(payloads).await,
             Err(err) => tracing::warn!(error = %err, "could not read the notification channels"),
         }
+        // Web Push to whoever asked, beside the channels. The keys are read per send, like the
+        // channel settings, so configuring them takes effect without a restart.
+        let vapid = um_clients::webpush::Vapid::from_env();
+        for payload in payloads {
+            let Some(user_id) = payload.user_id.as_deref() else {
+                continue;
+            };
+            let link =
+                um_db::queries::push::deep_link(&self.pool, payload.tmdb_id, &payload.media_type)
+                    .await;
+            let notification = um_clients::webpush::Notification::new(
+                format!("Now available: {}", payload.title_line()),
+                payload.body_line(),
+                Some(link),
+            );
+            push_to_user(&self.pool, vapid.as_ref(), user_id, &notification).await;
+        }
+    }
+}
+
+/// Push a notification to every browser a user subscribed. Best effort: a failure is logged and
+/// never returned, and a subscription the push service calls gone (404/410) is deleted so it is
+/// not tried again. With no VAPID keys it logs and does nothing, as the reference does.
+pub async fn push_to_user(
+    pool: &um_db::SqlitePool,
+    vapid: Option<&um_clients::webpush::Vapid>,
+    user_id: &str,
+    notification: &um_clients::webpush::Notification,
+) {
+    let Some(vapid) = vapid else {
+        tracing::info!(user_id, title = %notification.title, "push is not configured; not sent");
+        return;
+    };
+    let subscriptions = match um_db::queries::push::for_user(pool, user_id).await {
+        Ok(subscriptions) => subscriptions,
+        Err(err) => {
+            tracing::warn!(error = %err, "could not read push subscriptions");
+            return;
+        }
+    };
+    let http = reqwest::Client::new();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    for sub in subscriptions {
+        let target = um_clients::webpush::Subscription {
+            endpoint: sub.endpoint.clone(),
+            p256dh: sub.p256dh.clone(),
+            auth: sub.auth.clone(),
+        };
+        match um_clients::webpush::send(&http, vapid, &target, notification, now_secs).await {
+            Ok(404 | 410) => {
+                if let Err(err) = um_db::queries::push::delete(pool, sub.id).await {
+                    tracing::warn!(error = %err, "could not prune a dead push subscription");
+                }
+            }
+            Ok(status) if (200..300).contains(&status) => {}
+            Ok(status) => tracing::warn!(user_id, sub = sub.id, status, "push service refused"),
+            Err(err) => tracing::warn!(user_id, sub = sub.id, error = %err, "push failed"),
+        }
     }
 }
 

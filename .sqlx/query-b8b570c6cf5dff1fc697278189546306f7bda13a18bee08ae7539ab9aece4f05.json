@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, created_at)\n         VALUES (?, ?, ?, ?, ?)\n         ON CONFLICT(endpoint) DO UPDATE SET\n             user_id = excluded.user_id,\n             p256dh  = excluded.p256dh,\n             auth    = excluded.auth",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "b8b570c6cf5dff1fc697278189546306f7bda13a18bee08ae7539ab9aece4f05"
+}

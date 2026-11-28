@@ -9,9 +9,8 @@
 //! it. [`Notifier::send`] returns per-channel results rather than an error for the same reason —
 //! the admin "send test" page wants to know what worked, and the pipeline wants to carry on.
 //!
-//! **Web Push is not here.** The old app also pushes to the requesting user's browser, which needs
-//! VAPID signing and the subscription table; that belongs with the phase that ports the web push
-//! stack, and until then the two webhook channels are what this app sends.
+//! **Web Push is beside these, not in them**: it needs the subscription table, so it is sent by
+//! the automation's notification sink (`um_automation::notify`), using [`crate::webpush`].
 
 use std::time::Duration;
 
@@ -37,7 +36,7 @@ pub struct MediaAvailable {
     pub poster_path: Option<String>,
     /// Display name or username of whoever asked for it, best effort.
     pub requested_by: Option<String>,
-    /// Who to push to, once there is a push channel to push on.
+    /// Who to push to: the user who asked for it.
     pub user_id: Option<String>,
 }
 
@@ -47,14 +46,14 @@ impl MediaAvailable {
     }
 
     /// `Title (Year)`, or just the title when the year is unknown.
-    fn title_line(&self) -> String {
+    pub fn title_line(&self) -> String {
         match self.year {
             Some(year) => format!("{} ({year})", self.title),
             None => self.title.clone(),
         }
     }
 
-    fn body_line(&self) -> String {
+    pub fn body_line(&self) -> String {
         match &self.requested_by {
             Some(who) => format!("Requested by {who} — ready to watch."),
             None => "Ready to watch.".to_string(),

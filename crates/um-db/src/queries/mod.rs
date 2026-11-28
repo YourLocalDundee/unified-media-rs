@@ -40,6 +40,7 @@ pub mod media;
 pub mod media_requests;
 pub mod monitored_items;
 pub mod pending_upgrades;
+pub mod push;
 pub mod quality;
 pub mod requests_api;
 pub mod settings;

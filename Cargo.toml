@@ -50,6 +50,8 @@ metrics-exporter-prometheus = { version = "0.16", default-features = false }
 wiremock = "0.6"
 bcrypt = "0.19"
 rand = "0.9"
+ring = "0.17"
+base64 = "0.22"
 
 um-models = { path = "crates/um-models" }
 um-db = { path = "crates/um-db" }
