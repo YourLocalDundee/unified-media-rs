@@ -1,0 +1,4 @@
+target/
+gen/android/app/build/
+gen/android/build/
+gen/android/.gradle/

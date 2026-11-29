@@ -94,10 +94,12 @@ Check `df -h /` before a long build.
 
 ## What is next
 
-**Making it the live app.** Everything is built and rehearsed; [`CUTOVER.md`](CUTOVER.md) is the
-switch. Until it is done the old app is still what runs on minime.
+**It is the live app** since 2026-11-29 ([`CUTOVER.md`](CUTOVER.md) is what was done, and the way
+back). The old app is stopped, not removed.
 
-**The native app** (`frontend/um-native`, step 6 of the plan). The reference's is a Capacitor
+**The native app** (`frontend/um-native`): the Android phone/TV shell is built and emulator-tested;
+see its README. It has not been installed on a real TV yet, and the old Android Auto module is
+not replaced.
 shell that loads the deployed site, plus a Kotlin Android Auto module (`native/android/car`).
 The Android SDK, NDK 30, the Rust Android targets and Java 21 are on the Windows PC (potHole uses
 them); Tauri is not, and its crates and Gradle dependencies are a download to agree first.

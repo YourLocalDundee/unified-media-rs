@@ -1,8 +1,25 @@
 [package]
 name = "um-native"
 version = "0.1.0"
-edition.workspace = true
-license.workspace = true
-publish.workspace = true
+edition = "2021"
+publish = false
+description = "Unified Media for Android phones and TVs: a shell around the live site"
+
+# Its own workspace: Tauri and the Android toolchain are built on the Windows PC, not in the
+# offline build containers the rest of the repository uses.
+[workspace]
+
+[lib]
+name = "um_native_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
