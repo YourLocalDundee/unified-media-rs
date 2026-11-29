@@ -592,3 +592,87 @@ async fn seed_grab_history(pool: &SqlitePool, tmdb_id: i64, kind: &str, hashes: 
     .await
     .expect("media request");
 }
+
+/// "Delete from server" means every name the file has: the same data linked into the
+/// finished-downloads folder and the Jellyfin mirror goes with the library's copy, with the
+/// files that only described it, and the release folder that is left holding nothing.
+#[tokio::test]
+async fn a_purge_removes_the_files_other_names_too() {
+    let disk = tempfile::tempdir().expect("tempdir");
+    let root = disk.path().join("tv");
+    let downloads = disk.path().join("downloads/complete");
+    let mirror = disk.path().join("jellyfin-tv");
+    let episode = root.join("Show/Season 01/show.s01e01.mkv");
+    let in_downloads = downloads.join("Show.S01E01.1080p-GRP/show.s01e01.mkv");
+    let in_mirror = mirror.join("Show/Season 01/Show S01E01.mkv");
+    let other_episode = mirror.join("Show/Season 01/Show S01E02.mkv");
+    let bystander = downloads.join("Other.Film.2020/other.mkv");
+    for path in [
+        &episode,
+        &in_downloads,
+        &in_mirror,
+        &other_episode,
+        &bystander,
+    ] {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    }
+    std::fs::write(&episode, b"episode one").expect("write");
+    std::fs::hard_link(&episode, &in_downloads).expect("link");
+    std::fs::hard_link(&episode, &in_mirror).expect("link");
+    std::fs::write(&other_episode, b"episode two").expect("write");
+    std::fs::write(&bystander, b"another film").expect("write");
+    let leftovers = [
+        downloads.join("Show.S01E01.1080p-GRP/release.nfo"),
+        downloads.join("Show.S01E01.1080p-GRP/Sample/readme.txt"),
+        mirror.join("Show/Season 01/Show S01E01.nfo"),
+        mirror.join("Show/Season 01/Show S01E01-thumb.jpg"),
+        mirror.join("Show/Season 01/Show S01E01.en.srt"),
+    ];
+    for path in &leftovers {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, b"x").expect("write");
+    }
+    let kept_beside = mirror.join("Show/Season 01/Show S01E02.nfo");
+    std::fs::write(&kept_beside, b"x").expect("write");
+
+    let db = TestDb::new().await.expect("db");
+    insert_item(
+        db.pool(),
+        "e1",
+        "movie",
+        "Show",
+        Some(1),
+        Some(episode.to_str().expect("path")),
+        None,
+    )
+    .await;
+
+    let roots = MediaRoots::parse(root.to_str().expect("root"));
+    let link_roots = vec![downloads.clone(), mirror.clone()];
+    let summary =
+        um_storage::purge_media_item_with_links(db.pool(), &roots, &link_roots, None, "e1")
+            .await
+            .expect("purge")
+            .expect("summary");
+
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+    assert_eq!(
+        summary.files_deleted, 3,
+        "the library copy and both other names"
+    );
+    assert!(!episode.exists() && !in_downloads.exists() && !in_mirror.exists());
+    for path in &leftovers {
+        assert!(!path.exists(), "{} should be gone", path.display());
+    }
+    assert!(
+        !downloads.join("Show.S01E01.1080p-GRP").exists(),
+        "the emptied release folder goes"
+    );
+    // What is not this title stays exactly where it was.
+    assert!(other_episode.exists() && kept_beside.exists());
+    assert!(bystander.exists());
+    assert!(
+        downloads.exists() && mirror.exists(),
+        "a link root itself is never removed"
+    );
+}

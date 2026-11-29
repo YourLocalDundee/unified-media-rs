@@ -14,8 +14,8 @@
 //! 2. **The torrent is gone, but the title is already in the library.** Someone imported it by
 //!    hand, or the scanner found it first. The item is marked imported and nothing is moved.
 //! 3. **The torrent is gone and the title is not in the library.** The finished-downloads directory
-//!    is searched for something that matches the release name, and the best match is hardlinked —
-//!    falling back to a copy across filesystems — into the library.
+//!    is searched for something that matches the release name, and the best match is moved into
+//!    the library (the reference hard-linked it, which left a second name behind in downloads).
 //!
 //! An item that matches none of the three is left `grabbed` and looked at again next tick.
 //!
@@ -46,7 +46,7 @@ const COMPLETE_STATES: [&str; 7] = [
     "checkingUP",
 ];
 
-/// What gets hardlinked out of a multi-file download.
+/// What gets moved out of a multi-file download.
 const VIDEO_EXTENSIONS: [&str; 6] = ["mkv", "mp4", "avi", "m4v", "mov", "wmv"];
 
 /// How many significant tokens of the release name a directory has to share before it is accepted
@@ -316,7 +316,7 @@ async fn place_without_client(
 
     let source = importer.downloads_complete.join(matched);
     std::fs::create_dir_all(&target)?;
-    link_into(&source, &target)?;
+    move_into(&source, &target)?;
     importer.scanner.scan(&target).await;
     info!(
         item_id = item.id,
@@ -331,11 +331,14 @@ fn target_for(roots: &MediaRoots, item: &um_models::MonitoredItem) -> Option<Pat
     roots.target_dir(MediaKind::of(&item.r#type), &item.title, item.year)
 }
 
-/// Hardlink a finished download into the library, copying only when a link is impossible.
+/// Move a finished download into the library, so the library holds the only copy.
 ///
-/// A hardlink costs nothing and leaves the torrent seeding the same bytes. A copy is the fallback
-/// for a download directory on a different filesystem, where a link cannot be made at all.
-fn link_into(source: &Path, target: &Path) -> std::io::Result<()> {
+/// The reference hard-linked here, leaving the download folder with a second name for the same
+/// data; when the library's name was later deleted, the data stayed on disk under the other one.
+/// A rename is as free as a link on one filesystem; across filesystems it is a copy and then a
+/// delete. What is left of a release folder once its videos have gone (samples, text files) is
+/// removed with it.
+fn move_into(source: &Path, target: &Path) -> std::io::Result<()> {
     if source.is_dir() {
         for entry in std::fs::read_dir(source)?.flatten() {
             let path = entry.path();
@@ -345,22 +348,26 @@ fn link_into(source: &Path, target: &Path) -> std::io::Result<()> {
                 .map(str::to_ascii_lowercase)
                 .is_some_and(|extension| VIDEO_EXTENSIONS.contains(&extension.as_str()));
             if is_video {
-                link_or_copy(&path, &target.join(entry.file_name()))?;
+                move_file(&path, &target.join(entry.file_name()))?;
             }
         }
-        return Ok(());
+        // Only once every video is safely in the library.
+        return std::fs::remove_dir_all(source);
     }
 
     let Some(name) = source.file_name() else {
         return Ok(());
     };
-    link_or_copy(source, &target.join(name))
+    move_file(source, &target.join(name))
 }
 
-fn link_or_copy(source: &Path, destination: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(source, destination) {
+fn move_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    match std::fs::rename(source, destination) {
         Ok(()) => Ok(()),
-        Err(_) => std::fs::copy(source, destination).map(|_| ()),
+        Err(_) => {
+            std::fs::copy(source, destination)?;
+            std::fs::remove_file(source)
+        }
     }
 }
 
@@ -478,5 +485,38 @@ mod tests {
         // "of", "the", "a" appear in nearly every name; matching on them would match anything.
         let release = "A.B.Of.The.2016";
         assert_eq!(best_match(release, &["Something.Of.The.Other"]), None);
+    }
+
+    #[test]
+    fn a_finished_download_is_moved_into_the_library_not_linked() {
+        let disk = tempfile::tempdir().expect("tempdir");
+        let release = disk.path().join("downloads/Show.S01E01.1080p-GRP");
+        let target = disk.path().join("tv/Show");
+        std::fs::create_dir_all(release.join("Sample")).expect("mkdir");
+        std::fs::create_dir_all(&target).expect("mkdir");
+        std::fs::write(release.join("show.s01e01.mkv"), b"episode").expect("write");
+        std::fs::write(release.join("release.nfo"), b"x").expect("write");
+        std::fs::write(release.join("Sample/readme.txt"), b"x").expect("write");
+
+        move_into(&release, &target).expect("move");
+
+        assert_eq!(
+            std::fs::read(target.join("show.s01e01.mkv")).expect("read"),
+            b"episode"
+        );
+        assert!(
+            !release.exists(),
+            "nothing of the release is left in downloads"
+        );
+        assert!(
+            !target.join("release.nfo").exists(),
+            "only the video comes across"
+        );
+
+        // A single file, not a folder.
+        let single = disk.path().join("downloads/film.mkv");
+        std::fs::write(&single, b"film").expect("write");
+        move_into(&single, &target).expect("move");
+        assert!(target.join("film.mkv").exists() && !single.exists());
     }
 }

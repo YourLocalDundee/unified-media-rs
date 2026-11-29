@@ -379,7 +379,7 @@ async fn a_show_counts_as_in_the_library_once_an_episode_is() {
 }
 
 #[tokio::test]
-async fn a_departed_torrent_is_found_among_the_finished_downloads_and_hardlinked_in() {
+async fn a_departed_torrent_is_found_among_the_finished_downloads_and_moved_in() {
     let db = TestDb::new().await.expect("db");
     let tree = Tree::new();
     let release = "Arrival.2016.1080p.BluRay.x264-GROUP";
@@ -408,8 +408,8 @@ async fn a_departed_torrent_is_found_among_the_finished_downloads_and_hardlinked
 
     let target = tree.movies.join("Arrival (2016)");
     assert!(target.join("arrival.mkv").exists());
-    // Hardlinked, not moved: the torrent keeps seeding the same bytes.
-    assert!(source.join("arrival.mkv").exists());
+    // Moved, not linked: the library holds the only copy and nothing stays in downloads.
+    assert!(!source.exists());
     assert_eq!(scanner.scanned().await, [target.to_string_lossy()]);
     assert_eq!(item_status(&db, item_id).await, "imported");
 }

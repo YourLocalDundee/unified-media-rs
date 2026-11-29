@@ -14,6 +14,9 @@
 //!   request from taking every episode that shares the series' TMDB id.
 //! * **Only content nobody else is waiting on.** If any other live request references the title,
 //!   the slot is freed and the files stay.
+//! * **Every name the file has.** The same data linked into finished downloads or the Jellyfin
+//!   mirror is removed too (`um_storage::remove_other_links`); the reference removed only the
+//!   library's name, and the space never came back.
 //! * **Only directories strictly inside a media root.** The empty-directory sweep walks upward one
 //!   level, so without that boundary it could remove the root itself.
 //!
@@ -27,7 +30,10 @@ use std::path::Path;
 use tracing::{info, warn};
 use um_db::{queries, writes, SqlitePool};
 
-use um_storage::{prune_empty, remove_subtitles, MediaRoots};
+use um_storage::{
+    file_identity, link_roots_from_env, prune_empty, remove_other_links, remove_subtitles,
+    MediaRoots,
+};
 
 /// Run one pass, returning how many requests were expired.
 pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::Result<u64> {
@@ -58,6 +64,7 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
         let items =
             queries::media::items_for_request(pool, request.tmdb_id, &request.media_type).await?;
         let mut directories = BTreeSet::new();
+        let mut identities = std::collections::HashSet::new();
 
         for item in items {
             // Library the user already had before they made this request.
@@ -66,6 +73,9 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
             }
             if let Some(path) = item.file_path.as_deref().filter(|path| !path.is_empty()) {
                 let path = Path::new(path);
+                // Before the delete: the file's other names (finished downloads, the Jellyfin
+                // mirror) are found by what it is, not what it is called.
+                identities.extend(file_identity(path));
                 match std::fs::remove_file(path) {
                     Ok(()) => {
                         if let Some(parent) = path.parent() {
@@ -90,6 +100,18 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
         }
         for directory in &directories {
             prune_empty(roots, directory);
+        }
+        // Expired means gone: every other name the same data has goes with it, or the space
+        // never comes back.
+        let (links, errors) = remove_other_links(&identities, &link_roots_from_env());
+        for error in errors {
+            warn!(%error, "could not remove another name for an expired file");
+        }
+        if links > 0 {
+            info!(
+                request_id = request.id,
+                links, "removed the expired files' other names"
+            );
         }
 
         writes::media_requests::expire(pool, request.id).await?;

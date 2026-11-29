@@ -216,12 +216,18 @@ async fn remove(
     }
 }
 
-/// Remove torrents from the download client, keeping their files.
+/// Remove the torrents behind a deleted request, and the data of the ones that never made it
+/// into the library.
 ///
-/// **Never fails the request.** The reference logs and carries on for the same reason: the rows
-/// are about to go either way, and a torrent left in the client is a smaller problem than a
-/// request the user cannot delete. `delete_files` is false so already-imported media on disk
-/// survives — the one thing this must never take with it.
+/// A torrent whose files are in the library (the client moved them there when it finished) is
+/// removed from the client and its files are kept: deleting a request is not deleting the title,
+/// which "delete from server" does. Any other torrent — still downloading, finished but never
+/// imported, failed — is removed with its data, so nothing is left in the downloads folder. The
+/// reference kept the files in both cases.
+///
+/// **Never fails the request.** The rows are about to go either way, and a torrent left in the
+/// client is a smaller problem than a request the user cannot delete. If the client cannot say
+/// where a torrent's files are, they are kept.
 async fn remove_torrents(state: &AppState, hashes: &[String]) {
     let Some(client) = state.downloads.as_ref() else {
         tracing::warn!(
@@ -230,8 +236,32 @@ async fn remove_torrents(state: &AppState, hashes: &[String]) {
         );
         return;
     };
-    if let Err(err) = client.delete_torrents(hashes, false).await {
-        tracing::warn!(error = %err, count = hashes.len(), "torrent cleanup failed");
+    let roots = um_storage::MediaRoots::from_env();
+    let in_library: std::collections::HashSet<String> = match client
+        .torrents(&um_clients::download::TorrentFilter::default())
+        .await
+    {
+        Ok(torrents) => torrents
+            .into_iter()
+            .filter(|t| roots.contains(std::path::Path::new(&t.save_path)))
+            .map(|t| t.hash.to_lowercase())
+            .collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, "could not list torrents; keeping every file");
+            hashes.iter().map(|h| h.to_lowercase()).collect()
+        }
+    };
+    let (keep, remove): (Vec<String>, Vec<String>) = hashes
+        .iter()
+        .cloned()
+        .partition(|hash| in_library.contains(&hash.to_lowercase()));
+    for (batch, delete_files) in [(keep, false), (remove, true)] {
+        if batch.is_empty() {
+            continue;
+        }
+        if let Err(err) = client.delete_torrents(&batch, delete_files).await {
+            tracing::warn!(error = %err, count = batch.len(), delete_files, "torrent cleanup failed");
+        }
     }
 }
 

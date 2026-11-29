@@ -271,6 +271,142 @@ pub fn prune_empty(roots: &MediaRoots, directory: &Path) {
     }
 }
 
+// ── one file, however many names ───────────────────────────────────────────────────────────────
+
+/// What counts as the media itself when deciding whether a folder still holds anything.
+pub const VIDEO_EXTENSIONS: [&str; 9] = [
+    "mkv", "mp4", "avi", "mov", "m4v", "ts", "wmv", "webm", "mpg",
+];
+
+fn is_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|extension| VIDEO_EXTENSIONS.contains(&extension.as_str()))
+}
+
+/// The other places a library file may also be named: the finished-downloads folder (a download
+/// that was linked rather than moved, by this app before 2026-11-29 or by a tool before it) and
+/// the Jellyfin mirror, which is hard links by design. `MEDIA_LINK_ROOTS`, colon-separated.
+///
+/// A hard link is a second name for the same data, and the space only comes back when the last
+/// name goes. Deleting only the library's name is how 187 GB of "deleted" titles stayed on disk.
+pub fn link_roots_from_env() -> Vec<PathBuf> {
+    std::env::var("MEDIA_LINK_ROOTS")
+        .unwrap_or_default()
+        .split(':')
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// What identifies a file's data whatever it is called. Read it before deleting the file.
+pub fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    meta.is_file().then(|| (meta.dev(), meta.ino()))
+}
+
+fn has_video(directory: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => has_video(&path),
+            Ok(kind) if kind.is_file() => is_video(&path),
+            _ => false,
+        }
+    })
+}
+
+fn find_links(
+    directory: &Path,
+    identities: &std::collections::HashSet<(u64, u64)>,
+    found: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => find_links(&path, identities, found),
+            Ok(kind)
+                if kind.is_file()
+                    && file_identity(&path).is_some_and(|id| identities.contains(&id)) =>
+            {
+                found.push(path);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Delete every other name the given files have under `link_roots`, and what that leaves behind.
+///
+/// Beside each name removed, the files that only described it go too (same name, other ending:
+/// `.nfo`, `.en.srt`, `-thumb.jpg`). A folder left with no video anywhere inside it is removed
+/// whole — a release folder's samples and text files are not worth keeping without the release —
+/// and so are the folders above it that this empties. A link root itself is never removed.
+///
+/// Returns how many names were deleted, and what could not be.
+pub fn remove_other_links(
+    identities: &std::collections::HashSet<(u64, u64)>,
+    link_roots: &[PathBuf],
+) -> (u64, Vec<String>) {
+    let (mut removed, mut errors) = (0, Vec::new());
+    if identities.is_empty() {
+        return (removed, errors);
+    }
+    for root in link_roots {
+        let mut links = Vec::new();
+        find_links(root, identities, &mut links);
+        let mut directories = std::collections::BTreeSet::new();
+        for link in links {
+            match std::fs::remove_file(&link) {
+                Ok(()) => removed += 1,
+                Err(err) => {
+                    errors.push(format!("link {}: {err}", link.display()));
+                    continue;
+                }
+            }
+            let (Some(directory), Some(stem)) = (link.parent(), link.file_stem()) else {
+                continue;
+            };
+            let stem = stem.to_string_lossy().into_owned();
+            if let Ok(entries) = std::fs::read_dir(directory) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let describes = name
+                        .strip_prefix(&stem)
+                        .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('-'));
+                    if describes && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+            directories.insert(directory.to_path_buf());
+        }
+        for directory in directories {
+            let mut current = directory.as_path();
+            while current != root.as_path() && current.starts_with(root) && !has_video(current) {
+                if let Err(err) = std::fs::remove_dir_all(current) {
+                    errors.push(format!("folder {}: {err}", current.display()));
+                    break;
+                }
+                match current.parent() {
+                    Some(parent) => current = parent,
+                    None => break,
+                }
+            }
+        }
+    }
+    (removed, errors)
+}
+
 // ── removing a title on purpose ────────────────────────────────────────────────────────────────
 
 /// What a purge did, for the admin who asked for it.
@@ -310,9 +446,24 @@ pub struct PurgeSummary {
 ///   somewhere it has no business.
 /// * **A missing file is not an error.** The row is being removed either way, and a file that has
 ///   already gone is the normal case for a title someone tidied by hand.
+///
+/// "Deleted from the server" means every name the file has: the same data linked into the
+/// finished-downloads folder or the Jellyfin mirror is removed with it
+/// ([`link_roots_from_env`], [`remove_other_links`]).
 pub async fn purge_media_item(
     pool: &um_db::SqlitePool,
     roots: &MediaRoots,
+    downloads: Option<&dyn um_clients::download::DownloadClient>,
+    id: &str,
+) -> um_db::Result<Option<PurgeSummary>> {
+    purge_media_item_with_links(pool, roots, &link_roots_from_env(), downloads, id).await
+}
+
+/// [`purge_media_item`] with the link roots given rather than read from the environment.
+pub async fn purge_media_item_with_links(
+    pool: &um_db::SqlitePool,
+    roots: &MediaRoots,
+    link_roots: &[PathBuf],
     downloads: Option<&dyn um_clients::download::DownloadClient>,
     id: &str,
 ) -> um_db::Result<Option<PurgeSummary>> {
@@ -328,6 +479,7 @@ pub async fn purge_media_item(
 
     // ── 1. the files, and the directories they leave behind ────────────────────────────────
     let mut directories = std::collections::BTreeSet::new();
+    let mut identities = std::collections::HashSet::new();
     for row in &rows {
         let Some(path) = row.file_path.as_deref().filter(|path| !path.is_empty()) else {
             continue;
@@ -336,6 +488,8 @@ pub async fn purge_media_item(
         if let Some(parent) = path.parent() {
             directories.insert(parent.to_path_buf());
         }
+        // Before the unlink: afterwards there is nothing left to ask.
+        identities.extend(file_identity(path));
         match std::fs::remove_file(path) {
             Ok(()) => summary.files_deleted += 1,
             // Already gone. The row still goes, and the directory is still swept.
@@ -351,6 +505,10 @@ pub async fn purge_media_item(
     for directory in &directories {
         prune_empty(roots, directory);
     }
+    // The same data under its other names: finished downloads and the Jellyfin mirror.
+    let (links, link_errors) = remove_other_links(&identities, link_roots);
+    summary.files_deleted += links;
+    summary.errors.extend(link_errors);
 
     // ── 2. the torrents, best effort ───────────────────────────────────────────────────────
     if let Some(tmdb_id) = target.tmdb_id {

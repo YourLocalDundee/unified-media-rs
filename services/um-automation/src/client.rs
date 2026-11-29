@@ -21,9 +21,10 @@ pub trait TorrentLister: Send + Sync {
 /// Read them, and remove one.
 #[async_trait]
 pub trait TorrentRemover: TorrentLister {
-    /// Remove one torrent, keeping whatever it wrote to disk. The reaper's torrents failed, so
-    /// there is nothing worth keeping — but nothing worth destroying either, and a torrent-only
-    /// delete cannot be the thing that empties a library.
+    /// Remove one failed torrent and whatever partial data it wrote. The reaper only targets
+    /// torrents that never finished (stuck on metadata, or stalled or errored while an item was
+    /// still waiting on them), so nothing here is in the library; the reference kept the
+    /// partial files, which then sat in the downloads folder for good.
     async fn delete_torrent(&self, hash: &str) -> Result<()>;
 }
 
@@ -58,7 +59,7 @@ impl<T: TorrentDetail + ?Sized> TorrentLister for T {
 impl<T: TorrentDetail + ?Sized> TorrentRemover for T {
     async fn delete_torrent(&self, hash: &str) -> Result<()> {
         let hashes = [hash.to_string()];
-        self.delete_torrents(&hashes, false).await
+        self.delete_torrents(&hashes, true).await
     }
 }
 

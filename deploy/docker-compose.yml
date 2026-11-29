@@ -28,6 +28,9 @@ services:
     container_name: um-api
     environment:
       - DB_PATH=/data/unified.db
+      # Where else a library file can be named. Deleting a title removes these names too, or the
+      # space never comes back.
+      - MEDIA_LINK_ROOTS=/srv/media/downloads/complete:/srv/media/jellyfin-tv
       - UM_INDEXER_URL=http://um-indexer:8081
       - UM_MEDIA_URL=http://um-media:8083
     volumes:
@@ -66,6 +69,9 @@ services:
     container_name: um-automation
     environment:
       - DB_PATH=/data/unified.db
+      # Where else a library file can be named. Deleting a title removes these names too, or the
+      # space never comes back.
+      - MEDIA_LINK_ROOTS=/srv/media/downloads/complete:/srv/media/jellyfin-tv
       - UM_INDEXER_URL=http://um-indexer:8081
     volumes:
       - db:/data
