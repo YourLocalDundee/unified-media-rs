@@ -224,8 +224,15 @@ pub async fn run(pool: &SqlitePool, importer: &Importer<'_>, now_ms: i64) -> any
 
         writes::monitored_items::set_status(pool, item.id, "imported", now_ms).await?;
         if let Some(tmdb_id) = item.tmdb_id {
-            notifications
-                .extend(mark_requests_available(pool, tmdb_id, &item.r#type, now_ms).await?);
+            notifications.extend(
+                mark_requests_available(
+                    pool,
+                    tmdb_id,
+                    &item.r#type,
+                    item.download_completed_at.unwrap_or(now_ms),
+                )
+                .await?,
+            );
         }
         imported += 1;
     }
@@ -376,14 +383,14 @@ fn move_file(source: &Path, destination: &Path) -> std::io::Result<()> {
 /// The notifications are read before the update, in the status the rows are still in, so a second
 /// path over the same title finds nothing and notifies nobody twice.
 ///
-/// Unlike the availability sweep, no `auto_delete_at` is written here: the window is measured from
-/// the download finishing, which the sweep is what knows about. A quick request imported by this
-/// path gets its window on the next sweep instead.
+/// A quick request's 48-hour window is set here, from when the download finished (or now, when
+/// that was never recorded). The reference left it to the availability sweep, which only looks at
+/// items still waiting to be imported, so a quick request this path finished never expired.
 async fn mark_requests_available(
     pool: &SqlitePool,
     tmdb_id: i64,
     monitored_type: &str,
-    now_ms: i64,
+    completed_at: i64,
 ) -> anyhow::Result<Vec<MediaAvailable>> {
     let request_type = match MediaKind::of(monitored_type) {
         MediaKind::Movie => "movie",
@@ -392,8 +399,14 @@ async fn mark_requests_available(
     let waiting =
         queries::media_requests::awaiting_availability(pool, tmdb_id, request_type, "approved")
             .await?;
-    let moved =
-        writes::media_requests::mark_available_now(pool, tmdb_id, request_type, now_ms).await?;
+    let moved = writes::media_requests::mark_available(
+        pool,
+        tmdb_id,
+        request_type,
+        completed_at,
+        completed_at + crate::availability::AUTO_DELETE_MS,
+    )
+    .await?;
     if moved == 0 {
         return Ok(Vec::new());
     }

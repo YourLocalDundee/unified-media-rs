@@ -51,29 +51,6 @@ pub async fn expire(pool: &SqlitePool, id: i64) -> Result<bool> {
     Ok(result.rows_affected() > 0)
 }
 
-/// Flip a title's approved requests to available without setting a deletion window.
-///
-/// The importer's version of [`mark_available`]. The window runs from when the download finished,
-/// and the availability sweep is what knows that time, so an import that gets there first records
-/// only the status and lets the sweep fill the rest in.
-pub async fn mark_available_now(
-    pool: &SqlitePool,
-    tmdb_id: i64,
-    media_type: &str,
-    updated_at: i64,
-) -> Result<u64> {
-    let result = sqlx::query!(
-        "UPDATE media_requests SET status = 'available', updated_at = ?
-         WHERE tmdb_id = ? AND media_type = ? AND status = 'approved'",
-        updated_at,
-        tmdb_id,
-        media_type
-    )
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected())
-}
-
 /// Move a request to a new status.
 ///
 /// The API's counterpart to the automation's guarded transitions above. Unguarded on purpose: an

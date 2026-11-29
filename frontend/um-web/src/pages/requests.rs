@@ -14,13 +14,13 @@ use crate::models::Request;
 use crate::pages::SignedIn;
 use crate::ui::{date, Loading};
 
-const FILTERS: [(&str, &str); 6] = [
+// A finished request is not listed: it removes itself once its download is in the library, quick
+// ones included (their 48-hour window still runs from the row, which stays in the database).
+const FILTERS: [(&str, &str); 4] = [
     ("all", "All"),
     ("pending", "Pending"),
     ("approved", "Approved"),
     ("declined", "Declined"),
-    ("available", "Available"),
-    ("expired", "Expired"),
 ];
 const QUICK_MOVIES: usize = 1;
 const QUICK_TV: usize = 2;
@@ -314,11 +314,10 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
     let me_rows = StoredValue::new(me);
 
     view! {
-        <div class="mb-8 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="mb-8 grid grid-cols-3 gap-3">
             {stat("Pending", "pending", "text-yellow-400")}
             {stat("Approved", "approved", "text-blue-400")}
             {stat("Declined", "declined", "text-red-400")}
-            {stat("Available", "available", "text-green-400")}
         </div>
         <div class="mb-6 flex gap-1 flex-wrap">
             {FILTERS.iter().map(|(value, label)| view! {
@@ -357,7 +356,12 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
         </div>
         {move || {
             let f = filter.get();
-            let rows: Vec<Request> = all_rows.get().into_iter().filter(|r| f == "all" || r.status == f).collect();
+            let rows: Vec<Request> = all_rows
+                .get()
+                .into_iter()
+                .filter(|r| !is_finished(&r.status))
+                .filter(|r| f == "all" || r.status == f)
+                .collect();
             if rows.is_empty() {
                 return view! { <div class="flex h-40 items-center justify-center rounded-lg bg-zinc-900 text-zinc-500">"No requests found."</div> }.into_any();
             }
@@ -405,6 +409,12 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
     }
 }
 
+/// Finished: the download is in the library (`available`), or a quick request's 48 hours are up
+/// (`expired`). Not listed.
+fn is_finished(status: &str) -> bool {
+    matches!(status, "available" | "expired")
+}
+
 fn slot_meter(label: &'static str, used: usize, max: usize) -> impl IntoView {
     let full = used >= max;
     let pct = ((used as f64 / max as f64) * 100.0).min(100.0);
@@ -417,7 +427,7 @@ fn slot_meter(label: &'static str, used: usize, max: usize) -> impl IntoView {
                 </div>
                 <span class=format!("text-sm font-bold tabular-nums {}", if full { "text-red-400" } else { "text-zinc-300" })>{format!("{used}/{max}")}</span>
             </div>
-            {full.then(|| view! { <p class="text-[10px] text-red-400 mt-1">"Slot full — delete a request to free it"</p> })}
+            {full.then(|| view! { <p class="text-[10px] text-red-400 mt-1">"Slot full — frees when its request is deleted, or 48 hours after its download finishes"</p> })}
         </div>
     }
 }

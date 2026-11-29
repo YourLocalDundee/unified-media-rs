@@ -26,7 +26,7 @@ use crate::client::TorrentLister;
 use crate::notify::NotifySink;
 
 /// A quick request's copy is deleted this long after the download finished.
-const AUTO_DELETE_MS: i64 = 48 * 60 * 60 * 1000;
+pub(crate) const AUTO_DELETE_MS: i64 = 48 * 60 * 60 * 1000;
 
 /// The client states that mean "downloaded, now seeding".
 ///

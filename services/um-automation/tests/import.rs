@@ -276,9 +276,9 @@ async fn a_finished_torrent_is_moved_by_the_client_and_the_library_told_to_look(
 
     let (status, auto_delete_at) = request_status(&db, "alice").await;
     assert_eq!(status, "available");
-    // The window runs from when the download finished, which the availability sweep knows and this
-    // does not, so it stays unset here.
-    assert_eq!(auto_delete_at, None);
+    // A quick request's 48 hours start here (no completion time was recorded, so from now). Left
+    // unset, as the reference did, the request never expired.
+    assert_eq!(auto_delete_at, Some(NOW_MS + 48 * HOUR_MS));
     assert_eq!(sink.sent().await.len(), 1);
 }
 
