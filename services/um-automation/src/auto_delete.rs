@@ -31,7 +31,7 @@ use tracing::{info, warn};
 use um_db::{queries, writes, SqlitePool};
 
 use um_storage::{
-    file_identity, link_roots_from_env, prune_empty, remove_other_links, remove_subtitles,
+    file_identity, link_roots_from_env, prune_videoless, remove_described, remove_other_links,
     MediaRoots,
 };
 
@@ -76,6 +76,7 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
                 // Before the delete: the file's other names (finished downloads, the Jellyfin
                 // mirror) are found by what it is, not what it is called.
                 identities.extend(file_identity(path));
+                remove_described(path);
                 match std::fs::remove_file(path) {
                     Ok(()) => {
                         if let Some(parent) = path.parent() {
@@ -95,11 +96,9 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
             writes::media::forget_item(pool, &item.id).await?;
         }
 
+        // No folder is left behind holding only the deleted title's info files and artwork.
         for directory in &directories {
-            remove_subtitles(directory);
-        }
-        for directory in &directories {
-            prune_empty(roots, directory);
+            prune_videoless(roots, directory);
         }
         // Expired means gone: every other name the same data has goes with it, or the space
         // never comes back.

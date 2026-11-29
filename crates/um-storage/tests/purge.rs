@@ -311,7 +311,7 @@ async fn subtitles_beside_the_file_go_with_it() {
     for sidecar in ["Arrival.srt", "Arrival.en.vtt", "Arrival.ass"] {
         std::fs::write(directory.join(sidecar), b"subs").expect("write subs");
     }
-    // Not a subtitle, and not this purge's business.
+    // Not a subtitle, but with the film gone there is nothing for it to belong to.
     std::fs::write(directory.join("poster.jpg"), b"jpeg").expect("write poster");
 
     let db = TestDb::new().await.expect("db");
@@ -335,8 +335,8 @@ async fn subtitles_beside_the_file_go_with_it() {
     assert!(!directory.join("Arrival.en.vtt").exists());
     assert!(!directory.join("Arrival.ass").exists());
     assert!(
-        directory.join("poster.jpg").exists(),
-        "a directory with something else in it is not emptied or removed"
+        !directory.exists(),
+        "a folder left with only artwork in it goes too"
     );
 }
 
@@ -674,5 +674,98 @@ async fn a_purge_removes_the_files_other_names_too() {
     assert!(
         downloads.exists() && mirror.exists(),
         "a link root itself is never removed"
+    );
+}
+
+/// A deleted title leaves no folder behind: the info files, artwork and release text that came
+/// with it go too, and a show folder goes once its last season has. Other titles are untouched.
+#[tokio::test]
+async fn a_purge_leaves_no_folder_holding_only_leftovers() {
+    let library = tempfile::tempdir().expect("tempdir");
+    let root = library.path().join("movies");
+    let film_dir = root.join("Project Hail Mary (2026)");
+    let film = film_dir.join("Project Hail Mary (2026) WEBDL-1080p.mkv");
+    let neighbour = root.join("Arrival (2016)/Arrival.mkv");
+    for path in [&film, &neighbour] {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, b"film").expect("write");
+    }
+    for name in [
+        "Project Hail Mary (2026) WEBDL-1080p.nfo",
+        "poster.jpg",
+        "Torrent Downloaded From UIndex.org.txt",
+    ] {
+        std::fs::write(film_dir.join(name), b"x").expect("write");
+    }
+    std::fs::create_dir_all(film_dir.join("Sample")).expect("mkdir");
+    std::fs::write(film_dir.join("Sample/readme.txt"), b"x").expect("write");
+
+    let db = TestDb::new().await.expect("db");
+    insert_item(
+        db.pool(),
+        "m1",
+        "movie",
+        "Project Hail Mary",
+        Some(1),
+        Some(film.to_str().expect("path")),
+        None,
+    )
+    .await;
+
+    let roots = MediaRoots::parse(root.to_str().expect("root"));
+    let summary = purge_media_item(db.pool(), &roots, None, "m1")
+        .await
+        .expect("purge")
+        .expect("summary");
+
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+    assert_eq!(summary.files_deleted, 1);
+    assert!(!film_dir.exists(), "the folder goes with its leftovers");
+    assert!(neighbour.exists(), "another title's folder stays");
+    assert!(root.exists(), "the media root itself is never removed");
+}
+
+/// Deleting one episode takes its own info and subtitle files, not its neighbours'.
+#[tokio::test]
+async fn deleting_one_episode_keeps_the_other_episodes_files() {
+    let library = tempfile::tempdir().expect("tempdir");
+    let root = library.path().join("tv");
+    let season = root.join("Show/Season 01");
+    std::fs::create_dir_all(&season).expect("mkdir");
+    for name in [
+        "Show - S01E01.mkv",
+        "Show - S01E01.en.srt",
+        "Show - S01E01.nfo",
+        "Show - S01E02.mkv",
+        "Show - S01E02.en.srt",
+    ] {
+        std::fs::write(season.join(name), b"x").expect("write");
+    }
+    let episode = season.join("Show - S01E01.mkv");
+
+    let db = TestDb::new().await.expect("db");
+    insert_item(
+        db.pool(),
+        "e1",
+        "movie",
+        "Show",
+        Some(2),
+        Some(episode.to_str().expect("path")),
+        None,
+    )
+    .await;
+
+    let roots = MediaRoots::parse(root.to_str().expect("root"));
+    purge_media_item(db.pool(), &roots, None, "e1")
+        .await
+        .expect("purge")
+        .expect("summary");
+
+    assert!(!episode.exists());
+    assert!(
+        !season.join("Show - S01E01.en.srt").exists() && !season.join("Show - S01E01.nfo").exists()
+    );
+    assert!(
+        season.join("Show - S01E02.mkv").exists() && season.join("Show - S01E02.en.srt").exists()
     );
 }

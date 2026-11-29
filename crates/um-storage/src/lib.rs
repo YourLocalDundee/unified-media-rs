@@ -234,40 +234,50 @@ mod tests {
     }
 }
 
-/// Subtitle files sit beside the media file and are not tracked in `media_items`, so they are
-/// swept by extension rather than by row.
-const SUBTITLE_EXTENSIONS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sub"];
-
-/// Delete the subtitle files sitting beside a media file. Best-effort throughout: a directory that
-/// has already been cleaned up is the normal case, not a problem.
-pub fn remove_subtitles(directory: &Path) {
+/// Delete the files that only describe a media file: the same name with another ending
+/// (`.nfo`, `.en.srt`, `-thumb.jpg`). Files belonging to other videos in the same folder stay.
+pub fn remove_described(media: &Path) {
+    let (Some(directory), Some(stem)) = (media.parent(), media.file_stem()) else {
+        return;
+    };
+    let stem = stem.to_string_lossy().into_owned();
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let is_subtitle = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .is_some_and(|extension| SUBTITLE_EXTENSIONS.contains(&extension.as_str()));
-        if is_subtitle {
-            let _ = std::fs::remove_file(path);
+        if entry.path() == media {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let describes = name
+            .strip_prefix(&stem)
+            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('-'));
+        if describes && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
 
-/// Remove a directory if it is empty and inside a media root, then try its parent once — a season
-/// directory emptying usually empties the show directory above it.
-pub fn prune_empty(roots: &MediaRoots, directory: &Path) {
-    let remove_if_empty = |dir: &Path| {
-        if roots.is_prunable(dir) && std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()) {
-            let _ = std::fs::remove_dir(dir);
+/// Remove a folder once no video is left anywhere inside it, with whatever else it still holds
+/// (info files, artwork, subtitles, samples, a release's text files), then the folders above it
+/// that this leaves without video. Stops at, and never removes, a media root.
+///
+/// A deleted title leaves no folder behind: a folder in the library means the title is there.
+pub fn prune_videoless(roots: &MediaRoots, directory: &Path) {
+    let mut current = Some(directory);
+    while let Some(dir) = current {
+        if !roots.is_prunable(dir) {
+            break;
         }
-    };
-    remove_if_empty(directory);
-    if let Some(parent) = directory.parent() {
-        remove_if_empty(parent);
+        if dir.exists() {
+            if has_video(dir) {
+                break;
+            }
+            if std::fs::remove_dir_all(dir).is_err() {
+                break;
+            }
+        }
+        current = dir.parent();
     }
 }
 
@@ -373,21 +383,10 @@ pub fn remove_other_links(
                     continue;
                 }
             }
-            let (Some(directory), Some(stem)) = (link.parent(), link.file_stem()) else {
+            remove_described(&link);
+            let Some(directory) = link.parent() else {
                 continue;
             };
-            let stem = stem.to_string_lossy().into_owned();
-            if let Ok(entries) = std::fs::read_dir(directory) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    let describes = name
-                        .strip_prefix(&stem)
-                        .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('-'));
-                    if describes && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
             directories.insert(directory.to_path_buf());
         }
         for directory in directories {
@@ -490,6 +489,7 @@ pub async fn purge_media_item_with_links(
         }
         // Before the unlink: afterwards there is nothing left to ask.
         identities.extend(file_identity(path));
+        remove_described(path);
         match std::fs::remove_file(path) {
             Ok(()) => summary.files_deleted += 1,
             // Already gone. The row still goes, and the directory is still swept.
@@ -499,11 +499,10 @@ pub async fn purge_media_item_with_links(
                 .push(format!("file {}: {err}", path.display())),
         }
     }
+    // A folder left with no video goes whole, info files and artwork with it, and so does the
+    // show folder above it once its last season has gone.
     for directory in &directories {
-        remove_subtitles(directory);
-    }
-    for directory in &directories {
-        prune_empty(roots, directory);
+        prune_videoless(roots, directory);
     }
     // The same data under its other names: finished downloads and the Jellyfin mirror.
     let (links, link_errors) = remove_other_links(&identities, link_roots);

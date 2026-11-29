@@ -188,8 +188,8 @@ async fn subtitles_beside_the_file_go_with_it() {
         "subtitles are not tracked as rows"
     );
     assert!(
-        Path::new(&poster).exists(),
-        "and nothing else in the directory is swept by extension"
+        !Path::new(&poster).exists() && !Path::new(&file).parent().expect("parent").exists(),
+        "the folder goes whole once its film has: nothing is left holding only artwork"
     );
 }
 
