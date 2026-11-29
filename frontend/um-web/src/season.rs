@@ -10,29 +10,18 @@ use crate::grab::{n, s, GrabConfirm, GrabTarget, LANGUAGE_OPTIONS};
 use crate::icons;
 use crate::ui::{bytes, enc};
 
-const AUDIO_LONG: [(&str, &str); 3] = [
-    ("any", "Any audio"),
-    ("dub", "Dub (dubbed audio)"),
-    ("sub", "Sub (subtitled, original audio)"),
-];
+const AUDIO_LONG: [(&str, &str); 3] = [("any", "Any audio"), ("dub", "Dub (dubbed audio)"), ("sub", "Sub (subtitled, original audio)")];
 
 /// Which episodes a grab covers: a plain season, or an arc's (or one episode's) explicit list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GrabScope {
     Season(i64),
-    Arc {
-        name: String,
-        episodes: Vec<(i64, i64)>,
-    },
+    Arc { name: String, episodes: Vec<(i64, i64)> },
 }
 
 fn runtime_minutes(m: Option<i64>) -> Option<String> {
     let m = m.filter(|m| *m > 0)?;
-    Some(if m >= 60 {
-        format!("{}h {}m", m / 60, m % 60)
-    } else {
-        format!("{m}m")
-    })
+    Some(if m >= 60 { format!("{}h {}m", m / 60, m % 60) } else { format!("{m}m") })
 }
 
 fn gate_label(g: &str) -> String {
@@ -46,11 +35,7 @@ fn gate_label(g: &str) -> String {
 fn sort_candidates(list: &mut [Value]) {
     list.sort_by(|a, b| {
         let seeded = |x: &Value| i32::from(n(x, "seeders") > 0.0);
-        seeded(b).cmp(&seeded(a)).then(
-            n(b, "score")
-                .partial_cmp(&n(a, "score"))
-                .unwrap_or(std::cmp::Ordering::Equal),
-        )
+        seeded(b).cmp(&seeded(a)).then(n(b, "score").partial_cmp(&n(a, "score")).unwrap_or(std::cmp::Ordering::Equal))
     });
 }
 
@@ -75,14 +60,7 @@ fn dedupe(list: Vec<Value>) -> Vec<Value> {
 }
 
 #[component]
-pub fn SeasonGrab(
-    tmdb_id: i64,
-    title: String,
-    year: Option<i64>,
-    scope: GrabScope,
-    label: String,
-    episode_count: Option<i64>,
-) -> impl IntoView {
+pub fn SeasonGrab(tmdb_id: i64, title: String, year: Option<i64>, scope: GrabScope, label: String, episode_count: Option<i64>) -> impl IntoView {
     let open = RwSignal::new(false);
     let language = RwSignal::new("en".to_owned());
     let audio = RwSignal::new("any".to_owned());
@@ -99,22 +77,14 @@ pub fn SeasonGrab(
     let manual_searched = RwSignal::new(false);
     let manual_error = RwSignal::new(String::new());
     let grab_target = RwSignal::new(None::<GrabTarget>);
-    let kind = if matches!(scope, GrabScope::Arc { .. }) {
-        "arc"
-    } else {
-        "season"
-    };
+    let kind = if matches!(scope, GrabScope::Arc { .. }) { "arc" } else { "season" };
     let found = episode_count.unwrap_or(match &scope {
         GrabScope::Arc { episodes, .. } => episodes.len() as i64,
         GrabScope::Season(_) => 0,
     });
     let query_text = match &scope {
         GrabScope::Arc { episodes, .. } => {
-            let mut nums: Vec<i64> = episodes
-                .iter()
-                .map(|(_, e)| *e)
-                .filter(|e| *e > 0)
-                .collect();
+            let mut nums: Vec<i64> = episodes.iter().map(|(_, e)| *e).filter(|e| *e > 0).collect();
             nums.sort_unstable();
             match (nums.first(), nums.last()) {
                 (Some(a), Some(b)) if a == b => format!("{title} {a}"),
@@ -125,9 +95,7 @@ pub fn SeasonGrab(
         GrabScope::Season(n) => format!("{title} S{n:02}"),
     };
     let scope_body = match &scope {
-        GrabScope::Arc { name, episodes } => {
-            json!({ "arc": { "name": name, "episodes": episodes.iter().map(|(s, e)| json!({ "s": s, "e": e })).collect::<Vec<_>>() } })
-        }
+        GrabScope::Arc { name, episodes } => json!({ "arc": { "name": name, "episodes": episodes.iter().map(|(s, e)| json!({ "s": s, "e": e })).collect::<Vec<_>>() } }),
         GrabScope::Season(n) => json!({ "seasonNumber": n }),
     };
     let title = StoredValue::new(title);
@@ -162,11 +130,7 @@ pub fn SeasonGrab(
     };
     let fail = move |e: api::ApiError| {
         ui.set("error");
-        msg.set(if e.message.is_empty() {
-            format!("HTTP {}", e.status)
-        } else {
-            e.message
-        });
+        msg.set(if e.message.is_empty() { format!("HTTP {}", e.status) } else { e.message });
     };
     let grab_auto = move || {
         ui.set("searching");
@@ -174,9 +138,7 @@ pub fn SeasonGrab(
         let req = post(json!({ "mode": "auto" }));
         leptos::task::spawn_local(async move {
             match req.await {
-                Ok(d)
-                    if d["result"].as_str() == Some("pending_confirm") && d["itemId"].is_i64() =>
-                {
+                Ok(d) if d["result"].as_str() == Some("pending_confirm") && d["itemId"].is_i64() => {
                     open.set(false);
                     grab_target.set(Some(GrabTarget {
                         item_id: d["itemId"].as_i64(),
@@ -189,13 +151,7 @@ pub fn SeasonGrab(
                         allow_regrab: false,
                     }));
                 }
-                Ok(d) => fail(api::ApiError {
-                    status: 0,
-                    message: d["error"]
-                        .as_str()
-                        .unwrap_or("Unexpected response")
-                        .to_owned(),
-                }),
+                Ok(d) => fail(api::ApiError { status: 0, message: d["error"].as_str().unwrap_or("Unexpected response").to_owned() }),
                 Err(e) => fail(e),
             }
         });
@@ -206,26 +162,13 @@ pub fn SeasonGrab(
         leptos::task::spawn_local(async move {
             match req.await {
                 Ok(d) => {
-                    let queued = d["queued"]
-                        .as_i64()
-                        .or(d["total"].as_i64())
-                        .unwrap_or(found);
+                    let queued = d["queued"].as_i64().or(d["total"].as_i64()).unwrap_or(found);
                     let failed = d["failed"].as_i64().unwrap_or(0);
                     let packs = d["packsGrabbed"].as_i64().unwrap_or(0);
                     let covered = d["coveredByPacks"].as_i64().unwrap_or(0);
-                    let pl = |k: i64, one: &str, many: &str| {
-                        if k == 1 {
-                            one.to_owned()
-                        } else {
-                            many.to_owned()
-                        }
-                    };
+                    let pl = |k: i64, one: &str, many: &str| if k == 1 { one.to_owned() } else { many.to_owned() };
                     let pack_line = if packs > 0 {
-                        format!(
-                            "Grabbed {packs} {} covering {covered} {} (downloading now). ",
-                            pl(packs, "pack", "packs"),
-                            pl(covered, "episode", "episodes")
-                        )
+                        format!("Grabbed {packs} {} covering {covered} {} (downloading now). ", pl(packs, "pack", "packs"), pl(covered, "episode", "episodes"))
                     } else {
                         String::new()
                     };
@@ -274,34 +217,22 @@ pub fn SeasonGrab(
                 }
                 Err(e) => {
                     manual.set(Vec::new());
-                    manual_error.set(if e.message.is_empty() {
-                        format!("HTTP {}", e.status)
-                    } else {
-                        e.message
-                    });
+                    manual_error.set(if e.message.is_empty() { format!("HTTP {}", e.status) } else { e.message });
                 }
             }
             manual_searching.set(false);
         });
     };
     let grab_chosen = move |c: Value| {
-        let key = Some(s(&c, "infoHash"))
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| s(&c, "title"));
+        let key = Some(s(&c, "infoHash")).filter(|h| !h.is_empty()).unwrap_or_else(|| s(&c, "title"));
         grabbing_key.set(Some(key));
-        let req = post(
-            json!({ "override": { "magnetUrl": c["magnetUrl"], "downloadUrl": c["downloadUrl"], "title": c["title"], "indexerName": c["indexerName"], "infoHash": c["infoHash"] } }),
-        );
+        let req = post(json!({ "override": { "magnetUrl": c["magnetUrl"], "downloadUrl": c["downloadUrl"], "title": c["title"], "indexerName": c["indexerName"], "infoHash": c["infoHash"] } }));
         leptos::task::spawn_local(async move {
             match req.await {
                 Ok(d) => {
                     ui.set("grabbed");
                     msg.set(match d["release"].as_object() {
-                        Some(r) => format!(
-                            "{} · {}",
-                            r.get("title").and_then(Value::as_str).unwrap_or_default(),
-                            r.get("indexer").and_then(Value::as_str).unwrap_or_default()
-                        ),
+                        Some(r) => format!("{} · {}", r.get("title").and_then(Value::as_str).unwrap_or_default(), r.get("indexer").and_then(Value::as_str).unwrap_or_default()),
                         None => "Sent to your download client.".into(),
                     });
                 }
@@ -311,16 +242,7 @@ pub fn SeasonGrab(
         });
     };
     let table = move |list: Vec<Value>, mark_auto: bool| {
-        let auto_hashes: Vec<String> = if mark_auto {
-            candidates
-                .get_untracked()
-                .iter()
-                .map(|c| s(c, "infoHash"))
-                .filter(|h| !h.is_empty())
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let auto_hashes: Vec<String> = if mark_auto { candidates.get_untracked().iter().map(|c| s(c, "infoHash")).filter(|h| !h.is_empty()).collect() } else { Vec::new() };
         view! {
             <div class="max-h-72 overflow-y-auto rounded border border-zinc-800">
                 <table class="w-full text-left text-xs">
@@ -538,13 +460,7 @@ impl Episode {
 }
 
 #[component]
-pub fn EpisodeGrabList(
-    tmdb_id: i64,
-    title: String,
-    year: Option<i64>,
-    episodes: Vec<Episode>,
-    is_admin: bool,
-) -> impl IntoView {
+pub fn EpisodeGrabList(tmdb_id: i64, title: String, year: Option<i64>, episodes: Vec<Episode>, is_admin: bool) -> impl IntoView {
     if episodes.is_empty() {
         return view! { <p class="text-[10px] text-zinc-500">"No episode data from TMDB for this scope."</p> }.into_any();
     }
@@ -593,26 +509,12 @@ pub fn EpisodeGrabList(
 
 /// A TMDB season tile, with its episodes on demand and the admin grab.
 #[component]
-pub fn SeasonCard(
-    tmdb_id: i64,
-    title: String,
-    year: Option<i64>,
-    season: Value,
-    is_admin: bool,
-) -> impl IntoView {
+pub fn SeasonCard(tmdb_id: i64, title: String, year: Option<i64>, season: Value, is_admin: bool) -> impl IntoView {
     let number = n(&season, "seasonNumber") as i64;
-    let name = season["name"]
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("Season {number}"));
+    let name = season["name"].as_str().map(str::to_owned).unwrap_or_else(|| format!("Season {number}"));
     let count = season["episodeCount"].as_i64();
-    let air = season["airDate"]
-        .as_str()
-        .map(|d| d.chars().take(4).collect::<String>());
-    let poster = season["posterPath"]
-        .as_str()
-        .filter(|p| !p.is_empty())
-        .map(|p| format!("https://image.tmdb.org/t/p/w185{p}"));
+    let air = season["airDate"].as_str().map(|d| d.chars().take(4).collect::<String>());
+    let poster = season["posterPath"].as_str().filter(|p| !p.is_empty()).map(|p| format!("https://image.tmdb.org/t/p/w185{p}"));
     let expanded = RwSignal::new(false);
     let episodes = RwSignal::new(None::<Vec<Episode>>);
     let loading = RwSignal::new(false);
@@ -630,12 +532,7 @@ pub fn SeasonCard(
         error.set(String::new());
         leptos::task::spawn_local(async move {
             match api::get::<Value>(format!("/api/tmdb/tv/{tmdb_id}/season/{number}")).await {
-                Ok(d) => episodes.set(Some(
-                    d["episodes"]
-                        .as_array()
-                        .map(|l| l.iter().map(|e| Episode::from_json(number, e)).collect())
-                        .unwrap_or_default(),
-                )),
+                Ok(d) => episodes.set(Some(d["episodes"].as_array().map(|l| l.iter().map(|e| Episode::from_json(number, e)).collect()).unwrap_or_default())),
                 Err(_) => error.set("Could not load episodes.".into()),
             }
             loading.set(false);
@@ -678,37 +575,19 @@ pub fn SeasonCard(
 
 /// A TMDB story arc, its episodes, and the admin grab of just that range.
 #[component]
-pub fn ArcCard(
-    tmdb_id: i64,
-    title: String,
-    year: Option<i64>,
-    arc: Value,
-    is_admin: bool,
-) -> impl IntoView {
+pub fn ArcCard(tmdb_id: i64, title: String, year: Option<i64>, arc: Value, is_admin: bool) -> impl IntoView {
     let name = s(&arc, "name");
-    let episodes: Vec<Episode> = arc["episodes"]
-        .as_array()
-        .map(|l| l.iter().map(|e| Episode::from_json(0, e)).collect())
-        .unwrap_or_default();
-    let mut nums: Vec<i64> = episodes
-        .iter()
-        .map(|e| e.episode)
-        .filter(|e| *e > 0)
-        .collect();
+    let episodes: Vec<Episode> = arc["episodes"].as_array().map(|l| l.iter().map(|e| Episode::from_json(0, e)).collect()).unwrap_or_default();
+    let mut nums: Vec<i64> = episodes.iter().map(|e| e.episode).filter(|e| *e > 0).collect();
     nums.sort_unstable();
     let range = match (nums.first(), nums.last()) {
         (Some(a), Some(b)) if a == b => Some(format!("Ep {a}")),
         (Some(a), Some(b)) => Some(format!("Eps {a}–{b}")),
         _ => None,
     };
-    let count = arc["episodeCount"]
-        .as_i64()
-        .unwrap_or(episodes.len() as i64);
+    let count = arc["episodeCount"].as_i64().unwrap_or(episodes.len() as i64);
     let expanded = RwSignal::new(false);
-    let scope = GrabScope::Arc {
-        name: name.clone(),
-        episodes: episodes.iter().map(|e| (e.season, e.episode)).collect(),
-    };
+    let scope = GrabScope::Arc { name: name.clone(), episodes: episodes.iter().map(|e| (e.season, e.episode)).collect() };
     let episodes = StoredValue::new(episodes);
     let title = StoredValue::new(title);
     view! {

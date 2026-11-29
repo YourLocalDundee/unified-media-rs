@@ -58,34 +58,16 @@ fn scope(req: &Request) -> Option<String> {
     match kind {
         "full" => Some("Full Series".into()),
         "seasons" => {
-            let seasons: Vec<i64> = req
-                .scope_seasons
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_default();
+            let seasons: Vec<i64> = req.scope_seasons.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
             match seasons.len() {
                 0 => None,
                 1 => Some(format!("Season {}", seasons[0])),
-                _ => Some(format!(
-                    "Seasons {}",
-                    seasons
-                        .iter()
-                        .map(i64::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )),
+                _ => Some(format!("Seasons {}", seasons.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))),
             }
         }
         "episodes" => {
-            let eps: Vec<Value> = req
-                .scope_episodes
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_default();
-            let eps: Vec<(i64, i64)> = eps
-                .iter()
-                .map(|e| (e["s"].as_i64().unwrap_or(0), e["e"].as_i64().unwrap_or(0)))
-                .collect();
+            let eps: Vec<Value> = req.scope_episodes.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+            let eps: Vec<(i64, i64)> = eps.iter().map(|e| (e["s"].as_i64().unwrap_or(0), e["e"].as_i64().unwrap_or(0))).collect();
             match eps.len() {
                 0 => None,
                 1 => Some(format!("S{:02}E{:02}", eps[0].0, eps[0].1)),
@@ -95,19 +77,11 @@ fn scope(req: &Request) -> Option<String> {
                     seasons.dedup();
                     let mut parts = Vec::new();
                     for season in seasons {
-                        let mut list: Vec<i64> = eps
-                            .iter()
-                            .filter(|(s, _)| *s == season)
-                            .map(|(_, e)| *e)
-                            .collect();
+                        let mut list: Vec<i64> = eps.iter().filter(|(s, _)| *s == season).map(|(_, e)| *e).collect();
                         list.sort_unstable();
                         let consecutive = list.windows(2).all(|w| w[1] == w[0] + 1);
                         if consecutive && list.len() > 1 {
-                            parts.push(format!(
-                                "S{season:02}E{:02}–E{:02}",
-                                list[0],
-                                list[list.len() - 1]
-                            ));
+                            parts.push(format!("S{season:02}E{:02}–E{:02}", list[0], list[list.len() - 1]));
                         } else {
                             parts.extend(list.iter().map(|e| format!("S{season:02}E{e:02}")));
                         }
@@ -148,10 +122,7 @@ fn RequestsPage() -> impl IntoView {
     let auth = use_auth();
     let query = use_query_map();
     let filter = Memo::new(move |_| {
-        query
-            .with(|q| q.get("filter"))
-            .filter(|f| FILTERS.iter().any(|(k, _)| k == f))
-            .unwrap_or_else(|| "all".into())
+        query.with(|q| q.get("filter")).filter(|f| FILTERS.iter().any(|(k, _)| k == f)).unwrap_or_else(|| "all".into())
     });
     let all = Resource::new(|| (), |_| api::get::<Vec<Request>>("/api/requests"));
     view! {
@@ -182,55 +153,32 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
     let expanded = RwSignal::new(None::<i64>);
     let grab_target = RwSignal::new(None::<GrabTarget>);
     Effect::new(move |_| {
-        if is_admin
-            && crate::browser::load("unified-requests-admin-mode").as_deref() == Some("true")
-        {
+        if is_admin && crate::browser::load("unified-requests-admin-mode").as_deref() == Some("true") {
             admin_mode.set(true);
         }
     });
-    let set_status = move |id: i64, status: &str| {
-        all_rows.update(|rows| {
-            if let Some(r) = rows.iter_mut().find(|r| r.id == id) {
-                r.status = status.to_owned();
-            }
-        })
-    };
-    let set_busy = move |id: i64, on: bool| {
-        busy.update(|b| {
-            if on {
-                b.push(id)
-            } else {
-                b.retain(|x| *x != id)
-            }
-        })
-    };
-
-    let count =
-        move |status: &str| all_rows.with(|r| r.iter().filter(|r| r.status == status).count());
-    let stat = move |label: &'static str, status: &'static str, colour: &'static str| {
-        view! {
-            <div class="flex flex-col gap-1 rounded-lg bg-zinc-900 px-5 py-4">
-                <p class="text-xs font-medium uppercase tracking-wide text-zinc-500">{label}</p>
-                <p class=format!("text-3xl font-bold {colour}")>{move || count(status)}</p>
-            </div>
+    let set_status = move |id: i64, status: &str| all_rows.update(|rows| {
+        if let Some(r) = rows.iter_mut().find(|r| r.id == id) {
+            r.status = status.to_owned();
         }
+    });
+    let set_busy = move |id: i64, on: bool| busy.update(|b| if on { b.push(id) } else { b.retain(|x| *x != id) });
+
+    let count = move |status: &str| all_rows.with(|r| r.iter().filter(|r| r.status == status).count());
+    let stat = move |label: &'static str, status: &'static str, colour: &'static str| view! {
+        <div class="flex flex-col gap-1 rounded-lg bg-zinc-900 px-5 py-4">
+            <p class="text-xs font-medium uppercase tracking-wide text-zinc-500">{label}</p>
+            <p class=format!("text-3xl font-bold {colour}")>{move || count(status)}</p>
+        </div>
     };
 
     let approve = move |id: i64| {
         set_busy(id, true);
         leptos::task::spawn_local(async move {
-            if let Ok(answer) = api::write::<Value>(
-                api::Method::Post,
-                format!("/api/requests/{id}/approve"),
-                None,
-            )
-            .await
-            {
+            if let Ok(answer) = api::write::<Value>(api::Method::Post, format!("/api/requests/{id}/approve"), None).await {
                 set_status(id, "approved");
                 if let Some(item_id) = answer["itemId"].as_i64() {
-                    if let Some(req) =
-                        all_rows.with_untracked(|r| r.iter().find(|r| r.id == id).cloned())
-                    {
+                    if let Some(req) = all_rows.with_untracked(|r| r.iter().find(|r| r.id == id).cloned()) {
                         grab_target.set(Some(target_of(&req, Some(item_id))));
                     }
                 }
@@ -244,14 +192,7 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
         }
         set_busy(id, true);
         leptos::task::spawn_local(async move {
-            if api::write::<Value>(
-                api::Method::Post,
-                format!("/api/requests/{id}/decline"),
-                None,
-            )
-            .await
-            .is_ok()
-            {
+            if api::write::<Value>(api::Method::Post, format!("/api/requests/{id}/decline"), None).await.is_ok() {
                 set_status(id, "declined");
             }
             set_busy(id, false);
@@ -264,10 +205,7 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
             }
             set_busy(id, true);
             leptos::task::spawn_local(async move {
-                if api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None)
-                    .await
-                    .is_ok()
-                {
+                if api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None).await.is_ok() {
                     all_rows.update(|r| r.retain(|x| x.id != id));
                     if expanded.get_untracked() == Some(id) {
                         expanded.set(None);
@@ -279,34 +217,15 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
             // Optimistic, as the reference: the row goes now and the delete is fire-and-forget.
             all_rows.update(|r| r.retain(|x| x.id != id));
             leptos::task::spawn_local(async move {
-                let _ =
-                    api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None)
-                        .await;
+                let _ = api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None).await;
             });
         }
     };
 
     let me_slots = me.clone();
-    let slots = move |kind: &str| {
-        all_rows.with(|r| {
-            r.iter()
-                .filter(|r| {
-                    r.user_id == me_slots
-                        && r.request_type.as_deref() == Some("quick")
-                        && (r.status == "approved" || r.status == "available")
-                        && r.media_type == kind
-                })
-                .count()
-        })
-    };
+    let slots = move |kind: &str| all_rows.with(|r| r.iter().filter(|r| r.user_id == me_slots && r.request_type.as_deref() == Some("quick") && (r.status == "approved" || r.status == "available") && r.media_type == kind).count());
     let me_meter = me.clone();
-    let show_meter = move || {
-        !admin_mode.get()
-            && all_rows.with(|r| {
-                r.iter()
-                    .any(|r| r.user_id == me_meter && r.request_type.as_deref() == Some("quick"))
-            })
-    };
+    let show_meter = move || !admin_mode.get() && all_rows.with(|r| r.iter().any(|r| r.user_id == me_meter && r.request_type.as_deref() == Some("quick")));
     let me_rows = StoredValue::new(me);
 
     view! {
@@ -433,28 +352,19 @@ fn RequestRow(
     on_delete: Callback<()>,
     on_status: Callback<String>,
 ) -> impl IntoView {
-    let preferred: Option<Value> = req
-        .preferred_release
-        .as_deref()
-        .and_then(|p| serde_json::from_str(p).ok());
+    let preferred: Option<Value> = req.preferred_release.as_deref().and_then(|p| serde_json::from_str(p).ok());
     let has_pick = preferred.is_some();
     let scope_text = scope(&req);
     let status = req.status.clone();
     let st = status.clone();
-    let can_expand = move || {
-        admin_mode.get() && (st == "approved" || st == "available" || (st == "pending" && has_pick))
-    };
+    let can_expand = move || admin_mode.get() && (st == "approved" || st == "available" || (st == "pending" && has_pick));
     let can_expand2 = can_expand.clone();
     let (label, badge_class) = status_badge(&status);
     let quick = req.request_type.as_deref() == Some("quick");
     let interactive = req.request_method.as_deref() == Some("interactive");
     let language = req.language.clone().filter(|l| l != "any");
     let username = req.username.clone().unwrap_or_default();
-    let delete_title = if quick && (status == "approved" || status == "available") {
-        "Delete to free quick slot"
-    } else {
-        "Delete request"
-    };
+    let delete_title = if quick && (status == "approved" || status == "available") { "Delete to free quick slot" } else { "Delete request" };
     let req_store = StoredValue::new(req.clone());
     let preferred = StoredValue::new(preferred);
     let scope_store = StoredValue::new(scope_text.clone());
@@ -545,10 +455,7 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
     let data = RwSignal::new(None::<Value>);
     let complete = |d: &Value| {
         d["progress"].as_f64() == Some(1.0)
-            || d["state"]
-                .as_str()
-                .map(str::to_lowercase)
-                .is_some_and(|s| s.contains("upload") || s == "seeding" || s == "imported")
+            || d["state"].as_str().map(str::to_lowercase).is_some_and(|s| s.contains("upload") || s == "seeding" || s == "imported")
     };
     fn poll(id: i64, interval: u32, data: RwSignal<Option<Value>>, complete: fn(&Value) -> bool) {
         leptos::task::spawn_local(async move {
@@ -571,8 +478,7 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
             poll(request_id, 5000, data, complete);
         }
     });
-    move || {
-        match data.get() {
+    move || match data.get() {
         None => view! { <p class="text-xs text-zinc-500 mt-1 animate-pulse">"Loading…"</p> }.into_any(),
         Some(d) if d["grabbed"].as_bool() != Some(true) => view! { <p class="text-xs text-zinc-500 mt-1">"Searching…"</p> }.into_any(),
         Some(d) if d["progress"].is_null() && d["state"].is_null() => view! { <p class="text-xs text-zinc-400 mt-1">"Grabbed — awaiting queue"</p> }.into_any(),
@@ -609,7 +515,6 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
             }
                 .into_any()
         }
-    }
     }
 }
 
@@ -653,11 +558,8 @@ fn GrabResults(req: Request) -> impl IntoView {
         loading.set(true);
         message.set(None);
         leptos::task::spawn_local(async move {
-            if let Ok(answer) = api::get::<Value>(format!("/api/requests/{id}/grab-results")).await
-            {
-                data.set(Some(
-                    Some(answer["results"].clone()).filter(|r| !r.is_null()),
-                ));
+            if let Ok(answer) = api::get::<Value>(format!("/api/requests/{id}/grab-results")).await {
+                data.set(Some(Some(answer["results"].clone()).filter(|r| !r.is_null())));
             }
             loading.set(false);
         });
@@ -671,21 +573,15 @@ fn GrabResults(req: Request) -> impl IntoView {
     let req = StoredValue::new(req);
     let override_grab = move |candidate: Value| {
         let r = candidate["result"].clone();
-        let key = Some(s(&r, "infoHash"))
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| s(&r, "title"));
+        let key = Some(s(&r, "infoHash")).filter(|h| !h.is_empty()).unwrap_or_else(|| s(&r, "title"));
         override_busy.set(Some(key));
         message.set(None);
-        let magnet = Some(s(&r, "magnetUrl"))
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| s(&r, "downloadUrl"));
+        let magnet = Some(s(&r, "magnetUrl")).filter(|m| !m.is_empty()).unwrap_or_else(|| s(&r, "downloadUrl"));
         let body = json!({ "magnetUrl": magnet, "title": r["title"], "indexerName": r["indexerName"], "infoHash": r["infoHash"] });
         leptos::task::spawn_local(async move {
             let answer = api::post::<Value>(format!("/api/requests/{id}/grab"), body).await;
             message.set(Some(match answer {
-                Ok(a) if a["status"].as_str() == Some("grabbed") => {
-                    "Override added to download client.".into()
-                }
+                Ok(a) if a["status"].as_str() == Some("grabbed") => "Override added to download client.".into(),
                 Ok(a) => a["error"].as_str().unwrap_or("Override failed.").to_owned(),
                 Err(e) if !e.message.is_empty() => e.message,
                 Err(_) => "Override failed.".into(),
@@ -800,12 +696,7 @@ fn GrabResults(req: Request) -> impl IntoView {
 /// The reference's `PreferredReleasePanel`: the release the user picked, approved as-is, with an
 /// auto-search instead, or with a different release found here.
 #[component]
-fn PreferredPanel(
-    release: Value,
-    req: Request,
-    scope_label: Option<String>,
-    on_status: Callback<String>,
-) -> impl IntoView {
+fn PreferredPanel(release: Value, req: Request, scope_label: Option<String>, on_status: Callback<String>) -> impl IntoView {
     let id = req.id;
     let approving_pick = RwSignal::new(false);
     let approving_auto = RwSignal::new(false);
@@ -826,13 +717,7 @@ fn PreferredPanel(
         approving_pick.set(true);
         message.set(None);
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(
-                api::Method::Post,
-                format!("/api/requests/{id}/approve"),
-                None,
-            )
-            .await
-            {
+            match api::write::<Value>(api::Method::Post, format!("/api/requests/{id}/approve"), None).await {
                 Ok(a) => {
                     if a["pickGrabbed"].as_bool() == Some(false) {
                         message.set(Some("Approved — the pick was not grabbed: this item already has a download in progress.".into()));
@@ -848,12 +733,7 @@ fn PreferredPanel(
         approving_auto.set(true);
         message.set(None);
         leptos::task::spawn_local(async move {
-            match api::post::<Value>(
-                format!("/api/requests/{id}/approve"),
-                json!({ "ignorePreferred": true }),
-            )
-            .await
-            {
+            match api::post::<Value>(format!("/api/requests/{id}/approve"), json!({ "ignorePreferred": true })).await {
                 Ok(a) => {
                     on_status.run("approved".into());
                     if let Some(item_id) = a["itemId"].as_i64() {
@@ -876,11 +756,7 @@ fn PreferredPanel(
         leptos::task::spawn_local(async move {
             match torrent_search(q, media_type.get_value()).await {
                 Ok(mut list) => {
-                    list.sort_by(|a, b| {
-                        n(b, "seeders")
-                            .partial_cmp(&n(a, "seeders"))
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    });
+                    list.sort_by(|a, b| n(b, "seeders").partial_cmp(&n(a, "seeders")).unwrap_or(std::cmp::Ordering::Equal));
                     search_results.set(list);
                 }
                 Err(e) => search_error.set(Some(e)),
@@ -889,12 +765,7 @@ fn PreferredPanel(
         });
     };
     let approve_override = move || {
-        let Some(r) = picked
-            .get_untracked()
-            .and_then(|i| search_results.with_untracked(|l| l.get(i).cloned()))
-        else {
-            return;
-        };
+        let Some(r) = picked.get_untracked().and_then(|i| search_results.with_untracked(|l| l.get(i).cloned())) else { return };
         submitting.set(true);
         message.set(None);
         let body = json!({ "overrideRelease": crate::grab::picked_torrent(&r) });
@@ -911,14 +782,8 @@ fn PreferredPanel(
             submitting.set(false);
         });
     };
-    let (quick, language) = req.with_value(|r| {
-        (
-            r.request_type.as_deref() == Some("quick"),
-            r.language.clone().filter(|l| l != "any"),
-        )
-    });
-    let small_btn =
-        "rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50";
+    let (quick, language) = req.with_value(|r| (r.request_type.as_deref() == Some("quick"), r.language.clone().filter(|l| l != "any")));
+    let small_btn = "rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50";
     view! {
         <tr>
             <td colspan="9" class="bg-card border-b border-border px-4 pb-4 pt-3">
@@ -1040,3 +905,4 @@ fn PreferredPanel(
         </tr>
     }
 }
+

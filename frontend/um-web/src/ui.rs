@@ -13,9 +13,7 @@ pub fn badge(variant: &str) -> String {
         "outline" => "border-border text-foreground",
         _ => "bg-primary/20 text-primary border-primary/30",
     };
-    format!(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {colours}"
-    )
+    format!("inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {colours}")
 }
 
 /// `buttonVariants({ variant, size })`.
@@ -23,9 +21,7 @@ pub fn button(variant: &str, size: &str) -> String {
     let colours = match variant {
         "secondary" => "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         "ghost" => "hover:bg-accent hover:text-accent-foreground",
-        "outline" => {
-            "border border-border bg-background hover:bg-accent hover:text-accent-foreground"
-        }
+        "outline" => "border border-border bg-background hover:bg-accent hover:text-accent-foreground",
         "destructive" => "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         "link" => "text-primary underline-offset-4 hover:underline",
         _ => "bg-primary text-primary-foreground hover:bg-primary/90",
@@ -44,18 +40,14 @@ pub fn button(variant: &str, size: &str) -> String {
 }
 
 /// The input style the reference's forms share.
-pub const INPUT: &str =
-    "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground \
+pub const INPUT: &str = "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground \
      placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary";
 
 /// The card style the reference's pages share.
 pub const CARD: &str = "rounded-xl border border-border bg-card p-5";
 
 #[component]
-pub fn Spinner(
-    #[prop(optional)] size: &'static str,
-    #[prop(optional)] class: &'static str,
-) -> impl IntoView {
+pub fn Spinner(#[prop(optional)] size: &'static str, #[prop(optional)] class: &'static str) -> impl IntoView {
     let size = match size {
         "sm" => "h-4 w-4",
         "lg" => "h-10 w-10",
@@ -142,11 +134,7 @@ pub fn bytes(n: f64) -> String {
     }
     // `parseFloat(x.toFixed(1))`: one decimal, and none when it is zero ("1 KB", "1.5 KB").
     let text = format!("{value:.1}");
-    format!(
-        "{} {}",
-        text.strip_suffix(".0").unwrap_or(&text),
-        units[unit]
-    )
+    format!("{} {}", text.strip_suffix(".0").unwrap_or(&text), units[unit])
 }
 
 /// `1h 23m` from 100-ns ticks, the reference's `formatRuntime`.
@@ -198,9 +186,7 @@ pub fn date(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ][(m - 1) as usize];
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(m - 1) as usize];
     format!("{month} {d}, {y}")
 }
 
@@ -233,34 +219,75 @@ pub fn enc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
     out
 }
 
+
 /// A date as `November 28, 2026`, the reference's `formatDate`.
 pub fn date_long(ms: i64) -> String {
     let short = date(ms);
     let (month, rest) = short.split_once(' ').unwrap_or((&short, ""));
     let full = match month {
-        "Jan" => "January",
-        "Feb" => "February",
-        "Mar" => "March",
-        "Apr" => "April",
-        "May" => "May",
-        "Jun" => "June",
-        "Jul" => "July",
-        "Aug" => "August",
-        "Sep" => "September",
-        "Oct" => "October",
-        "Nov" => "November",
-        _ => "December",
+        "Jan" => "January", "Feb" => "February", "Mar" => "March", "Apr" => "April", "May" => "May", "Jun" => "June",
+        "Jul" => "July", "Aug" => "August", "Sep" => "September", "Oct" => "October", "Nov" => "November", _ => "December",
     };
     format!("{full} {rest}")
+}
+
+/// A timestamp as the browser's own locale writes it (`toLocaleString`), for pages that load
+/// their rows in the browser. On the server (never shown for those pages) a UTC fallback.
+pub fn local_date_time(ms: i64) -> String {
+    #[cfg(feature = "hydrate")]
+    {
+        let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64));
+        String::from(d.to_locale_string("en-US", &wasm_bindgen::JsValue::UNDEFINED))
+    }
+    #[cfg(not(feature = "hydrate"))]
+    {
+        let mins = ms.div_euclid(60_000);
+        format!("{} {:02}:{:02}", date(ms), mins.div_euclid(60).rem_euclid(24), mins.rem_euclid(60))
+    }
+}
+
+/// The date half of [`local_date_time`] (`toLocaleDateString`).
+pub fn local_date(ms: i64) -> String {
+    #[cfg(feature = "hydrate")]
+    {
+        let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64));
+        String::from(d.to_locale_date_string("en-US", &wasm_bindgen::JsValue::UNDEFINED))
+    }
+    #[cfg(not(feature = "hydrate"))]
+    {
+        date(ms)
+    }
+}
+
+/// The time half, hours and minutes (`toLocaleTimeString([], {hour, minute})`).
+pub fn local_time(ms: i64, seconds: bool) -> String {
+    #[cfg(feature = "hydrate")]
+    {
+        let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64));
+        let opts = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&opts, &"hour".into(), &"2-digit".into());
+        let _ = js_sys::Reflect::set(&opts, &"minute".into(), &"2-digit".into());
+        if seconds {
+            let _ = js_sys::Reflect::set(&opts, &"second".into(), &"2-digit".into());
+        }
+        String::from(d.to_locale_time_string_with_options("en-US", &opts))
+    }
+    #[cfg(not(feature = "hydrate"))]
+    {
+        let secs = ms.div_euclid(1000);
+        if seconds {
+            format!("{:02}:{:02}:{:02}", secs.div_euclid(3600).rem_euclid(24), secs.div_euclid(60).rem_euclid(60), secs.rem_euclid(60))
+        } else {
+            format!("{:02}:{:02}", secs.div_euclid(3600).rem_euclid(24), secs.div_euclid(60).rem_euclid(60))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -278,3 +305,4 @@ mod tests {
         assert_eq!(enc("a b&c"), "a%20b%26c");
     }
 }
+

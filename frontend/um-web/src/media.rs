@@ -6,10 +6,7 @@ use crate::models::MediaItem;
 use crate::ui::tmdb_image;
 
 /// The reference's `resolveCardImage`: the item's poster, else its show's, else either backdrop.
-pub fn card_image(
-    item: &MediaItem,
-    series: Option<(&Option<String>, &Option<String>)>,
-) -> Option<String> {
+pub fn card_image(item: &MediaItem, series: Option<(&Option<String>, &Option<String>)>) -> Option<String> {
     let (s_poster, s_backdrop) = series.unwrap_or((&None, &None));
     tmdb_image(item.poster_path.as_deref(), "w342")
         .or_else(|| tmdb_image(s_poster.as_deref(), "w342"))
@@ -45,13 +42,7 @@ pub fn MediaCard(
         "w-[120px] sm:w-[160px]"
     };
     let aspect = if wide { "aspect-video" } else { "aspect-[2/3]" };
-    let badge = (show_type_badge && !kind.is_empty()).then(|| {
-        if kind == "Series" {
-            "TV".to_owned()
-        } else {
-            kind.clone()
-        }
-    });
+    let badge = (show_type_badge && !kind.is_empty()).then(|| if kind == "Series" { "TV".to_owned() } else { kind.clone() });
     let title_img = title.clone();
     let title_alt = title.clone();
     view! {

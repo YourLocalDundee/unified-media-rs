@@ -46,6 +46,7 @@ pub struct AppState {
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/playback/{media_id}", get(playback))
         // One wildcard rather than a route per shape: the shapes are decided by
         // `HlsRequest::parse`, which is the only thing allowed to have an opinion about them.
         .route("/hls/{media_id}/{*rest}", get(hls))
@@ -59,6 +60,25 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/subtitles/{media_id}/{index}", get(external_subtitle))
         .with_state(state)
+}
+
+/// `GET /playback/{media_id}` — what the player needs to start this title
+/// ([`crate::playback::describe`]); 404 when there is no playable item by that id.
+async fn playback(
+    State(state): State<Arc<AppState>>,
+    AxumPath(media_id): AxumPath<String>,
+) -> Response {
+    let Ok(id) = MediaId::parse(&media_id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match crate::playback::describe(&state.pool, &state.prober, id.as_str()).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => {
+            tracing::warn!(error = %err, "describing playback");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 /// Whether the service is serving, and what the subtitle jobs last did.

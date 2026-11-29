@@ -24,10 +24,7 @@ impl AuthUser {
 
     /// The display name, else the username.
     pub fn shown_name(&self) -> String {
-        self.display_name
-            .clone()
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| self.username.clone())
+        self.display_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| self.username.clone())
     }
 }
 
@@ -49,10 +46,7 @@ impl Auth {
 }
 
 pub fn provide_auth() {
-    let user = Resource::new(
-        || (),
-        |_| async { api::get::<AuthUser>("/api/auth/me").await.ok() },
-    );
+    let user = Resource::new(|| (), |_| async { api::get::<AuthUser>("/api/auth/me").await.ok() });
     provide_context(Auth { user });
 }
 

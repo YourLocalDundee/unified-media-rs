@@ -26,9 +26,11 @@ send_wrapper = { version = "0.6", features = ["futures"] }
 
 # server
 leptos_axum = { version = "0.8", optional = true }
-axum = { workspace = true, optional = true }
+axum = { workspace = true, optional = true, features = ["ws"] }
 tokio = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["stream"], optional = true }
+tokio-tungstenite = { version = "0.29", optional = true }
+futures = { workspace = true, optional = true }
 tower-http = { version = "0.6", features = ["fs"], optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
@@ -40,7 +42,7 @@ console_error_panic_hook = { version = "0.1", optional = true }
 js-sys = { version = "0.3", optional = true }
 futures-channel = { version = "0.3", optional = true }
 gloo-net = { version = "0.6", features = ["http", "json"], optional = true }
-web-sys = { version = "0.3", features = ["Storage", "Window", "Document", "Element", "DomTokenList", "HtmlElement", "HtmlHeadElement", "HtmlMediaElement", "HtmlVideoElement", "MediaQueryList", "Location", "Navigator", "ServiceWorkerContainer", "HtmlFormElement", "HtmlInputElement", "EventTarget", "PushManager", "PushSubscription", "PushSubscriptionJson", "PushSubscriptionOptionsInit", "ServiceWorkerRegistration", "Notification", "NotificationPermission", "Clipboard"], optional = true }
+web-sys = { version = "0.3", features = ["Storage", "Window", "Document", "Element", "DomTokenList", "HtmlElement", "HtmlHeadElement", "HtmlMediaElement", "HtmlVideoElement", "MediaQueryList", "Location", "Navigator", "ServiceWorkerContainer", "HtmlFormElement", "HtmlInputElement", "EventTarget", "PushManager", "PushSubscription", "PushSubscriptionJson", "PushSubscriptionOptionsInit", "ServiceWorkerRegistration", "Notification", "NotificationPermission", "Clipboard", "TextTrack", "TextTrackList", "TextTrackMode", "MediaError", "TimeRanges", "Node", "KeyboardEvent", "Event", "WebSocket", "MessageEvent", "CloseEvent"], optional = true }
 
 [features]
 hydrate = [
@@ -58,6 +60,8 @@ ssr = [
     "dep:axum",
     "dep:tokio",
     "dep:reqwest",
+    "dep:tokio-tungstenite",
+    "dep:futures",
     "dep:tower-http",
     "dep:tracing",
     "dep:tracing-subscriber",

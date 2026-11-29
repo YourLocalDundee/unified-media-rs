@@ -11,6 +11,7 @@
 //! run at once, and the segment cache they write into.
 
 pub mod codecs;
+pub mod playback;
 pub mod probe;
 pub mod routes;
 pub mod segments;

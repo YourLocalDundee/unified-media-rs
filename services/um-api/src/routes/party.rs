@@ -1,13 +1,11 @@
 //! Watch parties — the REST half.
 //!
-//! The realtime side is a separate WebSocket server on :3002 and is explicitly not a documented
-//! HTTP route, so nothing here touches a socket. What that costs is worth naming rather than
-//! leaving implicit: the reference's create and join handlers also seed the socket server's
-//! in-memory state, and its delete and last-member-out paths tear it down and fan a `party_ended`
-//! frame. Those calls have no counterpart here, so a party created through this service exists
-//! durably and has no live state until something builds the socket half. Every durable effect —
-//! the party row, the member rows, the checkpoint columns the socket server rehydrates from — is
-//! written exactly as the reference writes it, which is what that half will need.
+//! The live half — the socket every member's player holds open, and the in-memory party state
+//! behind it — is [`crate::party_ws`]. The reference's create and join seeded that state; here a
+//! party comes live when its first member's socket joins, from the same durable rows (the party,
+//! the members, the checkpoint columns), which every handler below writes exactly as the
+//! reference writes them. Ending a party (the host, or the last member leaving) tells the live
+//! half, which sends `party_ended` and closes the sockets, as the reference's teardown did.
 //!
 //! Two things in here look like inconsistencies and are copied deliberately:
 //!
@@ -116,6 +114,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/party", post(create))
         .route("/api/party/guest-session", post(guest_session))
         .route("/api/party/join", post(join))
+        .route("/api/party/ws", get(crate::party_ws::upgrade))
         .route("/api/party/{party_id}", get(detail).delete(end))
         .route("/api/party/{party_id}/leave", post(leave))
 }
@@ -686,6 +685,7 @@ async fn end(
     if let Err(err) = um_db::writes::watch::end_party(&state.pool, &party_id, now_ms()).await {
         return server_error("ending a watch party", err);
     }
+    crate::party_ws::ended(&party_id).await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -716,9 +716,12 @@ async fn leave(
     )
     .await
     {
-        // The socket teardown the reference does on `ended` has no counterpart here; see the
-        // module header.
-        Ok(_ended) => Json(json!({ "ok": true })).into_response(),
+        Ok(ended) => {
+            if ended {
+                crate::party_ws::ended(&party_id).await;
+            }
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(err) => server_error("leaving a watch party", err),
     }
 }

@@ -16,7 +16,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use um_auth::extract::RequireUser;
+use um_auth::extract::{MaybeSession, RequireUser};
 
 use crate::routes::params::js_parse_int;
 use crate::routes::{error, server_error};
@@ -26,6 +26,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/media/stream/{id}", get(stream))
+        .route("/api/media/items/{id}/playback", get(playback_info))
         .route("/api/media/hls/{id}/{*slug}", get(hls))
         .route(
             "/api/media/subtitles/embedded/{id}/{stream_index}",
@@ -342,6 +343,64 @@ async fn want_subtitle(
         content,
     )
         .into_response()
+}
+
+/// `GET /api/media/items/{id}/playback` — what the player needs to start this title, from
+/// um-media's prober, with the caller's resume position added and a fresh play-session id. The
+/// reference built this while rendering `/watch/{id}`; not in its route list.
+async fn playback_info(
+    State(state): State<Arc<AppState>>,
+    MaybeSession(session): MaybeSession,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(base) = state.media_url.as_deref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The media service is not configured",
+        );
+    };
+    let response = match reqwest::Client::new()
+        .get(format!("{base}/playback/{}", segment(&id)))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::warn!(error = %err, "the media service did not answer");
+            return error(StatusCode::BAD_GATEWAY, "The media service did not answer");
+        }
+    };
+    if response.status().as_u16() == 404 {
+        return error(StatusCode::NOT_FOUND, "Not found");
+    }
+    let Ok(mut data) = response.json::<serde_json::Value>().await else {
+        return error(StatusCode::BAD_GATEWAY, "The media service did not answer");
+    };
+    if let Some(session) = session {
+        let ticks = um_db::queries::watch::position_ticks(&state.pool, &session.user_id, &id)
+            .await
+            .unwrap_or(0);
+        data["resumePositionTicks"] = json!(ticks);
+        data["selfUserId"] = json!(session.user_id);
+    }
+    data["playSessionId"] = json!(uuid_like());
+    Json(data).into_response()
+}
+
+/// A random version-4-shaped id, as the reference's `crypto.randomUUID()` gave the player.
+fn uuid_like() -> String {
+    let mut bytes: [u8; 16] = rand::random();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
 }
 
 #[cfg(test)]

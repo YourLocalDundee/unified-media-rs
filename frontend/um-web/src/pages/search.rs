@@ -30,37 +30,18 @@ pub fn Search() -> impl IntoView {
     let params = Memo::new(move |_| {
         query.with(|p| {
             let q = p.get("q").map(|q| q.trim().to_owned()).unwrap_or_default();
-            let page = p
-                .get("page")
-                .and_then(|n| n.parse::<i64>().ok())
-                .unwrap_or(1)
-                .max(1);
-            let kind = p
-                .get("type")
-                .filter(|t| t == "movie" || t == "tv")
-                .unwrap_or_else(|| "all".into());
+            let page = p.get("page").and_then(|n| n.parse::<i64>().ok()).unwrap_or(1).max(1);
+            let kind = p.get("type").filter(|t| t == "movie" || t == "tv").unwrap_or_else(|| "all".into());
             (q, page, kind)
         })
     });
-    let found = Resource::new(
-        move || params.get(),
-        |(q, page, kind)| async move {
-            if q.is_empty() {
-                return None;
-            }
-            let data = api::get::<SearchPage>(format!(
-                "/api/search?q={}&type={kind}&page={page}",
-                enc(&q)
-            ))
-            .await
-            .unwrap_or_default();
-            Some(Found {
-                total_results: data.total_results,
-                total_pages: data.total_pages,
-                items: annotate(data.results).await,
-            })
-        },
-    );
+    let found = Resource::new(move || params.get(), |(q, page, kind)| async move {
+        if q.is_empty() {
+            return None;
+        }
+        let data = api::get::<SearchPage>(format!("/api/search?q={}&type={kind}&page={page}", enc(&q))).await.unwrap_or_default();
+        Some(Found { total_results: data.total_results, total_pages: data.total_pages, items: annotate(data.results).await })
+    });
 
     // The reference's SearchInput: typing navigates after 300 ms, Enter at once.
     let navigate = use_navigate();
@@ -69,11 +50,7 @@ pub fn Search() -> impl IntoView {
     let generation = StoredValue::new(0u32);
     let go = move |q: String| {
         let trimmed = q.trim().to_owned();
-        let target = if trimmed.is_empty() {
-            "/search".to_owned()
-        } else {
-            format!("/search?q={}", enc(&trimmed))
-        };
+        let target = if trimmed.is_empty() { "/search".to_owned() } else { format!("/search?q={}", enc(&trimmed)) };
         navigate(&target, Default::default());
     };
     let go = StoredValue::new(go);

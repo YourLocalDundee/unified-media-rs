@@ -64,6 +64,8 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/requests") view=pages::requests::Requests />
                     <Route path=path!("/history") view=pages::history::History />
                     <Route path=path!("/downloads") view=pages::downloads::Downloads />
+                    <Route path=path!("/watch/:id") view=pages::player::Watch />
+                    <Route path=path!("/play/:id") view=pages::player::Play />
                     <Route path=path!("/join") view=pages::party::Join />
                     <Route path=path!("/offline") view=pages::Offline />
                     <Route path=path!("/register") view=pages::account::Register />
@@ -79,6 +81,24 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/settings/advanced") view=pages::settings::Advanced />
                     <Route path=path!("/settings/about") view=pages::settings::About />
                     <Route path=path!("/settings/torrent") view=pages::settings::Torrent />
+                    <Route path=path!("/admin") view=pages::admin::AdminHome />
+                    <Route path=path!("/admin/requests") view=pages::admin::AdminRequests />
+                    <Route path=path!("/admin/activity") view=pages::admin::Activity />
+                    <Route path=path!("/admin/server") view=pages::admin::Server />
+                    <Route path=path!("/admin/audit") view=pages::admin::Audit />
+                    <Route path=path!("/admin/settings") view=pages::admin::AdminSettings />
+                    <Route path=path!("/admin/monitoring") view=pages::admin::Monitoring />
+                    <Route path=path!("/admin/media-server") view=pages::admin::MediaServer />
+                    <Route path=path!("/admin/users") view=pages::admin_users::Users />
+                    <Route path=path!("/admin/users/:id") view=pages::admin_users::UserDetail />
+                    <Route path=path!("/admin/collections") view=pages::admin_collections::Collections />
+                    <Route path=path!("/admin/subtitles") view=pages::admin_subtitles::Subtitles />
+                    <Route path=path!("/admin/quality-profiles") view=pages::admin_quality::QualityProfiles />
+                    <Route path=path!("/admin/indexers") view=pages::admin_indexers::Indexers />
+                    <Route path=path!("/admin/indexers/search") view=pages::admin_indexers::IndexerSearch />
+                    <Route path=path!("/admin/indexers/compare") view=pages::admin_indexers::Compare />
+                    <Route path=path!("/admin/automation") view=pages::admin_automation::Automation />
+                    <Route path=path!("/admin/automation/bridge") view=pages::admin_automation::Bridge />
                 </Routes>
             </Shell>
         </Router>
@@ -91,8 +111,7 @@ fn register_service_worker() {
         // Only on a secure origin: elsewhere (plain http on the LAN) the browser has no
         // serviceWorker at all, and calling into it throws.
         let navigator = window.navigator();
-        let container =
-            js_sys::Reflect::get(&navigator, &"serviceWorker".into()).unwrap_or_default();
+        let container = js_sys::Reflect::get(&navigator, &"serviceWorker".into()).unwrap_or_default();
         if window.is_secure_context() && !container.is_undefined() && !container.is_null() {
             let _ = navigator.service_worker().register("/sw.js");
         }

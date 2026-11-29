@@ -86,6 +86,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/admin/users/{id}/reset-password", post(reset_password))
         .route("/api/admin/users/{id}/monitoring", get(user_monitoring))
         .route("/api/admin/stats", get(stats))
+        .route("/api/admin/overview", get(overview))
         .route("/api/admin/monitoring", get(monitoring))
         .route("/api/admin/activity", get(activity))
         .route("/api/admin/activity/export", get(activity_export))
@@ -610,6 +611,18 @@ async fn audit(
 const FEED_PAGE_SIZE: i64 = 50;
 
 const MAX_FEED_PAGE: i64 = 9_007_199_254_740_991 / FEED_PAGE_SIZE;
+
+/// `GET /api/admin/overview` — the overview page's figures, which the reference's page read from
+/// the database while rendering. Not in the reference's route list.
+async fn overview(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    match um_db::queries::admin::overview(&state.pool, now_ms()).await {
+        Ok(v) => Json(v).into_response(),
+        Err(err) => server_error("reading the overview", err),
+    }
+}
 
 /// `GET /api/admin/stats` — the three numbers the dashboard widgets read.
 async fn stats(

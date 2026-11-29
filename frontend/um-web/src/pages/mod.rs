@@ -3,23 +3,28 @@
 use leptos::prelude::*;
 
 pub mod account;
+pub mod admin;
+pub mod admin_automation;
+pub mod admin_collections;
+pub mod admin_indexers;
+pub mod admin_quality;
+pub mod admin_subtitles;
+pub mod admin_users;
 pub mod browse;
 pub mod dashboard;
 pub mod downloads;
 pub mod history;
 pub mod library;
 pub mod party;
+pub mod player;
+pub mod player_party;
+pub mod player_tools;
 pub mod requests;
 pub mod search;
 pub mod settings;
 pub mod torrent_settings;
 
-fn centred(
-    big: &'static str,
-    title: &'static str,
-    text: &'static str,
-    link: &'static str,
-) -> impl IntoView {
+fn centred(big: &'static str, title: &'static str, text: &'static str, link: &'static str) -> impl IntoView {
     view! {
         <div class="flex min-h-[60vh] flex-col items-center justify-center px-6 text-center">
             <div class="max-w-md space-y-4">
@@ -45,12 +50,7 @@ pub fn NotFound() -> impl IntoView {
     if let Some(response) = use_context::<leptos_axum::ResponseOptions>() {
         response.set_status(axum::http::StatusCode::NOT_FOUND);
     }
-    centred(
-        "404",
-        "Page not found",
-        "The page you are looking for does not exist or may have been moved.",
-        "Go home",
-    )
+    centred("404", "Page not found", "The page you are looking for does not exist or may have been moved.", "Go home")
 }
 
 #[component]

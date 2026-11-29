@@ -18,36 +18,11 @@ struct NavItem {
 
 fn nav_items() -> [NavItem; 5] {
     [
-        NavItem {
-            href: "/",
-            label: "Dashboard",
-            icon: |c| icons::home(c).into_any(),
-            admin_only: false,
-        },
-        NavItem {
-            href: "/browse",
-            label: "Browse",
-            icon: |c| icons::film(c).into_any(),
-            admin_only: false,
-        },
-        NavItem {
-            href: "/library",
-            label: "Library",
-            icon: |c| icons::library(c).into_any(),
-            admin_only: false,
-        },
-        NavItem {
-            href: "/requests",
-            label: "Requests",
-            icon: |c| icons::clipboard_list(c).into_any(),
-            admin_only: false,
-        },
-        NavItem {
-            href: "/downloads",
-            label: "Downloads",
-            icon: |c| icons::download(c).into_any(),
-            admin_only: true,
-        },
+        NavItem { href: "/", label: "Dashboard", icon: |c| icons::home(c).into_any(), admin_only: false },
+        NavItem { href: "/browse", label: "Browse", icon: |c| icons::film(c).into_any(), admin_only: false },
+        NavItem { href: "/library", label: "Library", icon: |c| icons::library(c).into_any(), admin_only: false },
+        NavItem { href: "/requests", label: "Requests", icon: |c| icons::clipboard_list(c).into_any(), admin_only: false },
+        NavItem { href: "/downloads", label: "Downloads", icon: |c| icons::download(c).into_any(), admin_only: true },
     ]
 }
 
@@ -70,9 +45,7 @@ pub fn Shell(children: Children) -> impl IntoView {
         let path = location.pathname.get();
         path.starts_with("/watch/")
             || path.starts_with("/play/")
-            || BARE_PATHS
-                .iter()
-                .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+            || BARE_PATHS.iter().any(|p| path == *p || path.starts_with(&format!("{p}/")))
     };
     view! {
         <div class=move || if bare() { "contents" } else { "flex h-screen overflow-hidden bg-background" }>
@@ -278,17 +251,9 @@ fn LoginWidget() -> impl IntoView {
                     crate::browser::reload_to("/change-password");
                 }
                 Ok(_) => crate::browser::reload_to(""),
-                Err(err) if err.status == 429 => {
-                    error.set("Too many attempts. Please wait before trying again.".into())
-                }
-                Err(err) if err.status == 0 => {
-                    error.set("An unexpected error occurred. Please try again.".into())
-                }
-                Err(err) => error.set(if err.message.is_empty() {
-                    "Invalid username or password.".into()
-                } else {
-                    err.message
-                }),
+                Err(err) if err.status == 429 => error.set("Too many attempts. Please wait before trying again.".into()),
+                Err(err) if err.status == 0 => error.set("An unexpected error occurred. Please try again.".into()),
+                Err(err) => error.set(if err.message.is_empty() { "Invalid username or password.".into() } else { err.message }),
             }
         }
     });

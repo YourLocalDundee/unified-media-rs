@@ -68,12 +68,14 @@ RUN find crates services frontend tools -name '*.rs' -exec touch {} + \
 FROM debian:trixie-slim AS runtime
 
 # Unlike the other services, this one shells out. ffmpeg brings both binaries this needs — ffmpeg
-# for the transcode and ffprobe for the stream probe — along with the VAAPI drivers, and it is the
+# for the transcode and ffprobe for the stream probe — and it is the
 # same package the app image installs, so both sides run the same encoder during the cutover.
+# --no-install-recommends leaves out ffmpeg's VA-API drivers, so the Intel one is named here, as
+# the app image does; without it the VAAPI tier fails on the first file that needs a re-encode.
 # It is most of the image size, and there is no way around it: the alternative is a static build
 # with a different codec set to the one the old app was validated against.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && apt-get install -y --no-install-recommends ca-certificates ffmpeg intel-media-va-driver \
  && rm -rf /var/lib/apt/lists/*
 
 # Runs unprivileged, as the uid that owns the database volume.
@@ -98,6 +100,9 @@ RUN apt-get update \
 #     the service comes up looking healthy and only fails on the first HEVC file somebody plays.
 #     A per-request `?hw=software` is the way to play something without the device; it comes from
 #     the Hardware Acceleration playback preference and reaches only the manifest request.
+# The Intel media driver: VA-API hardware transcoding on minime (Alder Lake N, Gen12). Without
+# LIBVA_DRIVER_NAME libva probes every driver and can fail silently in a headless container.
+ENV LIBVA_DRIVER_NAME=iHD
 USER 1001
 
 COPY --from=build /build/target/release/um-media /usr/local/bin/um-media

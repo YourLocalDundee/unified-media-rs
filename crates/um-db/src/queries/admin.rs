@@ -744,3 +744,90 @@ pub async fn server_counts(pool: &SqlitePool) -> Result<ServerCounts> {
     .await?;
     Ok(row)
 }
+
+/// The admin overview's figures, the reference's overview page queries: user count, viewers
+/// active in the last day, total watch seconds, the most-watched title of the last 30 days, the
+/// 20 newest audit entries, sessions seen in the last five minutes, and watches per day over the
+/// last 14 days.
+pub async fn overview(pool: &SqlitePool, now: i64) -> Result<serde_json::Value> {
+    use sqlx::Row;
+    let day = 86_400_000i64;
+    let total_users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'user'")
+        .fetch_one(pool)
+        .await?;
+    let active_today: i64 =
+        sqlx::query_scalar("SELECT COUNT(DISTINCT user_id) FROM sessions WHERE last_seen > ?")
+            .bind(now - day)
+            .fetch_one(pool)
+            .await?;
+    let total_watch_sec: f64 =
+        sqlx::query_scalar("SELECT CAST(COALESCE(SUM(watched_sec), 0) AS REAL) FROM watch_events")
+            .fetch_one(pool)
+            .await?;
+    let most = sqlx::query(
+        "SELECT item_title, series_title, COUNT(*) AS c FROM watch_events WHERE started_at > ? \
+         GROUP BY item_id ORDER BY c DESC LIMIT 1",
+    )
+    .bind(now - 30 * day)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| {
+        serde_json::json!({
+            "item_title": r.try_get::<Option<String>, _>("item_title").ok().flatten(),
+            "series_title": r.try_get::<Option<String>, _>("series_title").ok().flatten(),
+            "c": r.try_get::<i64, _>("c").unwrap_or(0),
+        })
+    });
+    let audit: Vec<serde_json::Value> = sqlx::query(
+        "SELECT id, username, event_type, details, ip_address, country, created_at FROM audit_log \
+         ORDER BY created_at DESC LIMIT 20",
+    )
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| {
+        serde_json::json!({
+            "id": r.try_get::<i64, _>("id").unwrap_or(0),
+            "username": r.try_get::<Option<String>, _>("username").ok().flatten(),
+            "event_type": r.try_get::<String, _>("event_type").unwrap_or_default(),
+            "details": r.try_get::<Option<String>, _>("details").ok().flatten(),
+            "ip_address": r.try_get::<Option<String>, _>("ip_address").ok().flatten(),
+            "country": r.try_get::<Option<String>, _>("country").ok().flatten(),
+            "created_at": r.try_get::<i64, _>("created_at").unwrap_or(0),
+        })
+    })
+    .collect();
+    let sessions: Vec<serde_json::Value> = sqlx::query(
+        "SELECT s.last_seen, s.ip_address, u.username FROM sessions s JOIN users u ON s.user_id = u.id \
+         WHERE s.last_seen > ? ORDER BY s.last_seen DESC",
+    )
+    .bind(now - 5 * 60 * 1000)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| serde_json::json!({
+        "username": r.try_get::<String, _>("username").unwrap_or_default(),
+        "ip_address": r.try_get::<Option<String>, _>("ip_address").ok().flatten(),
+        "last_seen": r.try_get::<i64, _>("last_seen").unwrap_or(0),
+    }))
+    .collect();
+    let days: Vec<serde_json::Value> = sqlx::query(
+        "SELECT (started_at / 86400000) AS day, COUNT(*) AS count FROM watch_events WHERE started_at > ? \
+         GROUP BY day ORDER BY day",
+    )
+    .bind(now - 14 * day)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| serde_json::json!({ "day": r.try_get::<i64, _>("day").unwrap_or(0), "count": r.try_get::<i64, _>("count").unwrap_or(0) }))
+    .collect();
+    Ok(serde_json::json!({
+        "totalUsers": total_users,
+        "activeToday": active_today,
+        "totalWatchSec": total_watch_sec,
+        "mostWatched": most,
+        "recentAudit": audit,
+        "activeSessions": sessions,
+        "watchDays": days,
+    }))
+}

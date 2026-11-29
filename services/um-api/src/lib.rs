@@ -17,6 +17,7 @@ use std::sync::Arc;
 use axum::routing::get;
 use axum::Router;
 
+pub mod party_ws;
 pub mod routes;
 pub mod state;
 

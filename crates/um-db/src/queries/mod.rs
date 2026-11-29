@@ -39,6 +39,7 @@ pub mod library;
 pub mod media;
 pub mod media_requests;
 pub mod monitored_items;
+pub mod party_live;
 pub mod pending_upgrades;
 pub mod push;
 pub mod quality;

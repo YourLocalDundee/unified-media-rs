@@ -234,6 +234,13 @@ pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String>
         cfg.hls_time.to_string(),
         "-hls_list_size".into(),
         "0".into(),
+        // Declare the playlist EVENT: it grows as the transcode appends segments and never drops
+        // one. Without it the manifest has neither EXT-X-PLAYLIST-TYPE nor EXT-X-ENDLIST, which
+        // RFC 8216 calls a live playlist, so hls.js starts at the live edge: minutes into the
+        // episode once the transcode is well ahead. The old app's fix for "it jumped to a random
+        // part of the episode"; the port had dropped it.
+        "-hls_playlist_type".into(),
+        "event".into(),
         "-start_number".into(),
         req.start_num.to_string(),
         "-hls_segment_filename".into(),
@@ -531,6 +538,11 @@ mod tests {
         // An unbounded playlist: every segment produced stays listed, which is what lets a client
         // seek backwards into a transcode that is still running.
         assert_eq!(value_after(&args, "-hls_list_size").as_deref(), Some("0"));
+        // EVENT, not live: a player starts at the beginning, not at whatever the transcode reached.
+        assert_eq!(
+            value_after(&args, "-hls_playlist_type").as_deref(),
+            Some("event")
+        );
         assert_eq!(value_after(&args, "-start_number").as_deref(), Some("42"));
         assert_eq!(
             value_after(&args, "-hls_segment_filename").as_deref(),

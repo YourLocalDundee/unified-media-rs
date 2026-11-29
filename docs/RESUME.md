@@ -1,6 +1,6 @@
 # Where the rewrite is, and what to do next
 
-Start here after a break. Current as of the um-api public read surface.
+Start here after a break. Current as of the frontend (2026-11-28).
 
 **The tree is clean and everything below is committed.** The host is reachable two ways that are
 not equivalent — `ssh joe@10.10.10.10` writes as the repo's owner, the Tailscale route only admits
@@ -48,16 +48,56 @@ Counting what is served (prints anything missing):
 python3 tools/served.py
 ```
 
+## The frontend (done, 2026-11-28)
+
+**`frontend/um-web` serves every page of the reference's `app/src/app`**: browse and detail,
+search, requests, downloads (live torrent list, detail panel, the full torrent settings), history,
+the dashboard, account and settings, every `/admin` page (users, collections, subtitles, quality
+profiles, indexers, automation and the request bridge), and the player at `/watch/{id}` and
+`/play/{id}` with its tools panel and watch party. hls.js is served from
+`frontend/um-web/public/vendor/hls.min.js` (1.6.16, the version the old app shipped, with its
+licence beside it) and loaded the first time a stream needs it.
+
+Server routes the frontend needed that are not in the contract, because the reference did these
+inside its server-rendered pages rather than over HTTP:
+
+* `GET /api/auth/profile`, `GET /api/admin/overview` (the settings profile page and admin home).
+* `GET /api/media/items/{id}/playback` — what the player starts from: streams, quality ladder,
+  subtitle tracks, resume position. um-api adds the viewer's position to um-media's
+  `GET /playback/{id}` (`services/um-media/src/playback.rs`).
+* `GET /api/party/ws` — the watch-party socket (`services/um-api/src/party_ws.rs`), the port of
+  the reference's separate server on :3002. `tests/party_socket.rs` drives two members through it.
+
+Fixed on the way, each written up where it lives:
+
+* `um-media` had dropped the old app's `-hls_playlist_type event`, so hls.js treated every
+  transcode as a live stream and started at its live edge (minutes into the episode).
+* `um-media`'s image installed ffmpeg without the Intel VA-API driver, so the VAAPI tier failed on
+  the first file that needed a re-encode.
+* The player: the preferred-audio switch at start-up overrode the resume position; leaving before
+  playing reported 0:00 over the saved position; a quality ceiling started on the lowest rung.
+
+**Checking the frontend by hand** uses three smoke containers on minime, all running the debug
+binaries from `target/debug` against `/home/joe/unified-media-work/smoke.db` (a copy, never the
+live database): `um-web-smoke` (port 3070, `UM_WEB_PROXY_API=1`, which also passes WebSockets
+through), `um-api-smoke` (needs `NEXT_PUBLIC_APP_URL=http://10.10.10.10:3070` or every write is a
+403, `UM_MEDIA_URL=http://um-media-smoke:8083`, and the `gluetun_default` network for the torrent
+client), and `um-media-smoke` (image `um-media-smoke:1` = the build image plus ffmpeg and
+`intel-media-va-driver`, with `--device /dev/dri` and the render group).
+
+**Watch the disk.** `target/` grows fast here: the frontend builds twice (server and wasm) and the
+gates rebuild with other feature sets, and on 2026-11-28 it reached 149 GB and filled minime's root
+filesystem (everything on the host shares it). `target/debug/build` and `target/debug/incremental`
+were 145 GB of that and are only cache. The gates write them as root, so clear them from a
+container: `docker run --rm -v /home/joe/unified-media/target:/t unified-media-build:1 sh -c "rm -rf /t/debug/incremental /t/debug/build"`.
+Check `df -h /` before a long build.
+
 ## What is next
 
-**The Leptos frontend** (`frontend/um-web`) — step 5 of the plan, and the first part that is not
-server-side: the 45 pages under the reference's `app/src/app`. Leptos is not in the offline cargo
-cache, so the first build needs the network (crates.io answers from this host), the
-`wasm32-unknown-unknown` target in the build image, and `cargo-leptos`. Order by risk, as the plan
-says: settings and downloads, then library browse and detail, then search and requests, the player
-last (hls.js through `wasm-bindgen`).
-
-After that: Tauri for the native apps.
+**The native app** (`frontend/um-native`, step 6 of the plan). The reference's is a Capacitor
+shell that loads the deployed site, plus a Kotlin Android Auto module (`native/android/car`).
+The Android SDK, NDK 30, the Rust Android targets and Java 21 are on the Windows PC (potHole uses
+them); Tauri is not, and its crates and Gradle dependencies are a download to agree first.
 
 ## How to work in this repo
 
