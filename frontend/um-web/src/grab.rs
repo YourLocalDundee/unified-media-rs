@@ -12,7 +12,10 @@ use crate::api;
 use crate::ui::enc;
 
 pub fn s(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+    v.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 pub fn n(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
@@ -67,7 +70,11 @@ fn published_ms(date: &str) -> f64 {
     #[cfg(feature = "hydrate")]
     {
         let t = js_sys::Date::parse(date);
-        if t.is_nan() { 0.0 } else { t }
+        if t.is_nan() {
+            0.0
+        } else {
+            t
+        }
     }
     #[cfg(not(feature = "hydrate"))]
     {
@@ -127,19 +134,37 @@ const LANGS: [(&[&str], &str); 11] = [
 /// The release's language as an ISO code, from its title.
 pub fn lang(title: &str) -> Option<&'static str> {
     let w = words(title);
-    LANGS.iter().find(|(names, _)| w.iter().any(|x| names.contains(&x.as_str()))).map(|(_, code)| *code)
+    LANGS
+        .iter()
+        .find(|(names, _)| w.iter().any(|x| names.contains(&x.as_str())))
+        .map(|(_, code)| *code)
 }
 
 /// `dub` or `sub`, from the title.
 pub fn audio(title: &str) -> Option<&'static str> {
     let w = words(title);
     let has = |x: &str| w.iter().any(|y| y == x);
-    let pair = |a: &str, b: &str| w.windows(2).any(|p| p[0] == a && p[1] == b) || has(&format!("{a}{b}"));
+    let pair =
+        |a: &str, b: &str| w.windows(2).any(|p| p[0] == a && p[1] == b) || has(&format!("{a}{b}"));
     // `\bMULTI\b` is case-sensitive in the reference: only the shouted form counts.
-    let shouted_multi = title.split(|c: char| !c.is_alphanumeric()).any(|x| x == "MULTI");
-    if has("dub") || has("dubbed") || pair("dual", "audio") || pair("multi", "audio") || shouted_multi {
+    let shouted_multi = title
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|x| x == "MULTI");
+    if has("dub")
+        || has("dubbed")
+        || pair("dual", "audio")
+        || pair("multi", "audio")
+        || shouted_multi
+    {
         Some("dub")
-    } else if has("sub") || has("subbed") || has("subs") || has("esub") || has("vostfr") || has("softsub") || has("softsubs") {
+    } else if has("sub")
+        || has("subbed")
+        || has("subs")
+        || has("esub")
+        || has("vostfr")
+        || has("softsub")
+        || has("softsubs")
+    {
         Some("sub")
     } else {
         None
@@ -191,9 +216,19 @@ pub fn picked_torrent(r: &Value) -> Value {
 
 /// Search the indexers for a title: `/api/torrent-search`, results as um-api sent them.
 pub async fn torrent_search(query: String, media_type: String) -> Result<Vec<Value>, String> {
-    let found: Value = api::get(format!("/api/torrent-search?q={}&type={}", enc(query.trim()), enc(&media_type)))
-        .await
-        .map_err(|e| if e.status > 0 { format!("Search failed ({})", e.status) } else { "Search error".into() })?;
+    let found: Value = api::get(format!(
+        "/api/torrent-search?q={}&type={}",
+        enc(query.trim()),
+        enc(&media_type)
+    ))
+    .await
+    .map_err(|e| {
+        if e.status > 0 {
+            format!("Search failed ({})", e.status)
+        } else {
+            "Search error".into()
+        }
+    })?;
     Ok(found["results"].as_array().cloned().unwrap_or_default())
 }
 
@@ -220,7 +255,11 @@ pub fn TorrentPick(
     submit_error: Option<RwSignal<Option<String>>>,
 ) -> impl IntoView {
     let is_tv = target.media_type == "tv";
-    let this_year = crate::ui::date(crate::ui::now_ms()).rsplit(' ').next().and_then(|y| y.parse::<i64>().ok()).unwrap_or(0);
+    let this_year = crate::ui::date(crate::ui::now_ms())
+        .rsplit(' ')
+        .next()
+        .and_then(|y| y.parse::<i64>().ok())
+        .unwrap_or(0);
     let is_old = target.year.is_some_and(|y| y < this_year);
     let query = RwSignal::new(target.title.clone());
     let results = RwSignal::new(Vec::<Value>::new());
@@ -290,7 +329,11 @@ pub fn TorrentPick(
                 leptos::task::spawn_local(async move {
                     if let Ok(show) = api::get::<Value>(format!("/api/tmdb/tv/{tmdb}")).await {
                         let list = show["seasons"].as_array().cloned().unwrap_or_default();
-                        seasons.set(list.into_iter().filter(|s| n(s, "seasonNumber") > 0.0).collect());
+                        seasons.set(
+                            list.into_iter()
+                                .filter(|s| n(s, "seasonNumber") > 0.0)
+                                .collect(),
+                        );
                     }
                 });
             }
@@ -305,7 +348,9 @@ pub fn TorrentPick(
             episodes_loading.set(true);
             let tmdb = target.with_value(|t| t.tmdb_id);
             leptos::task::spawn_local(async move {
-                if let Ok(detail) = api::get::<Value>(format!("/api/tmdb/tv/{tmdb}/season/{season}")).await {
+                if let Ok(detail) =
+                    api::get::<Value>(format!("/api/tmdb/tv/{tmdb}/season/{season}")).await
+                {
                     scope_episodes.set(detail["episodes"].as_array().cloned().unwrap_or_default());
                 }
                 episodes_loading.set(false);
@@ -343,7 +388,9 @@ pub fn TorrentPick(
         let key = sort.get();
         idx.sort_by(|a, b| {
             let (x, y) = (&list[*a], &list[*b]);
-            let by = |f: &dyn Fn(&Value) -> f64| f(y).partial_cmp(&f(x)).unwrap_or(std::cmp::Ordering::Equal);
+            let by = |f: &dyn Fn(&Value) -> f64| {
+                f(y).partial_cmp(&f(x)).unwrap_or(std::cmp::Ordering::Equal)
+            };
             match key {
                 "size" => by(&|r| n(r, "size")),
                 "age" => by(&|r| published_ms(&s(r, "publishDate"))),
@@ -361,9 +408,17 @@ pub fn TorrentPick(
     });
 
     let submit = move || {
-        let Some(i) = picked.get_untracked() else { return };
-        let Some(release) = results.with_untracked(|r| r.get(i).cloned()) else { return };
-        let (dur, lang_v, audio_v) = (duration.get_untracked().to_owned(), language.get_untracked(), audio_mode.get_untracked());
+        let Some(i) = picked.get_untracked() else {
+            return;
+        };
+        let Some(release) = results.with_untracked(|r| r.get(i).cloned()) else {
+            return;
+        };
+        let (dur, lang_v, audio_v) = (
+            duration.get_untracked().to_owned(),
+            language.get_untracked(),
+            audio_mode.get_untracked(),
+        );
         submitting.set(true);
         local_error.set(None);
         if let Some(handler) = on_submit {
@@ -398,7 +453,11 @@ pub fn TorrentPick(
                     }
                 }
                 Err(err) => {
-                    local_error.set(Some(if err.message.is_empty() { format!("HTTP {}", err.status) } else { err.message }));
+                    local_error.set(Some(if err.message.is_empty() {
+                        format!("HTTP {}", err.status)
+                    } else {
+                        err.message
+                    }));
                     submitting.set(false);
                 }
             }
@@ -406,7 +465,11 @@ pub fn TorrentPick(
     };
 
     let filter_btn = |active: bool| {
-        if active { "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-white text-black" } else { "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700" }
+        if active {
+            "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-white text-black"
+        } else {
+            "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+        }
     };
     let t = target.get_value();
 
@@ -675,7 +738,11 @@ pub fn TorrentPick(
 
 /// The reference's `GrabConfirmModal`: the ranked candidates one at a time, clean ones first.
 #[component]
-pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)] on_grabbed: Option<Callback<()>>) -> impl IntoView {
+pub fn GrabConfirm(
+    target: GrabTarget,
+    on_close: Callback<()>,
+    #[prop(optional)] on_grabbed: Option<Callback<()>>,
+) -> impl IntoView {
     let data = RwSignal::new(None::<Value>);
     let loading = RwSignal::new(true);
     let refreshing = RwSignal::new(false);
@@ -696,9 +763,16 @@ pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)]
     let target = StoredValue::new(target);
 
     let load = move |refresh: bool| {
-        if refresh { refreshing.set(true) } else { loading.set(true) }
+        if refresh {
+            refreshing.set(true)
+        } else {
+            loading.set(true)
+        }
         load_error.set(String::new());
-        let path = format!("/api/grab/candidates?{target_query}{}", if refresh { "&refresh=true" } else { "" });
+        let path = format!(
+            "/api/grab/candidates?{target_query}{}",
+            if refresh { "&refresh=true" } else { "" }
+        );
         leptos::task::spawn_local(async move {
             match api::get::<Value>(path).await {
                 Ok(found) => {
@@ -707,7 +781,11 @@ pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)]
                     revealed.set(false);
                     pending_override.set(false);
                 }
-                Err(err) => load_error.set(if err.message.is_empty() { format!("HTTP {}", err.status) } else { err.message }),
+                Err(err) => load_error.set(if err.message.is_empty() {
+                    format!("HTTP {}", err.status)
+                } else {
+                    err.message
+                }),
             }
             loading.set(false);
             refreshing.set(false);
@@ -720,7 +798,13 @@ pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)]
         }
     });
 
-    let tier = move |name: &str| data.with(|d| d.as_ref().and_then(|d| d[name].as_array().cloned()).unwrap_or_default());
+    let tier = move |name: &str| {
+        data.with(|d| {
+            d.as_ref()
+                .and_then(|d| d[name].as_array().cloned())
+                .unwrap_or_default()
+        })
+    };
     let active = Memo::new(move |_| {
         let mut list = tier("tier1");
         if revealed.get() {
@@ -732,7 +816,9 @@ pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)]
     let in_tier2 = move || pointer.get() >= tier("tier1").len();
 
     let commit = move |candidate: Value, override_: bool| {
-        let Some(item_id) = data.with_untracked(|d| d.as_ref().map(|d| d["itemId"].clone())) else { return };
+        let Some(item_id) = data.with_untracked(|d| d.as_ref().map(|d| d["itemId"].clone())) else {
+            return;
+        };
         grabbing.set(true);
         grab_error.set(String::new());
         let fallback = s(&candidate["result"], "title");
@@ -740,34 +826,60 @@ pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)]
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/grab/confirm", body).await {
                 Ok(answer) => {
-                    grabbed_title.set(Some(answer["title"].as_str().map(str::to_owned).unwrap_or(fallback)));
-                    if let Some(cb) = on_grabbed { cb.run(()); }
+                    grabbed_title.set(Some(
+                        answer["title"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or(fallback),
+                    ));
+                    if let Some(cb) = on_grabbed {
+                        cb.run(());
+                    }
                 }
-                Err(err) => grab_error.set(if err.message.is_empty() { format!("HTTP {}", err.status) } else { err.message }),
+                Err(err) => grab_error.set(if err.message.is_empty() {
+                    format!("HTTP {}", err.status)
+                } else {
+                    err.message
+                }),
             }
             grabbing.set(false);
             pending_override.set(false);
         });
     };
 
-    let manual_submit = Callback::new(move |(release, _dur, _lang, _audio): (Value, String, String, String)| {
-        let Some(item_id) = data.with_untracked(|d| d.as_ref().map(|d| d["itemId"].clone())) else {
-            manual_error.set(Some("Candidates not loaded yet".into()));
-            return;
-        };
-        let fallback = s(&release, "title");
-        let body = json!({ "itemId": item_id, "release": release, "override": true, "force": force });
-        leptos::task::spawn_local(async move {
-            match api::post::<Value>("/api/grab/confirm", body).await {
-                Ok(answer) => {
-                    grabbed_title.set(Some(answer["title"].as_str().map(str::to_owned).unwrap_or(fallback)));
-                    if let Some(cb) = on_grabbed { cb.run(()); }
-                    manual.set(false);
+    let manual_submit = Callback::new(
+        move |(release, _dur, _lang, _audio): (Value, String, String, String)| {
+            let Some(item_id) = data.with_untracked(|d| d.as_ref().map(|d| d["itemId"].clone()))
+            else {
+                manual_error.set(Some("Candidates not loaded yet".into()));
+                return;
+            };
+            let fallback = s(&release, "title");
+            let body =
+                json!({ "itemId": item_id, "release": release, "override": true, "force": force });
+            leptos::task::spawn_local(async move {
+                match api::post::<Value>("/api/grab/confirm", body).await {
+                    Ok(answer) => {
+                        grabbed_title.set(Some(
+                            answer["title"]
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or(fallback),
+                        ));
+                        if let Some(cb) = on_grabbed {
+                            cb.run(());
+                        }
+                        manual.set(false);
+                    }
+                    Err(err) => manual_error.set(Some(if err.message.is_empty() {
+                        format!("HTTP {}", err.status)
+                    } else {
+                        err.message
+                    })),
                 }
-                Err(err) => manual_error.set(Some(if err.message.is_empty() { format!("HTTP {}", err.status) } else { err.message })),
-            }
-        });
-    });
+            });
+        },
+    );
 
     let header = move || {
         if grabbed_title.get().is_some() {
@@ -779,18 +891,42 @@ pub fn GrabConfirm(target: GrabTarget, on_close: Callback<()>, #[prop(optional)]
         match current.get() {
             Some(_) => {
                 let hidden = tier("tier2").len();
-                let more = if !revealed.get() && hidden > 0 { format!(" · {hidden} more hidden") } else { String::new() };
-                format!("{} ({} of {}{more})", if in_tier2() { "Gated/dead release" } else { "Best match" }, pointer.get() + 1, active.get().len())
+                let more = if !revealed.get() && hidden > 0 {
+                    format!(" · {hidden} more hidden")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{} ({} of {}{more})",
+                    if in_tier2() {
+                        "Gated/dead release"
+                    } else {
+                        "Best match"
+                    },
+                    pointer.get() + 1,
+                    active.get().len()
+                )
             }
             None => "No more releases".to_owned(),
         }
     };
-    let settled = move || grabbed_title.get().is_none() && !loading.get() && !refreshing.get() && load_error.get().is_empty();
-    let needs_search = move || data.with(|d| d.as_ref().is_some_and(|d| d["needsSearch"].as_bool() == Some(true)));
+    let settled = move || {
+        grabbed_title.get().is_none()
+            && !loading.get()
+            && !refreshing.get()
+            && load_error.get().is_empty()
+    };
+    let needs_search = move || {
+        data.with(|d| {
+            d.as_ref()
+                .is_some_and(|d| d["needsSearch"].as_bool() == Some(true))
+        })
+    };
     let t = target.get_value();
     let btn_main = "flex-1 rounded-md bg-sky-700 px-3 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-50";
     let btn_alt = "flex-1 rounded-md bg-zinc-700 px-3 py-2 text-sm text-white hover:bg-zinc-600 disabled:opacity-50";
-    let btn_cancel = "rounded-md border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-800";
+    let btn_cancel =
+        "rounded-md border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-800";
 
     view! {
         <Show

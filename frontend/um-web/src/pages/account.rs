@@ -24,7 +24,12 @@ fn repeats(pw: &str) -> bool {
     c.windows(3).any(|w| w[0] == w[1] && w[1] == w[2])
 }
 
-fn page(title: &'static str, subtitle: impl IntoView + 'static, width: &'static str, body: impl IntoView + 'static) -> impl IntoView {
+fn page(
+    title: &'static str,
+    subtitle: impl IntoView + 'static,
+    width: &'static str,
+    body: impl IntoView + 'static,
+) -> impl IntoView {
     view! {
         <div class="min-h-screen flex items-center justify-center bg-background p-4">
             <div class=format!("w-full {width}")>
@@ -102,13 +107,21 @@ pub fn Forgot() -> impl IntoView {
             // The answer is the same whether or not the address is registered; only an outage
             // is worth reporting.
             match api::post::<Value>("/api/auth/forgot-password", body).await {
-                Err(e) if e.status == 0 => error.set("An unexpected error occurred. Please try again.".into()),
+                Err(e) if e.status == 0 => {
+                    error.set("An unexpected error occurred. Please try again.".into())
+                }
                 _ => sent.set(true),
             }
             loading.set(false);
         });
     };
-    let subtitle = move || if sent.get() { "Check your email for a reset link." } else { "Enter your email and we'll send you a reset link." };
+    let subtitle = move || {
+        if sent.get() {
+            "Check your email for a reset link."
+        } else {
+            "Enter your email and we'll send you a reset link."
+        }
+    };
     let body = move || {
         if sent.get() {
             view! {
@@ -158,7 +171,13 @@ pub fn ResetPassword() -> impl IntoView {
     let nav = navigate.clone();
     Effect::new(move |_| {
         if token().is_empty() {
-            nav("/forgot", leptos_router::NavigateOptions { replace: true, ..Default::default() });
+            nav(
+                "/forgot",
+                leptos_router::NavigateOptions {
+                    replace: true,
+                    ..Default::default()
+                },
+            );
         }
     });
     let password = RwSignal::new(String::new());
@@ -171,13 +190,21 @@ pub fn ResetPassword() -> impl IntoView {
         let p = password.get();
         vec![
             (p.chars().count() >= 8, "At least 8 characters"),
-            (p.chars().any(|c| c.is_ascii_uppercase()), "Uppercase letter"),
-            (p.chars().any(|c| c.is_ascii_lowercase()), "Lowercase letter"),
+            (
+                p.chars().any(|c| c.is_ascii_uppercase()),
+                "Uppercase letter",
+            ),
+            (
+                p.chars().any(|c| c.is_ascii_lowercase()),
+                "Lowercase letter",
+            ),
             (p.chars().any(|c| SPECIAL.contains(c)), "Special character"),
             (!repeats(&p), "No 3+ identical chars in a row"),
         ]
     };
-    let can_submit = move || rules().iter().all(|r| r.0) && !confirm.get().is_empty() && password.get() == confirm.get();
+    let can_submit = move || {
+        rules().iter().all(|r| r.0) && !confirm.get().is_empty() && password.get() == confirm.get()
+    };
     let submit = move || {
         loading.set(true);
         error.set(String::new());
@@ -252,15 +279,35 @@ pub fn ChangePassword() -> impl IntoView {
         let p = new_pw.get();
         let lower = p.to_lowercase();
         vec![
-            ((8..=64).contains(&p.chars().count()), "At least 8 characters"),
-            (p.chars().any(|c| c.is_ascii_uppercase()), "At least one uppercase letter"),
-            (p.chars().any(|c| c.is_ascii_lowercase()), "At least one lowercase letter"),
-            (p.chars().any(|c| SPECIAL.contains(c)), "At least one special character"),
+            (
+                (8..=64).contains(&p.chars().count()),
+                "At least 8 characters",
+            ),
+            (
+                p.chars().any(|c| c.is_ascii_uppercase()),
+                "At least one uppercase letter",
+            ),
+            (
+                p.chars().any(|c| c.is_ascii_lowercase()),
+                "At least one lowercase letter",
+            ),
+            (
+                p.chars().any(|c| SPECIAL.contains(c)),
+                "At least one special character",
+            ),
             (!repeats(&p), "No 3+ identical characters in a row"),
-            (!lower.contains("password") && !lower.contains("unified"), "Does not contain \"password\" or app name"),
+            (
+                !lower.contains("password") && !lower.contains("unified"),
+                "Does not contain \"password\" or app name",
+            ),
         ]
     };
-    let can_submit = move || !current.get().is_empty() && rules().iter().all(|r| r.0) && !confirm.get().is_empty() && new_pw.get() == confirm.get();
+    let can_submit = move || {
+        !current.get().is_empty()
+            && rules().iter().all(|r| r.0)
+            && !confirm.get().is_empty()
+            && new_pw.get() == confirm.get()
+    };
     let submit = move || {
         loading.set(true);
         error.set(String::new());
@@ -292,7 +339,7 @@ pub fn ChangePassword() -> impl IntoView {
                     <p class="text-sm text-muted-foreground mt-1">"Redirecting…"</p>
                 </div>
             }
-                .into_any();
+            .into_any();
         }
         view! {
             <form class="space-y-5" on:submit=move |ev| { ev.prevent_default(); submit(); }>
@@ -350,11 +397,20 @@ mod tests {
 
     #[test]
     fn reasons_split_lists() {
-        let e = api::ApiError { status: 400, message: "Too short\nNo uppercase".into() };
+        let e = api::ApiError {
+            status: 400,
+            message: "Too short\nNo uppercase".into(),
+        };
         assert_eq!(reasons(&e, "x").1.len(), 2);
-        let e = api::ApiError { status: 401, message: "Current password is incorrect".into() };
+        let e = api::ApiError {
+            status: 401,
+            message: "Current password is incorrect".into(),
+        };
         assert_eq!(reasons(&e, "x").0, "Current password is incorrect");
-        let e = api::ApiError { status: 0, message: String::new() };
+        let e = api::ApiError {
+            status: 0,
+            message: String::new(),
+        };
         assert_eq!(reasons(&e, "x").0, "An unexpected error occurred.");
     }
 }

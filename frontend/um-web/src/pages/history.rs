@@ -34,7 +34,11 @@ struct HistoryPage {
 fn duration(sec: Option<i64>) -> Option<String> {
     let sec = sec.filter(|s| *s > 0)?;
     let (h, m) = (sec / 3600, (sec % 3600) / 60);
-    Some(if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") })
+    Some(if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m")
+    })
 }
 
 /// "Today, 14:05", "Yesterday, 09:30", else the date — in the viewer's own time zone.
@@ -51,7 +55,9 @@ fn when(ms: i64) -> String {
             let opts = js_sys::Object::new();
             let _ = js_sys::Reflect::set(&opts, &"hour".into(), &"2-digit".into());
             let _ = js_sys::Reflect::set(&opts, &"minute".into(), &"2-digit".into());
-            d.to_locale_time_string_with_options("default", &opts).as_string().unwrap_or_default()
+            d.to_locale_time_string_with_options("default", &opts)
+                .as_string()
+                .unwrap_or_default()
         };
         if day(&d) == day(&today) {
             return format!("Today, {}", time());

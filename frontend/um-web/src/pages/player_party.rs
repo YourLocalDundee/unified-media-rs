@@ -105,9 +105,14 @@ fn extrapolate(position: f64, paused: bool, rate: f64, server_time: f64, at: f64
 
 /// The playback rate that closes `drift` seconds (positive = ahead of the room) without a seek.
 fn nudge_rate(drift: f64) -> f64 {
-    let frac = ((drift.abs() - RATE_NUDGE_LOW_S) / (DRIFT_HARD_RESEEK_S - RATE_NUDGE_LOW_S)).min(1.0);
+    let frac =
+        ((drift.abs() - RATE_NUDGE_LOW_S) / (DRIFT_HARD_RESEEK_S - RATE_NUDGE_LOW_S)).min(1.0);
     let magnitude = RATE_NUDGE_CLAMP * frac;
-    if drift < 0.0 { 1.0 + magnitude } else { 1.0 - magnitude }
+    if drift < 0.0 {
+        1.0 + magnitude
+    } else {
+        1.0 - magnitude
+    }
 }
 
 /// Everything the sync keeps outside the reactive graph. One party at a time is on screen.
@@ -218,7 +223,9 @@ impl Party {
     }
     pub fn reorder_queue(&self, item: &str, to: usize) {
         if let Some(p) = self.pid() {
-            self.send(json!({ "type": "queue_reorder", "partyId": p, "itemId": item, "toIndex": to }));
+            self.send(
+                json!({ "type": "queue_reorder", "partyId": p, "itemId": item, "toIndex": to }),
+            );
         }
     }
     pub fn play_next(&self) {
@@ -248,7 +255,12 @@ impl Party {
     }
     pub fn user_ready(&self) -> bool {
         let me = self.self_user.get_value();
-        self.members.with(|m| m.iter().find(|m| m.user_id == me).map(|m| m.user_ready).unwrap_or(false))
+        self.members.with(|m| {
+            m.iter()
+                .find(|m| m.user_id == me)
+                .map(|m| m.user_ready)
+                .unwrap_or(false)
+        })
     }
 
     /// Apply something that came from the room, flagged so it is not mistaken for the viewer's own.
@@ -290,14 +302,17 @@ impl Party {
 
     fn live_target_seconds(&self) -> Option<f64> {
         let (snap, offset) = live(|l| (l.snapshot, l.offset));
-        snap.map(|(pos, paused, rate, server)| extrapolate(pos, paused, rate, server, now() + offset) / TICKS_PER_SECOND)
+        snap.map(|(pos, paused, rate, server)| {
+            extrapolate(pos, paused, rate, server, now() + offset) / TICKS_PER_SECOND
+        })
     }
 
     fn apply_state(&self, msg: &Value) {
         if let Ok(m) = serde_json::from_value::<Vec<Member>>(msg["members"].clone()) {
             self.members.set(m);
         }
-        self.last_actor.set(serde_json::from_value(msg["lastActor"].clone()).ok());
+        self.last_actor
+            .set(serde_json::from_value(msg["lastActor"].clone()).ok());
         self.waiting_for.set(Vec::new());
         let pos = msg["positionTicks"].as_f64().unwrap_or(0.0);
         let paused = msg["paused"].as_bool().unwrap_or(true);
@@ -308,7 +323,11 @@ impl Party {
             l.authoritative_rate = rate;
             l.snapshot = Some((pos, paused, rate, server));
             l.transition_gen += 1;
-            (l.offset, now() - l.last_join_at < POST_JOIN_SETTLE_MS, l.transition_gen)
+            (
+                l.offset,
+                now() - l.last_join_at < POST_JOIN_SETTLE_MS,
+                l.transition_gen,
+            )
         });
         let me = *self;
         let transition = move || {
@@ -316,7 +335,8 @@ impl Party {
                 return;
             }
             let v = me.v;
-            let target = extrapolate(pos, paused, rate, server, now() + live(|l| l.offset)) / TICKS_PER_SECOND;
+            let target = extrapolate(pos, paused, rate, server, now() + live(|l| l.offset))
+                / TICKS_PER_SECOND;
             me.remote(|| {
                 let drift = v.time() - target;
                 let abs = drift.abs();
@@ -365,7 +385,9 @@ impl Party {
     }
 
     fn handle(&self, raw: &str) {
-        let Ok(msg) = serde_json::from_str::<Value>(raw) else { return };
+        let Ok(msg) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
         let me = *self;
         match msg["type"].as_str().unwrap_or_default() {
             "state" => {
@@ -384,7 +406,11 @@ impl Party {
                     }
                 };
                 let delay = msg["effectiveAt"].as_f64().unwrap_or(0.0) - offset - now();
-                if delay <= 0.0 { fire() } else { browser::after(delay as u32, fire) }
+                if delay <= 0.0 {
+                    fire()
+                } else {
+                    browser::after(delay as u32, fire)
+                }
             }
             "countdown" => {
                 let ends = msg["endsAt"].as_f64().unwrap_or(0.0);
@@ -408,10 +434,19 @@ impl Party {
                     let _ = me.countdown.try_set(None);
                 };
                 let delay = ends - offset - now();
-                if delay <= 0.0 { fire() } else { browser::after(delay as u32, fire) }
+                if delay <= 0.0 {
+                    fire()
+                } else {
+                    browser::after(delay as u32, fire)
+                }
             }
             "waiting" => {
-                let names = msg["waitingFor"].as_array().into_iter().flatten().filter_map(|w| w["displayName"].as_str().map(str::to_owned)).collect();
+                let names = msg["waitingFor"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| w["displayName"].as_str().map(str::to_owned))
+                    .collect();
                 self.waiting_for.set(names);
             }
             "chat" => {
@@ -435,7 +470,14 @@ impl Party {
                     l.reaction_seq += 1;
                     l.reaction_seq
                 });
-                let r = Reaction { id, emoji: msg["emoji"].as_str().unwrap_or_default().to_owned(), from: msg["from"]["displayName"].as_str().unwrap_or_default().to_owned() };
+                let r = Reaction {
+                    id,
+                    emoji: msg["emoji"].as_str().unwrap_or_default().to_owned(),
+                    from: msg["from"]["displayName"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                };
                 self.reactions.update(|list| {
                     list.push(r);
                     if list.len() > REACTION_RENDER_CAP {
@@ -459,7 +501,8 @@ impl Party {
                 let sample = server - (client + rtt / 2.0);
                 live(|l| {
                     l.attempt = 0;
-                    l.offset = (1.0 - CLOCK_OFFSET_EMA_ALPHA) * l.offset + CLOCK_OFFSET_EMA_ALPHA * sample;
+                    l.offset =
+                        (1.0 - CLOCK_OFFSET_EMA_ALPHA) * l.offset + CLOCK_OFFSET_EMA_ALPHA * sample;
                 });
             }
             "queue" => {
@@ -472,7 +515,10 @@ impl Party {
                 if let Ok(items) = serde_json::from_value(msg["items"].clone()) {
                     self.queue.set(items);
                 }
-                self.on_advance.run((msg["mediaId"].as_str().unwrap_or_default().to_owned(), msg["joinCode"].as_str().unwrap_or_default().to_owned()));
+                self.on_advance.run((
+                    msg["mediaId"].as_str().unwrap_or_default().to_owned(),
+                    msg["joinCode"].as_str().unwrap_or_default().to_owned(),
+                ));
             }
             "party_ended" => self.end_locally(),
             "member_kicked" => {
@@ -506,7 +552,12 @@ impl Party {
 /// The sync for whichever party `id` holds; connects when it becomes `Some`, disconnects (with
 /// a `leave`, unless the party moved on to the next title) when it goes back to `None` or the
 /// player goes away.
-pub fn use_party_sync(v: V, self_user: String, media_id: String, on_advance: Callback<(String, String)>) -> Party {
+pub fn use_party_sync(
+    v: V,
+    self_user: String,
+    media_id: String,
+    on_advance: Callback<(String, String)>,
+) -> Party {
     let party = Party {
         id: RwSignal::new(None),
         members: RwSignal::new(Vec::new()),
@@ -550,14 +601,20 @@ fn disconnect() {
             l.reseek_gen += 1;
             l.countdown_gen += 1;
             l.ready_gen += 1;
-            (l.ws.take(), std::mem::take(&mut l.handlers), l.snapshot.take(), l.suppress_leave)
+            (
+                l.ws.take(),
+                std::mem::take(&mut l.handlers),
+                l.snapshot.take(),
+                l.suppress_leave,
+            )
         });
         let _ = party;
         if let Some(ws) = ws {
             let state = ws.ready_state();
             if state == web_sys::WebSocket::OPEN && !suppress {
                 if let Some(pid) = PARTY_ID.with(|p| p.borrow_mut().take()) {
-                    let _ = ws.send_with_str(&json!({ "type": "leave", "partyId": pid }).to_string());
+                    let _ =
+                        ws.send_with_str(&json!({ "type": "leave", "partyId": pid }).to_string());
                 }
             }
             if state == web_sys::WebSocket::OPEN || state == web_sys::WebSocket::CONNECTING {
@@ -601,7 +658,8 @@ fn connect(party: Party, id: String) {
         if let Some(el) = party.v.el() {
             VIDEO_HOOKS.with(|hooks| {
                 for (name, cb) in hooks.borrow_mut().drain(..) {
-                    let _ = el.remove_event_listener_with_callback(name, cb.as_ref().unchecked_ref());
+                    let _ =
+                        el.remove_event_listener_with_callback(name, cb.as_ref().unchecked_ref());
                 }
             });
             let hook = |name: &'static str, f: Box<dyn FnMut()>| {
@@ -632,7 +690,11 @@ fn connect(party: Party, id: String) {
 #[cfg(feature = "hydrate")]
 fn socket_url() -> Option<String> {
     let loc = web_sys::window()?.location();
-    let scheme = if loc.protocol().ok()? == "https:" { "wss:" } else { "ws:" };
+    let scheme = if loc.protocol().ok()? == "https:" {
+        "wss:"
+    } else {
+        "ws:"
+    };
     Some(format!("{scheme}//{}/api/party/ws", loc.host().ok()?))
 }
 
@@ -644,7 +706,11 @@ fn open_socket(party: Party, id: String, gen: u64) {
         return;
     }
     let Some(url) = socket_url() else { return };
-    party.conn.set(if live(|l| l.attempt) == 0 { "connecting" } else { "reconnecting" });
+    party.conn.set(if live(|l| l.attempt) == 0 {
+        "connecting"
+    } else {
+        "reconnecting"
+    });
     let Ok(ws) = web_sys::WebSocket::new(&url) else {
         schedule_reconnect(party, id, gen);
         return;
@@ -674,7 +740,10 @@ fn open_socket(party: Party, id: String, gen: u64) {
         if live(|l| l.gen) != gen {
             return;
         }
-        if let Some(text) = e.dyn_ref::<web_sys::MessageEvent>().and_then(|m| m.data().as_string()) {
+        if let Some(text) = e
+            .dyn_ref::<web_sys::MessageEvent>()
+            .and_then(|m| m.data().as_string())
+        {
             party.handle(&text);
         }
     });
@@ -720,7 +789,12 @@ fn start_timers(party: Party, id: String, gen: u64) {
     leptos::task::spawn_local(async move {
         loop {
             browser::sleep(HEARTBEAT_INTERVAL_MS).await;
-            let open = live(|l| l.gen == gen && l.ws.as_ref().is_some_and(|w| w.ready_state() == web_sys::WebSocket::OPEN));
+            let open = live(|l| {
+                l.gen == gen
+                    && l.ws
+                        .as_ref()
+                        .is_some_and(|w| w.ready_state() == web_sys::WebSocket::OPEN)
+            });
             if !open {
                 return;
             }
@@ -737,7 +811,12 @@ fn start_timers(party: Party, id: String, gen: u64) {
     leptos::task::spawn_local(async move {
         loop {
             browser::sleep(PING_INTERVAL_MS).await;
-            let open = live(|l| l.gen == gen && l.ws.as_ref().is_some_and(|w| w.ready_state() == web_sys::WebSocket::OPEN));
+            let open = live(|l| {
+                l.gen == gen
+                    && l.ws
+                        .as_ref()
+                        .is_some_and(|w| w.ready_state() == web_sys::WebSocket::OPEN)
+            });
             if !open {
                 return;
             }
@@ -752,7 +831,11 @@ fn start_timers(party: Party, id: String, gen: u64) {
 
 /// "Watch party": create one for this title and hand its id, code and host to the player.
 #[component]
-pub fn StartPartyButton(item_id: String, self_user: String, on_started: Callback<(String, String, String)>) -> impl IntoView {
+pub fn StartPartyButton(
+    item_id: String,
+    self_user: String,
+    on_started: Callback<(String, String, String)>,
+) -> impl IntoView {
     let loading = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let item = StoredValue::new(item_id);
@@ -762,8 +845,16 @@ pub fn StartPartyButton(item_id: String, self_user: String, on_started: Callback
         error.set(None);
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/party", json!({ "mediaId": item.get_value() })).await {
-                Ok(d) => on_started.run((d["partyId"].as_str().unwrap_or_default().to_owned(), d["joinCode"].as_str().unwrap_or_default().to_owned(), me.get_value())),
-                Err(e) => error.set(Some(if e.message.is_empty() { "Could not start party".into() } else { e.message })),
+                Ok(d) => on_started.run((
+                    d["partyId"].as_str().unwrap_or_default().to_owned(),
+                    d["joinCode"].as_str().unwrap_or_default().to_owned(),
+                    me.get_value(),
+                )),
+                Err(e) => error.set(Some(if e.message.is_empty() {
+                    "Could not start party".into()
+                } else {
+                    e.message
+                })),
             }
             let _ = loading.try_set(false);
         });
@@ -820,7 +911,14 @@ pub fn CountdownOverlay(ends_at: f64) -> impl IntoView {
         leptos::task::spawn_local(async move {
             loop {
                 let left = ends_at - now();
-                if remaining.try_set(Some(if left <= 0.0 { 0 } else { (left / 1000.0).ceil() as i64 })).is_some() {
+                if remaining
+                    .try_set(Some(if left <= 0.0 {
+                        0
+                    } else {
+                        (left / 1000.0).ceil() as i64
+                    }))
+                    .is_some()
+                {
                     return;
                 }
                 browser::sleep(100).await;
@@ -883,7 +981,12 @@ pub fn ChatPanel(party: Party) -> impl IntoView {
         });
     });
     let submit = move || {
-        let t: String = text.get_untracked().trim().chars().take(MAX_CHAT_LENGTH).collect();
+        let t: String = text
+            .get_untracked()
+            .trim()
+            .chars()
+            .take(MAX_CHAT_LENGTH)
+            .collect();
         if t.is_empty() {
             return;
         }
@@ -979,9 +1082,20 @@ fn QueueAdder(party: Party) -> impl IntoView {
             }
             let _ = loading.try_set(true);
             leptos::task::spawn_local(async move {
-                let list = api::get::<Value>(&format!("/api/media/items?q={}&limit=12", crate::ui::enc(&term))).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let list = api::get::<Value>(&format!(
+                    "/api/media/items?q={}&limit=12",
+                    crate::ui::enc(&term)
+                ))
+                .await
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
                 if gen.try_get_value() == my {
-                    let _ = hits.try_set(list.into_iter().filter(|h| h["type"].as_str() != Some("series")).collect());
+                    let _ = hits.try_set(
+                        list.into_iter()
+                            .filter(|h| h["type"].as_str() != Some("series"))
+                            .collect(),
+                    );
                     let _ = loading.try_set(false);
                 }
             });
@@ -1036,14 +1150,22 @@ fn QueueAdder(party: Party) -> impl IntoView {
 /// The party side panel: code and invite link, connection, who did what, who is buffering,
 /// members (ready, host, kick), the start countdown, the queue, the control lock, leave and end.
 #[component]
-pub fn PartyPanel(party: Party, join_code: Signal<String>, host: Signal<Option<String>>, on_leave: Callback<()>, on_end: Callback<()>) -> impl IntoView {
+pub fn PartyPanel(
+    party: Party,
+    join_code: Signal<String>,
+    host: Signal<Option<String>>,
+    on_leave: Callback<()>,
+    on_end: Callback<()>,
+) -> impl IntoView {
     let copied = RwSignal::new(false);
     let copy_failed = RwSignal::new(false);
     let me = party.self_user;
     let is_host = move || host.get().is_some_and(|h| h == me.get_value());
     let join_url = move || {
         #[cfg(feature = "hydrate")]
-        let origin = web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default();
+        let origin = web_sys::window()
+            .and_then(|w| w.location().origin().ok())
+            .unwrap_or_default();
         #[cfg(not(feature = "hydrate"))]
         let origin = String::new();
         format!("{origin}/join?code={}", join_code.get())
@@ -1066,8 +1188,16 @@ pub fn PartyPanel(party: Party, join_code: Signal<String>, host: Signal<Option<S
             }
         });
     };
-    let connected_members = move || party.members.with(|m| m.iter().filter(|m| m.connection_state != "grace").cloned().collect::<Vec<_>>());
-    let small_btn = "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors";
+    let connected_members = move || {
+        party.members.with(|m| {
+            m.iter()
+                .filter(|m| m.connection_state != "grace")
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    };
+    let small_btn =
+        "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors";
     view! {
         <div class="flex flex-col gap-3 p-3 text-zinc-200 overflow-y-auto">
             <div class="flex items-center justify-between">

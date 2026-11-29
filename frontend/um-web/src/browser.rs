@@ -7,7 +7,11 @@
 pub fn load(key: &str) -> Option<String> {
     #[cfg(feature = "hydrate")]
     {
-        web_sys::window()?.local_storage().ok()??.get_item(key).ok()?
+        web_sys::window()?
+            .local_storage()
+            .ok()??
+            .get_item(key)
+            .ok()?
     }
     #[cfg(not(feature = "hydrate"))]
     {
@@ -29,7 +33,10 @@ pub fn save(key: &str, value: &str) {
 /// Set `data-theme` on `<html>`, which is what every theme's colours key off.
 pub fn set_theme(theme: &str) {
     #[cfg(feature = "hydrate")]
-    if let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) {
+    if let Some(root) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    {
         let _ = root.set_attribute("data-theme", theme);
     }
     #[cfg(not(feature = "hydrate"))]
@@ -52,7 +59,9 @@ pub fn reload_to(url: &str) {
 pub fn confirm(message: &str) -> bool {
     #[cfg(feature = "hydrate")]
     {
-        web_sys::window().and_then(|w| w.confirm_with_message(message).ok()).unwrap_or(false)
+        web_sys::window()
+            .and_then(|w| w.confirm_with_message(message).ok())
+            .unwrap_or(false)
     }
     #[cfg(not(feature = "hydrate"))]
     {
@@ -88,7 +97,11 @@ pub fn flip_dir_and_submit(ev: &leptos::ev::MouseEvent) {
             .flatten()
             .and_then(|i| i.dyn_into::<web_sys::HtmlInputElement>().ok())
         {
-            input.set_value(if input.value() == "desc" { "asc" } else { "desc" });
+            input.set_value(if input.value() == "desc" {
+                "asc"
+            } else {
+                "desc"
+            });
         }
         if let Ok(form) = form.dyn_into::<web_sys::HtmlFormElement>() {
             let _ = form.request_submit();
@@ -134,7 +147,9 @@ pub fn reload() {
 pub async fn copy_text(text: &str) -> bool {
     #[cfg(feature = "hydrate")]
     {
-        let Some(window) = web_sys::window() else { return false };
+        let Some(window) = web_sys::window() else {
+            return false;
+        };
         let promise = window.navigator().clipboard().write_text(text);
         wasm_bindgen_futures::JsFuture::from(promise).await.is_ok()
     }

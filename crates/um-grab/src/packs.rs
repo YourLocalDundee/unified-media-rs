@@ -29,6 +29,7 @@
 //! it may be committed. Reproduced rather than tightened — the confirmation flow reads
 //! `gates` per candidate and asks for an explicit override, which is where that decision belongs.
 
+use crate::search::keep_named;
 use serde_json::Value;
 use um_clients::indexer::{IndexerService, SearchParams, SearchResult};
 use um_db::SqlitePool;
@@ -146,7 +147,11 @@ pub async fn search_candidates_for_item(
 
     match shape {
         SearchShape::ArcPack(episodes) => {
-            let results = arc_pack_search(indexer, &item.title, &episodes).await;
+            let results = keep_named(
+                arc_pack_search(indexer, &item.title, &episodes).await,
+                &item.title,
+                item.alternative_titles.as_deref(),
+            );
             let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
             let kept = filter_arc_packs(&titles, &episodes);
             let decision = score_pack_pool(pool, item, &results, &kept, tiers).await?;
@@ -154,7 +159,11 @@ pub async fn search_candidates_for_item(
         }
         SearchShape::SeasonPack(season) => {
             let query = season_pack_query(&item.title, season);
-            let results = search_once(indexer, &query, TV_CATS).await;
+            let results = keep_named(
+                search_once(indexer, &query, TV_CATS).await,
+                &item.title,
+                item.alternative_titles.as_deref(),
+            );
             let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
             let kept = filter_season_packs(&titles, season);
             let decision = score_pack_pool(pool, item, &results, &kept, tiers).await?;
@@ -348,7 +357,7 @@ pub async fn find_covering_packs(
         return Ok((Vec::new(), Vec::new()));
     }
 
-    let results = arc_pack_search(indexer, title, &wanted).await;
+    let results = keep_named(arc_pack_search(indexer, title, &wanted).await, title, None);
     if results.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }

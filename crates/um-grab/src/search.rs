@@ -105,18 +105,25 @@ pub async fn general_search_and_score(
     }
 
     let (query, cats) = um_rank::grabber::build_search_params(&scope);
-    let mut results = indexer
+    let results = indexer
         .search(&SearchParams {
             q: Some(query),
             cats: Some(cats.clone()),
             ..SearchParams::default()
         })
         .await?;
+    // An indexer can answer a query with releases that do not name the title at all; those are
+    // not results (see `um_rank::title`), and with them gone the alternatives get their turn.
+    let mut results = keep_named(results, &item.title, item.alternative_titles.as_deref());
 
     // The primary title is whatever TMDB calls it, which for a foreign-language film is often not
     // what the trackers name it.
     if results.is_empty() {
-        results = search_alternatives(indexer, item, &cats).await;
+        results = keep_named(
+            search_alternatives(indexer, item, &cats).await,
+            &item.title,
+            item.alternative_titles.as_deref(),
+        );
     }
 
     let profile = ProfileContext::load(pool, item.quality_profile_id).await?;
@@ -162,6 +169,33 @@ pub async fn general_search_and_score(
     writes::release_seen::mark_seen(pool, item.id, &seen, now_ms).await?;
 
     Ok(SearchedCandidates { results, decision })
+}
+
+/// Keep the results that name the item — its title or one of its alternatives — and drop the rest.
+///
+/// Every automatic search goes through this before anything is filtered by scope or ranked. An
+/// indexer's answer to `Shameless S01E01` once included `VisionQuest S01E01`, which had the right
+/// episode number and nothing else, and it was grabbed; `um_rank::title` has the account.
+pub fn keep_named(
+    results: Vec<SearchResult>,
+    title: &str,
+    alternative_titles: Option<&str>,
+) -> Vec<SearchResult> {
+    let titles = um_rank::item_titles(title, alternative_titles);
+    let before = results.len();
+    let kept: Vec<SearchResult> = results
+        .into_iter()
+        .filter(|result| um_rank::names_title(&result.title, &titles))
+        .collect();
+    if kept.len() < before {
+        info!(
+            title = %sanitize(title),
+            dropped = before - kept.len(),
+            kept = kept.len(),
+            "dropped search results that do not name the title"
+        );
+    }
+    kept
 }
 
 /// Try the item's stored AKA titles, stopping at the first that finds anything.

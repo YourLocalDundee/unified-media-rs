@@ -13,13 +13,20 @@ use crate::api;
 mod web {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::JsFuture;
-    use web_sys::{Notification, PushSubscription, PushSubscriptionOptionsInit, ServiceWorkerRegistration};
+    use web_sys::{
+        Notification, PushSubscription, PushSubscriptionOptionsInit, ServiceWorkerRegistration,
+    };
 
     pub fn supported() -> bool {
-        let Some(window) = web_sys::window() else { return false };
-        let has = |name: &str| js_sys::Reflect::has(&window, &JsValue::from_str(name)).unwrap_or(false);
+        let Some(window) = web_sys::window() else {
+            return false;
+        };
+        let has =
+            |name: &str| js_sys::Reflect::has(&window, &JsValue::from_str(name)).unwrap_or(false);
         let nav = window.navigator();
-        js_sys::Reflect::has(&nav, &JsValue::from_str("serviceWorker")).unwrap_or(false) && has("PushManager") && has("Notification")
+        js_sys::Reflect::has(&nav, &JsValue::from_str("serviceWorker")).unwrap_or(false)
+            && has("PushManager")
+            && has("Notification")
     }
 
     pub fn permission() -> String {
@@ -40,7 +47,11 @@ mod web {
     pub async fn current() -> Result<Option<PushSubscription>, JsValue> {
         let reg = registration().await?;
         let sub = JsFuture::from(reg.push_manager()?.get_subscription()?).await?;
-        Ok(if sub.is_null() || sub.is_undefined() { None } else { Some(sub.unchecked_into()) })
+        Ok(if sub.is_null() || sub.is_undefined() {
+            None
+        } else {
+            Some(sub.unchecked_into())
+        })
     }
 
     pub async fn request_permission() -> Result<String, JsValue> {
@@ -49,8 +60,12 @@ mod web {
     }
 
     fn key_bytes(base64: &str) -> js_sys::Uint8Array {
-        let padded = format!("{base64}{}", "=".repeat((4 - base64.len() % 4) % 4)).replace('-', "+").replace('_', "/");
-        let raw = web_sys::window().and_then(|w| w.atob(&padded).ok()).unwrap_or_default();
+        let padded = format!("{base64}{}", "=".repeat((4 - base64.len() % 4) % 4))
+            .replace('-', "+")
+            .replace('_', "/");
+        let raw = web_sys::window()
+            .and_then(|w| w.atob(&padded).ok())
+            .unwrap_or_default();
         let bytes: Vec<u8> = raw.chars().map(|c| c as u32 as u8).collect();
         js_sys::Uint8Array::from(bytes.as_slice())
     }
@@ -61,9 +76,14 @@ mod web {
         let options = PushSubscriptionOptionsInit::new();
         options.set_user_visible_only(true);
         options.set_application_server_key(&key_bytes(vapid));
-        let sub: PushSubscription = JsFuture::from(reg.push_manager()?.subscribe_with_options(&options)?).await?.unchecked_into();
+        let sub: PushSubscription =
+            JsFuture::from(reg.push_manager()?.subscribe_with_options(&options)?)
+                .await?
+                .unchecked_into();
         let json = sub.to_json()?;
-        Ok(js_sys::JSON::stringify(&json)?.as_string().unwrap_or_default())
+        Ok(js_sys::JSON::stringify(&json)?
+            .as_string()
+            .unwrap_or_default())
     }
 
     pub async fn unsubscribe(sub: &PushSubscription) -> Result<(), JsValue> {
@@ -95,7 +115,11 @@ pub fn PushToggle() -> impl IntoView {
                 status.set("unsupported");
                 return;
             };
-            let Some(key) = data["key"].as_str().filter(|k| !k.is_empty()).map(str::to_owned) else {
+            let Some(key) = data["key"]
+                .as_str()
+                .filter(|k| !k.is_empty())
+                .map(str::to_owned)
+            else {
                 status.set("unconfigured");
                 return;
             };
@@ -112,20 +136,29 @@ pub fn PushToggle() -> impl IntoView {
     });
 
     let enable = move || {
-        let Some(key) = vapid.get_untracked() else { return };
+        let Some(key) = vapid.get_untracked() else {
+            return;
+        };
         busy.set(true);
         error.set(String::new());
         #[cfg(feature = "hydrate")]
         leptos::task::spawn_local(async move {
             let outcome: Result<(), String> = async {
-                let perm = web::request_permission().await.map_err(|_| "Could not enable notifications.".to_owned())?;
+                let perm = web::request_permission()
+                    .await
+                    .map_err(|_| "Could not enable notifications.".to_owned())?;
                 permission.set(perm.clone());
                 if perm != "granted" {
                     return Err("Notification permission was not granted.".into());
                 }
-                let json = web::subscribe(&key).await.map_err(|_| "Could not enable notifications.".to_owned())?;
-                let body: Value = serde_json::from_str(&json).map_err(|_| "Could not enable notifications.".to_owned())?;
-                api::post::<Value>("/api/push/subscribe", body).await.map_err(|_| "Could not enable notifications.".to_owned())?;
+                let json = web::subscribe(&key)
+                    .await
+                    .map_err(|_| "Could not enable notifications.".to_owned())?;
+                let body: Value = serde_json::from_str(&json)
+                    .map_err(|_| "Could not enable notifications.".to_owned())?;
+                api::post::<Value>("/api/push/subscribe", body)
+                    .await
+                    .map_err(|_| "Could not enable notifications.".to_owned())?;
                 Ok(())
             }
             .await;
@@ -145,7 +178,11 @@ pub fn PushToggle() -> impl IntoView {
         leptos::task::spawn_local(async move {
             let outcome: Result<(), ()> = async {
                 if let Some(sub) = web::current().await.map_err(|_| ())? {
-                    let _ = api::post::<Value>("/api/push/unsubscribe", serde_json::json!({ "endpoint": sub.endpoint() })).await;
+                    let _ = api::post::<Value>(
+                        "/api/push/unsubscribe",
+                        serde_json::json!({ "endpoint": sub.endpoint() }),
+                    )
+                    .await;
                     web::unsubscribe(&sub).await.map_err(|_| ())?;
                 }
                 Ok(())

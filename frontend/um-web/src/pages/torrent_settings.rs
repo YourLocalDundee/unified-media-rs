@@ -38,10 +38,27 @@ struct Row {
 }
 
 const fn r(key: &'static str, label: &'static str, kind: Kind) -> Row {
-    Row { key, label, desc: "", kind, when: &[] }
+    Row {
+        key,
+        label,
+        desc: "",
+        kind,
+        when: &[],
+    }
 }
-const fn w(when: &'static [&'static str], key: &'static str, label: &'static str, kind: Kind) -> Row {
-    Row { key, label, desc: "", kind, when }
+const fn w(
+    when: &'static [&'static str],
+    key: &'static str,
+    label: &'static str,
+    kind: Kind,
+) -> Row {
+    Row {
+        key,
+        label,
+        desc: "",
+        kind,
+        when,
+    }
 }
 const T: Kind = Kind::Toggle;
 const N: Kind = Kind::Num(None, None);
@@ -55,305 +72,1048 @@ const fn tx(ph: &'static str) -> Kind {
 
 type Section = (&'static str, &'static [Row]);
 
-const OS_CACHE: &[(i64, &str)] = &[(0, "Disable OS Cache"), (1, "Enable OS Cache"), (2, "Write Through")];
+const OS_CACHE: &[(i64, &str)] = &[
+    (0, "Disable OS Cache"),
+    (1, "Enable OS Cache"),
+    (2, "Write Through"),
+];
 
 const DOWNLOADS: &[Section] = &[
-    ("Save Locations", &[
-        r("save_path", "Default Save Path", TX),
-        r("temp_path_enabled", "Keep incomplete files in separate folder", T),
-        w(&["temp_path_enabled"], "temp_path", "Incomplete Files Location", TX),
-        r("export_dir", "Export .torrent files to", tx("Leave empty to disable")),
-        r("export_dir_fin", "Export .torrent files for finished downloads to", tx("Leave empty to disable")),
-    ]),
-    ("Download Behavior", &[
-        r("incomplete_files_ext", "Append .!qB extension to incomplete files", T),
-        r("preallocate_all", "Pre-allocate disk space for all files", T),
-        r("create_subfolder_enabled", "Create subfolder for multi-file torrents", T),
-        r("start_paused_enabled", "Start torrents in paused state", T),
-        r("auto_tmm_enabled", "Automatic Torrent Management by default", T),
-        r("auto_delete_mode", "Delete .torrent files after adding", Kind::Select(&[(0, "Never"), (1, "Always"), (2, "Only when download finished")])),
-    ]),
-    ("Automatic Torrent Management", &[
-        r("torrent_changed_tmm_enabled", "Relocate torrent when its Category's save path changes", T),
-        r("save_path_changed_tmm_enabled", "Relocate torrent when the default save path changes", T),
-        r("category_changed_tmm_enabled", "Relocate torrent when its Category changes", T),
-        r("use_category_paths_in_manual_mode", "Use Category paths in manual mode", T),
-    ]),
-    ("Content Layout", &[
-        r("torrent_content_layout", "Torrent content layout", Kind::SelectText(&[("Original", "Original"), ("Subfolder", "Subfolder"), ("NoSubfolder", "No Subfolder")])),
-        r("torrent_stop_condition", "Torrent stop condition", Kind::SelectText(&[("None", "None"), ("MetadataReceived", "Metadata received"), ("FilesChecked", "Files checked")])),
-        r("add_to_top_of_queue", "Add torrents to top of queue", T),
-        r("add_stopped_enabled", "Add torrents in stopped state", T),
-        r("merge_trackers", "Merge trackers when adding duplicate torrent", T),
-    ]),
-    ("File Exclusions", &[
-        r("excluded_file_names_enabled", "Enable file name exclusion patterns", T),
-        w(&["excluded_file_names_enabled"], "excluded_file_names", "Exclusion patterns (one per line)", Kind::Area(3, "*.nfo\n*.txt", "")),
-    ]),
-    ("Run External Program", &[
-        r("autorun_on_torrent_added_enabled", "Run program when torrent is added", T),
-        w(&["autorun_on_torrent_added_enabled"], "autorun_on_torrent_added_program", "Program path/arguments (%f=path, %n=name)", Kind::Text("/usr/bin/notify-send %n", "w-96")),
-        r("autorun_enabled", "Run program when download finishes", T),
-        w(&["autorun_enabled"], "autorun_program", "Program path/arguments (%f=path, %n=name)", Kind::Text("/usr/bin/notify-send %n", "w-96")),
-    ]),
-    ("Email Notifications", &[
-        r("mail_notification_enabled", "Enable email notifications", T),
-        w(&["mail_notification_enabled"], "mail_notification_smtp", "SMTP server", tx("smtp.example.com")),
-        w(&["mail_notification_enabled"], "mail_notification_ssl_enabled", "Use SSL", T),
-        w(&["mail_notification_enabled"], "mail_notification_sender", "From address", tx("qbt@example.com")),
-        w(&["mail_notification_enabled"], "mail_notification_email", "To address", tx("you@example.com")),
-        w(&["mail_notification_enabled"], "mail_notification_auth_enabled", "Use authentication", T),
-        w(&["mail_notification_enabled", "mail_notification_auth_enabled"], "mail_notification_username", "SMTP username", TX),
-        w(&["mail_notification_enabled", "mail_notification_auth_enabled"], "mail_notification_password", "SMTP password", Kind::Password),
-    ]),
+    (
+        "Save Locations",
+        &[
+            r("save_path", "Default Save Path", TX),
+            r(
+                "temp_path_enabled",
+                "Keep incomplete files in separate folder",
+                T,
+            ),
+            w(
+                &["temp_path_enabled"],
+                "temp_path",
+                "Incomplete Files Location",
+                TX,
+            ),
+            r(
+                "export_dir",
+                "Export .torrent files to",
+                tx("Leave empty to disable"),
+            ),
+            r(
+                "export_dir_fin",
+                "Export .torrent files for finished downloads to",
+                tx("Leave empty to disable"),
+            ),
+        ],
+    ),
+    (
+        "Download Behavior",
+        &[
+            r(
+                "incomplete_files_ext",
+                "Append .!qB extension to incomplete files",
+                T,
+            ),
+            r(
+                "preallocate_all",
+                "Pre-allocate disk space for all files",
+                T,
+            ),
+            r(
+                "create_subfolder_enabled",
+                "Create subfolder for multi-file torrents",
+                T,
+            ),
+            r("start_paused_enabled", "Start torrents in paused state", T),
+            r(
+                "auto_tmm_enabled",
+                "Automatic Torrent Management by default",
+                T,
+            ),
+            r(
+                "auto_delete_mode",
+                "Delete .torrent files after adding",
+                Kind::Select(&[
+                    (0, "Never"),
+                    (1, "Always"),
+                    (2, "Only when download finished"),
+                ]),
+            ),
+        ],
+    ),
+    (
+        "Automatic Torrent Management",
+        &[
+            r(
+                "torrent_changed_tmm_enabled",
+                "Relocate torrent when its Category's save path changes",
+                T,
+            ),
+            r(
+                "save_path_changed_tmm_enabled",
+                "Relocate torrent when the default save path changes",
+                T,
+            ),
+            r(
+                "category_changed_tmm_enabled",
+                "Relocate torrent when its Category changes",
+                T,
+            ),
+            r(
+                "use_category_paths_in_manual_mode",
+                "Use Category paths in manual mode",
+                T,
+            ),
+        ],
+    ),
+    (
+        "Content Layout",
+        &[
+            r(
+                "torrent_content_layout",
+                "Torrent content layout",
+                Kind::SelectText(&[
+                    ("Original", "Original"),
+                    ("Subfolder", "Subfolder"),
+                    ("NoSubfolder", "No Subfolder"),
+                ]),
+            ),
+            r(
+                "torrent_stop_condition",
+                "Torrent stop condition",
+                Kind::SelectText(&[
+                    ("None", "None"),
+                    ("MetadataReceived", "Metadata received"),
+                    ("FilesChecked", "Files checked"),
+                ]),
+            ),
+            r("add_to_top_of_queue", "Add torrents to top of queue", T),
+            r("add_stopped_enabled", "Add torrents in stopped state", T),
+            r(
+                "merge_trackers",
+                "Merge trackers when adding duplicate torrent",
+                T,
+            ),
+        ],
+    ),
+    (
+        "File Exclusions",
+        &[
+            r(
+                "excluded_file_names_enabled",
+                "Enable file name exclusion patterns",
+                T,
+            ),
+            w(
+                &["excluded_file_names_enabled"],
+                "excluded_file_names",
+                "Exclusion patterns (one per line)",
+                Kind::Area(3, "*.nfo\n*.txt", ""),
+            ),
+        ],
+    ),
+    (
+        "Run External Program",
+        &[
+            r(
+                "autorun_on_torrent_added_enabled",
+                "Run program when torrent is added",
+                T,
+            ),
+            w(
+                &["autorun_on_torrent_added_enabled"],
+                "autorun_on_torrent_added_program",
+                "Program path/arguments (%f=path, %n=name)",
+                Kind::Text("/usr/bin/notify-send %n", "w-96"),
+            ),
+            r("autorun_enabled", "Run program when download finishes", T),
+            w(
+                &["autorun_enabled"],
+                "autorun_program",
+                "Program path/arguments (%f=path, %n=name)",
+                Kind::Text("/usr/bin/notify-send %n", "w-96"),
+            ),
+        ],
+    ),
+    (
+        "Email Notifications",
+        &[
+            r("mail_notification_enabled", "Enable email notifications", T),
+            w(
+                &["mail_notification_enabled"],
+                "mail_notification_smtp",
+                "SMTP server",
+                tx("smtp.example.com"),
+            ),
+            w(
+                &["mail_notification_enabled"],
+                "mail_notification_ssl_enabled",
+                "Use SSL",
+                T,
+            ),
+            w(
+                &["mail_notification_enabled"],
+                "mail_notification_sender",
+                "From address",
+                tx("qbt@example.com"),
+            ),
+            w(
+                &["mail_notification_enabled"],
+                "mail_notification_email",
+                "To address",
+                tx("you@example.com"),
+            ),
+            w(
+                &["mail_notification_enabled"],
+                "mail_notification_auth_enabled",
+                "Use authentication",
+                T,
+            ),
+            w(
+                &[
+                    "mail_notification_enabled",
+                    "mail_notification_auth_enabled",
+                ],
+                "mail_notification_username",
+                "SMTP username",
+                TX,
+            ),
+            w(
+                &[
+                    "mail_notification_enabled",
+                    "mail_notification_auth_enabled",
+                ],
+                "mail_notification_password",
+                "SMTP password",
+                Kind::Password,
+            ),
+        ],
+    ),
 ];
 
 const I2P: &[&str] = &["i2p_enabled"];
 const CONNECTION: &[Section] = &[
-    ("Listening Port", &[
-        r("listen_port", "Listening Port", Kind::Port),
-        r("upnp", "Enable UPnP / NAT-PMP port forwarding", T),
-        r("random_port", "Use random port on each startup", T),
-        r("upnp_lease_duration", "UPnP lease duration (seconds, 0=permanent)", N0),
-    ]),
-    ("Connections", &[
-        r("encryption", "Encryption Mode", Kind::Select(&[(0, "Prefer encryption"), (1, "Force encryption on"), (2, "Disable encryption")])),
-        r("dht", "Enable DHT (decentralized network to find peers without a tracker)", T),
-        r("pex", "Enable Peer Exchange (PeX)", T),
-        r("lsd", "Enable Local Service Discovery (LSD)", T),
-    ]),
-    ("Connection Limits", &[
-        r("max_connec", "Global maximum connections (-1 = unlimited)", N),
-        r("max_connec_per_torrent", "Maximum connections per torrent", N),
-        r("max_uploads", "Maximum upload slots (-1 = unlimited)", N),
-        r("max_uploads_per_torrent", "Maximum upload slots per torrent", N),
-    ]),
-    ("Outgoing Ports", &[
-        r("outgoing_ports_min", "Outgoing port range minimum (0 = disabled)", Kind::Num(Some(0), Some(65535))),
-        r("outgoing_ports_max", "Outgoing port range maximum", Kind::Num(Some(0), Some(65535))),
-    ]),
-    ("Protocol", &[
-        r("bittorrent_protocol", "Preferred BitTorrent protocol", Kind::Select(&[(0, "TCP and uTP"), (1, "TCP"), (2, "uTP")])),
-        r("connection_speed", "Outgoing connections per second", N0),
-    ]),
-    ("Network Interface", &[
-        r("current_network_interface", "Network interface", tx("(any)")),
-        r("current_interface_address", "Optional IP address", tx("(any IP)")),
-    ]),
-    ("I2P", &[
-        r("i2p_enabled", "Enable I2P torrents", T),
-        w(I2P, "i2p_address", "I2P SAM host", tx("127.0.0.1")),
-        w(I2P, "i2p_port", "I2P SAM port", PORT),
-        w(I2P, "i2p_mixed_mode", "Mixed mode (I2P + clearnet)", T),
-        w(I2P, "i2p_inbound_quantity", "Inbound tunnels", Kind::Num(Some(1), Some(16))),
-        w(I2P, "i2p_outbound_quantity", "Outbound tunnels", Kind::Num(Some(1), Some(16))),
-        w(I2P, "i2p_inbound_length", "Inbound tunnel hops", Kind::Num(Some(0), Some(7))),
-        w(I2P, "i2p_outbound_length", "Outbound tunnel hops", Kind::Num(Some(0), Some(7))),
-    ]),
+    (
+        "Listening Port",
+        &[
+            r("listen_port", "Listening Port", Kind::Port),
+            r("upnp", "Enable UPnP / NAT-PMP port forwarding", T),
+            r("random_port", "Use random port on each startup", T),
+            r(
+                "upnp_lease_duration",
+                "UPnP lease duration (seconds, 0=permanent)",
+                N0,
+            ),
+        ],
+    ),
+    (
+        "Connections",
+        &[
+            r(
+                "encryption",
+                "Encryption Mode",
+                Kind::Select(&[
+                    (0, "Prefer encryption"),
+                    (1, "Force encryption on"),
+                    (2, "Disable encryption"),
+                ]),
+            ),
+            r(
+                "dht",
+                "Enable DHT (decentralized network to find peers without a tracker)",
+                T,
+            ),
+            r("pex", "Enable Peer Exchange (PeX)", T),
+            r("lsd", "Enable Local Service Discovery (LSD)", T),
+        ],
+    ),
+    (
+        "Connection Limits",
+        &[
+            r(
+                "max_connec",
+                "Global maximum connections (-1 = unlimited)",
+                N,
+            ),
+            r(
+                "max_connec_per_torrent",
+                "Maximum connections per torrent",
+                N,
+            ),
+            r("max_uploads", "Maximum upload slots (-1 = unlimited)", N),
+            r(
+                "max_uploads_per_torrent",
+                "Maximum upload slots per torrent",
+                N,
+            ),
+        ],
+    ),
+    (
+        "Outgoing Ports",
+        &[
+            r(
+                "outgoing_ports_min",
+                "Outgoing port range minimum (0 = disabled)",
+                Kind::Num(Some(0), Some(65535)),
+            ),
+            r(
+                "outgoing_ports_max",
+                "Outgoing port range maximum",
+                Kind::Num(Some(0), Some(65535)),
+            ),
+        ],
+    ),
+    (
+        "Protocol",
+        &[
+            r(
+                "bittorrent_protocol",
+                "Preferred BitTorrent protocol",
+                Kind::Select(&[(0, "TCP and uTP"), (1, "TCP"), (2, "uTP")]),
+            ),
+            r("connection_speed", "Outgoing connections per second", N0),
+        ],
+    ),
+    (
+        "Network Interface",
+        &[
+            r(
+                "current_network_interface",
+                "Network interface",
+                tx("(any)"),
+            ),
+            r(
+                "current_interface_address",
+                "Optional IP address",
+                tx("(any IP)"),
+            ),
+        ],
+    ),
+    (
+        "I2P",
+        &[
+            r("i2p_enabled", "Enable I2P torrents", T),
+            w(I2P, "i2p_address", "I2P SAM host", tx("127.0.0.1")),
+            w(I2P, "i2p_port", "I2P SAM port", PORT),
+            w(I2P, "i2p_mixed_mode", "Mixed mode (I2P + clearnet)", T),
+            w(
+                I2P,
+                "i2p_inbound_quantity",
+                "Inbound tunnels",
+                Kind::Num(Some(1), Some(16)),
+            ),
+            w(
+                I2P,
+                "i2p_outbound_quantity",
+                "Outbound tunnels",
+                Kind::Num(Some(1), Some(16)),
+            ),
+            w(
+                I2P,
+                "i2p_inbound_length",
+                "Inbound tunnel hops",
+                Kind::Num(Some(0), Some(7)),
+            ),
+            w(
+                I2P,
+                "i2p_outbound_length",
+                "Outbound tunnel hops",
+                Kind::Num(Some(0), Some(7)),
+            ),
+        ],
+    ),
 ];
 
 const SCHED: &[&str] = &["scheduler_enabled"];
 const SPEED: &[Section] = &[
-    ("Global Rate Limits", &[
-        r("dl_limit", "Global Download Rate Limit (KB/s, 0 = unlimited)", N0),
-        r("up_limit", "Global Upload Rate Limit (KB/s, 0 = unlimited)", N0),
-    ]),
-    ("Alternative Rate Limits", &[
-        r("alt_dl_limit", "Alternative Download Rate Limit (KB/s)", N0),
-        r("alt_up_limit", "Alternative Upload Rate Limit (KB/s)", N0),
-        r("scheduler_enabled", "Schedule alternative speed limits", T),
-        w(SCHED, "schedule_from_hour", "From", Kind::Time("schedule_from_min")),
-        w(SCHED, "schedule_to_hour", "To", Kind::Time("schedule_to_min")),
-        w(SCHED, "scheduler_days", "On days", Kind::Select(&[(0, "Every day"), (1, "Weekdays"), (2, "Weekends"), (3, "Monday"), (4, "Tuesday"), (5, "Wednesday"), (6, "Thursday"), (7, "Friday"), (8, "Saturday"), (9, "Sunday")])),
-    ]),
-    ("Protocol Overhead", &[
-        r("limit_utp_rate", "Limit uTP protocol speed separately", T),
-        r("limit_tcp_overhead", "Limit overhead for protocol communications", T),
-        r("limit_lan_peers", "Apply speed limits to peers on local network", T),
-    ]),
+    (
+        "Global Rate Limits",
+        &[
+            r(
+                "dl_limit",
+                "Global Download Rate Limit (KB/s, 0 = unlimited)",
+                N0,
+            ),
+            r(
+                "up_limit",
+                "Global Upload Rate Limit (KB/s, 0 = unlimited)",
+                N0,
+            ),
+        ],
+    ),
+    (
+        "Alternative Rate Limits",
+        &[
+            r("alt_dl_limit", "Alternative Download Rate Limit (KB/s)", N0),
+            r("alt_up_limit", "Alternative Upload Rate Limit (KB/s)", N0),
+            r("scheduler_enabled", "Schedule alternative speed limits", T),
+            w(
+                SCHED,
+                "schedule_from_hour",
+                "From",
+                Kind::Time("schedule_from_min"),
+            ),
+            w(
+                SCHED,
+                "schedule_to_hour",
+                "To",
+                Kind::Time("schedule_to_min"),
+            ),
+            w(
+                SCHED,
+                "scheduler_days",
+                "On days",
+                Kind::Select(&[
+                    (0, "Every day"),
+                    (1, "Weekdays"),
+                    (2, "Weekends"),
+                    (3, "Monday"),
+                    (4, "Tuesday"),
+                    (5, "Wednesday"),
+                    (6, "Thursday"),
+                    (7, "Friday"),
+                    (8, "Saturday"),
+                    (9, "Sunday"),
+                ]),
+            ),
+        ],
+    ),
+    (
+        "Protocol Overhead",
+        &[
+            r("limit_utp_rate", "Limit uTP protocol speed separately", T),
+            r(
+                "limit_tcp_overhead",
+                "Limit overhead for protocol communications",
+                T,
+            ),
+            r(
+                "limit_lan_peers",
+                "Apply speed limits to peers on local network",
+                T,
+            ),
+        ],
+    ),
 ];
 
 const BITTORRENT: &[Section] = &[
-    ("Privacy", &[Row { key: "anonymous_mode", label: "Anonymous Mode", desc: "Hides client identity from trackers and peers", kind: T, when: &[] }]),
-    ("Seeding Limits", &[
-        r("max_ratio_enabled", "Enable seeding ratio limit", T),
-        w(&["max_ratio_enabled"], "max_ratio", "Stop seeding when ratio reaches", Kind::Ratio),
-        r("max_seeding_time_enabled", "Enable seeding time limit", T),
-        w(&["max_seeding_time_enabled"], "max_seeding_time", "Stop seeding after (minutes)", N0),
-        r("max_inactive_seeding_time_enabled", "Enable inactivity limit for seeding", T),
-        w(&["max_inactive_seeding_time_enabled"], "max_inactive_seeding_time", "Stop seeding if inactive for (minutes)", N0),
-        r("max_ratio_act", "Action when limit reached", Kind::Select(&[(0, "Pause"), (1, "Remove"), (3, "Remove with files")])),
-    ]),
-    ("Announce", &[
-        r("announce_to_all_trackers", "Announce to all trackers in a tier simultaneously", T),
-        r("announce_to_all_tiers", "Announce to all tiers simultaneously", T),
-        r("announce_ip", "IP address announced to trackers", tx("Leave empty to use default")),
-    ]),
-    ("Tracker Augmentation", &[
-        r("add_trackers_enabled", "Automatically add trackers to new torrents", T),
-        w(&["add_trackers_enabled"], "add_trackers", "Trackers to add (one per line)", Kind::Area(4, "https://tracker.example.com/announce", "")),
-        r("add_trackers_from_url_enabled", "Fetch additional trackers from URL", T),
-        w(&["add_trackers_from_url_enabled"], "add_trackers_url", "Tracker list URL", Kind::Text("https://example.com/trackers.txt", "w-80")),
-        r("max_active_checking_torrents", "Max active checking torrents", N1),
-    ]),
+    (
+        "Privacy",
+        &[Row {
+            key: "anonymous_mode",
+            label: "Anonymous Mode",
+            desc: "Hides client identity from trackers and peers",
+            kind: T,
+            when: &[],
+        }],
+    ),
+    (
+        "Seeding Limits",
+        &[
+            r("max_ratio_enabled", "Enable seeding ratio limit", T),
+            w(
+                &["max_ratio_enabled"],
+                "max_ratio",
+                "Stop seeding when ratio reaches",
+                Kind::Ratio,
+            ),
+            r("max_seeding_time_enabled", "Enable seeding time limit", T),
+            w(
+                &["max_seeding_time_enabled"],
+                "max_seeding_time",
+                "Stop seeding after (minutes)",
+                N0,
+            ),
+            r(
+                "max_inactive_seeding_time_enabled",
+                "Enable inactivity limit for seeding",
+                T,
+            ),
+            w(
+                &["max_inactive_seeding_time_enabled"],
+                "max_inactive_seeding_time",
+                "Stop seeding if inactive for (minutes)",
+                N0,
+            ),
+            r(
+                "max_ratio_act",
+                "Action when limit reached",
+                Kind::Select(&[(0, "Pause"), (1, "Remove"), (3, "Remove with files")]),
+            ),
+        ],
+    ),
+    (
+        "Announce",
+        &[
+            r(
+                "announce_to_all_trackers",
+                "Announce to all trackers in a tier simultaneously",
+                T,
+            ),
+            r(
+                "announce_to_all_tiers",
+                "Announce to all tiers simultaneously",
+                T,
+            ),
+            r(
+                "announce_ip",
+                "IP address announced to trackers",
+                tx("Leave empty to use default"),
+            ),
+        ],
+    ),
+    (
+        "Tracker Augmentation",
+        &[
+            r(
+                "add_trackers_enabled",
+                "Automatically add trackers to new torrents",
+                T,
+            ),
+            w(
+                &["add_trackers_enabled"],
+                "add_trackers",
+                "Trackers to add (one per line)",
+                Kind::Area(4, "https://tracker.example.com/announce", ""),
+            ),
+            r(
+                "add_trackers_from_url_enabled",
+                "Fetch additional trackers from URL",
+                T,
+            ),
+            w(
+                &["add_trackers_from_url_enabled"],
+                "add_trackers_url",
+                "Tracker list URL",
+                Kind::Text("https://example.com/trackers.txt", "w-80"),
+            ),
+            r(
+                "max_active_checking_torrents",
+                "Max active checking torrents",
+                N1,
+            ),
+        ],
+    ),
 ];
 
 const QUEUE: &[Section] = &[
-    ("Queue Settings", &[
-        r("queueing_enabled", "Enable torrent queuing", T),
-        r("max_active_downloads", "Maximum active downloads", Kind::Num(Some(-1), None)),
-        r("max_active_uploads", "Maximum active uploads", Kind::Num(Some(-1), None)),
-        r("max_active_torrents", "Maximum active torrents", Kind::Num(Some(-1), None)),
-    ]),
-    ("Slow Torrent Detection", &[
-        r("dont_count_slow_torrents", "Do not count slow torrents in active limits", T),
-        r("slow_torrent_dl_rate_threshold", "Slow torrent download rate threshold (KB/s)", N0),
-        r("slow_torrent_ul_rate_threshold", "Slow torrent upload rate threshold (KB/s)", N0),
-        r("slow_torrent_inactive_timer", "Inactive timeout (seconds)", N0),
-    ]),
+    (
+        "Queue Settings",
+        &[
+            r("queueing_enabled", "Enable torrent queuing", T),
+            r(
+                "max_active_downloads",
+                "Maximum active downloads",
+                Kind::Num(Some(-1), None),
+            ),
+            r(
+                "max_active_uploads",
+                "Maximum active uploads",
+                Kind::Num(Some(-1), None),
+            ),
+            r(
+                "max_active_torrents",
+                "Maximum active torrents",
+                Kind::Num(Some(-1), None),
+            ),
+        ],
+    ),
+    (
+        "Slow Torrent Detection",
+        &[
+            r(
+                "dont_count_slow_torrents",
+                "Do not count slow torrents in active limits",
+                T,
+            ),
+            r(
+                "slow_torrent_dl_rate_threshold",
+                "Slow torrent download rate threshold (KB/s)",
+                N0,
+            ),
+            r(
+                "slow_torrent_ul_rate_threshold",
+                "Slow torrent upload rate threshold (KB/s)",
+                N0,
+            ),
+            r(
+                "slow_torrent_inactive_timer",
+                "Inactive timeout (seconds)",
+                N0,
+            ),
+        ],
+    ),
 ];
 
 const PROXY: &[&str] = &["proxy_type"];
 const PRIVACY: &[Section] = &[
-    ("Proxy", &[
-        r("proxy_type", "Proxy Type", Kind::Select(&[(0, "None"), (1, "HTTP"), (2, "SOCKS4"), (3, "SOCKS5")])),
-        w(PROXY, "proxy_ip", "Proxy host", tx("hostname or IP")),
-        w(PROXY, "proxy_port", "Proxy port", PORT),
-        w(PROXY, "proxy_auth_enabled", "Use authentication", T),
-        w(&["proxy_type", "proxy_auth_enabled"], "proxy_username", "Username", TX),
-        w(&["proxy_type", "proxy_auth_enabled"], "proxy_password", "Password", Kind::ProxyPassword),
-        w(PROXY, "proxy_peer_connections", "Use proxy for peer connections", T),
-        w(PROXY, "proxy_torrents_only", "Use proxy for torrents only", T),
-        w(PROXY, "proxy_bittorrent", "Use proxy for BitTorrent", T),
-        w(PROXY, "proxy_rss", "Use proxy for RSS", T),
-        w(PROXY, "proxy_misc", "Use proxy for general purposes", T),
-        w(PROXY, "proxy_hostname_lookup", "Perform hostname lookup via proxy", T),
-    ]),
-    ("IP Filter", &[
-        r("ip_filter_enabled", "Enable IP filter", T),
-        w(&["ip_filter_enabled"], "ip_filter_path", "IP filter file path", tx("/path/to/filter.dat")),
-        w(&["ip_filter_enabled"], "ip_filter_trackers", "Apply IP filter to trackers", T),
-    ]),
-    ("Banned IP Addresses", &[r("banned_IPs", "Banned IP addresses (one per line)", Kind::Area(6, "192.168.1.100\n10.0.0.0/8", ""))]),
+    (
+        "Proxy",
+        &[
+            r(
+                "proxy_type",
+                "Proxy Type",
+                Kind::Select(&[(0, "None"), (1, "HTTP"), (2, "SOCKS4"), (3, "SOCKS5")]),
+            ),
+            w(PROXY, "proxy_ip", "Proxy host", tx("hostname or IP")),
+            w(PROXY, "proxy_port", "Proxy port", PORT),
+            w(PROXY, "proxy_auth_enabled", "Use authentication", T),
+            w(
+                &["proxy_type", "proxy_auth_enabled"],
+                "proxy_username",
+                "Username",
+                TX,
+            ),
+            w(
+                &["proxy_type", "proxy_auth_enabled"],
+                "proxy_password",
+                "Password",
+                Kind::ProxyPassword,
+            ),
+            w(
+                PROXY,
+                "proxy_peer_connections",
+                "Use proxy for peer connections",
+                T,
+            ),
+            w(
+                PROXY,
+                "proxy_torrents_only",
+                "Use proxy for torrents only",
+                T,
+            ),
+            w(PROXY, "proxy_bittorrent", "Use proxy for BitTorrent", T),
+            w(PROXY, "proxy_rss", "Use proxy for RSS", T),
+            w(PROXY, "proxy_misc", "Use proxy for general purposes", T),
+            w(
+                PROXY,
+                "proxy_hostname_lookup",
+                "Perform hostname lookup via proxy",
+                T,
+            ),
+        ],
+    ),
+    (
+        "IP Filter",
+        &[
+            r("ip_filter_enabled", "Enable IP filter", T),
+            w(
+                &["ip_filter_enabled"],
+                "ip_filter_path",
+                "IP filter file path",
+                tx("/path/to/filter.dat"),
+            ),
+            w(
+                &["ip_filter_enabled"],
+                "ip_filter_trackers",
+                "Apply IP filter to trackers",
+                T,
+            ),
+        ],
+    ),
+    (
+        "Banned IP Addresses",
+        &[r(
+            "banned_IPs",
+            "Banned IP addresses (one per line)",
+            Kind::Area(6, "192.168.1.100\n10.0.0.0/8", ""),
+        )],
+    ),
 ];
 
 const ADVANCED: &[Section] = &[
-    ("Disk I/O", &[
-        r("async_io_threads", "Asynchronous I/O threads", N1),
-        r("hashing_threads", "Hashing threads", N1),
-        r("file_pool_size", "File pool size", N1),
-        r("checking_memory_use", "Outstanding memory when checking (MiB)", N0),
-        r("disk_cache", "Disk cache (MiB, -1=auto)", Kind::Num(Some(-1), None)),
-        r("disk_cache_ttl", "Disk cache expiry (seconds)", N0),
-        r("disk_queue_size", "Disk queue size", N0),
-        r("use_os_cache", "Use OS cache", T),
-        r("enable_coalesce_read_write", "Coalesce reads & writes", T),
-        r("enable_piece_extent_affinity", "Piece extent affinity", T),
-        r("enable_upload_suggestions", "Send upload piece suggestions", T),
-        r("disk_io_type", "Disk I/O type", Kind::Select(&[(0, "Default"), (1, "Memory Mapped Files"), (2, "POSIX"), (3, "Simple Read/Write")])),
-        r("disk_io_read_mode", "Disk I/O read mode", Kind::Select(OS_CACHE)),
-        r("disk_io_write_mode", "Disk I/O write mode", Kind::Select(OS_CACHE)),
-        r("save_resume_data_interval", "Save resume data interval (minutes)", N1),
-        r("resume_data_storage_type", "Resume data storage type", Kind::Select(&[(0, "Legacy (fastresume files)"), (1, "SQLite database")])),
-        r("torrent_content_remove_option", "Torrent content remove option", Kind::Select(&[(0, "Delete"), (1, "Move to Trash")])),
-    ]),
-    ("Network Buffers", &[
-        r("send_buffer_watermark", "Send buffer watermark (KiB)", N0),
-        r("send_buffer_low_watermark", "Send buffer low watermark (KiB)", N0),
-        r("send_buffer_watermark_factor", "Send buffer watermark factor (%)", N0),
-        r("socket_send_buffer_size", "Socket send buffer size (bytes, 0=OS default)", N0),
-        r("socket_receive_buffer_size", "Socket receive buffer size (bytes, 0=OS default)", N0),
-        r("socket_backlog_size", "Socket backlog size", N1),
-    ]),
-    ("Connections", &[
-        r("connection_speed", "Outgoing connections per second", N0),
-        r("utp_tcp_mixed_mode", "uTP/TCP mixed mode", Kind::Select(&[(0, "Prefer TCP"), (1, "Peer Proportional")])),
-        r("upload_slots_behavior", "Upload slots behavior", Kind::Select(&[(0, "Fixed Slots"), (1, "Upload Rate Based")])),
-        r("upload_choking_algorithm", "Upload choking algorithm", Kind::Select(&[(0, "Round Robin"), (1, "Fastest Upload"), (2, "Anti Leech")])),
-        r("request_queue_size", "Max outstanding requests to a peer", N1),
-        r("max_concurrent_http_announces", "Max concurrent HTTP announces", N0),
-        r("stop_tracker_timeout", "Stop tracker timeout (seconds)", N0),
-        r("peer_tos", "Type of service (ToS) for peer connections", Kind::Num(Some(0), Some(255))),
-        r("peer_turnover", "Peer turnover disconnect percentage", N0),
-        r("peer_turnover_cutoff", "Peer turnover threshold percentage", N0),
-        r("peer_turnover_interval", "Peer turnover interval (seconds)", N0),
-        r("dht_bootstrap_nodes", "DHT bootstrap nodes", tx("host:port (comma-separated)")),
-        r("idn_support_enabled", "Support internationalized domain names (IDN)", T),
-        r("enable_multi_connections_from_same_ip", "Allow multiple connections from the same IP", T),
-    ]),
-    ("Security", &[
-        r("validate_https_tracker_certificate", "Validate HTTPS tracker certificates", T),
-        r("ssrf_mitigation", "SSRF mitigation", T),
-        r("block_peers_on_privileged_ports", "Block peers on privileged ports (< 1024)", T),
-        r("enable_embedded_tracker", "Enable embedded tracker", T),
-        w(&["enable_embedded_tracker"], "embedded_tracker_port", "Embedded tracker port", PORT),
-        w(&["enable_embedded_tracker"], "embedded_tracker_port_forwarding", "Enable port forwarding for embedded tracker", T),
-    ]),
-    ("Performance", &[
-        r("bdecode_depth_limit", "Bencoding depth limit", N1),
-        r("bdecode_token_limit", "Bencoding token limit", N1),
-        r("recheck_completed_torrents", "Recheck completed torrents on startup", T),
-        r("resolve_peer_countries", "Resolve peer countries (flag display)", T),
-        r("reannounce_when_address_changed", "Reannounce to all trackers when IP/port changes", T),
-        r("memory_working_set_limit", "Physical memory usage limit (MiB, 0=disabled)", N0),
-        r("performance_warning", "Log performance warnings", T),
-    ]),
+    (
+        "Disk I/O",
+        &[
+            r("async_io_threads", "Asynchronous I/O threads", N1),
+            r("hashing_threads", "Hashing threads", N1),
+            r("file_pool_size", "File pool size", N1),
+            r(
+                "checking_memory_use",
+                "Outstanding memory when checking (MiB)",
+                N0,
+            ),
+            r(
+                "disk_cache",
+                "Disk cache (MiB, -1=auto)",
+                Kind::Num(Some(-1), None),
+            ),
+            r("disk_cache_ttl", "Disk cache expiry (seconds)", N0),
+            r("disk_queue_size", "Disk queue size", N0),
+            r("use_os_cache", "Use OS cache", T),
+            r("enable_coalesce_read_write", "Coalesce reads & writes", T),
+            r("enable_piece_extent_affinity", "Piece extent affinity", T),
+            r(
+                "enable_upload_suggestions",
+                "Send upload piece suggestions",
+                T,
+            ),
+            r(
+                "disk_io_type",
+                "Disk I/O type",
+                Kind::Select(&[
+                    (0, "Default"),
+                    (1, "Memory Mapped Files"),
+                    (2, "POSIX"),
+                    (3, "Simple Read/Write"),
+                ]),
+            ),
+            r(
+                "disk_io_read_mode",
+                "Disk I/O read mode",
+                Kind::Select(OS_CACHE),
+            ),
+            r(
+                "disk_io_write_mode",
+                "Disk I/O write mode",
+                Kind::Select(OS_CACHE),
+            ),
+            r(
+                "save_resume_data_interval",
+                "Save resume data interval (minutes)",
+                N1,
+            ),
+            r(
+                "resume_data_storage_type",
+                "Resume data storage type",
+                Kind::Select(&[(0, "Legacy (fastresume files)"), (1, "SQLite database")]),
+            ),
+            r(
+                "torrent_content_remove_option",
+                "Torrent content remove option",
+                Kind::Select(&[(0, "Delete"), (1, "Move to Trash")]),
+            ),
+        ],
+    ),
+    (
+        "Network Buffers",
+        &[
+            r("send_buffer_watermark", "Send buffer watermark (KiB)", N0),
+            r(
+                "send_buffer_low_watermark",
+                "Send buffer low watermark (KiB)",
+                N0,
+            ),
+            r(
+                "send_buffer_watermark_factor",
+                "Send buffer watermark factor (%)",
+                N0,
+            ),
+            r(
+                "socket_send_buffer_size",
+                "Socket send buffer size (bytes, 0=OS default)",
+                N0,
+            ),
+            r(
+                "socket_receive_buffer_size",
+                "Socket receive buffer size (bytes, 0=OS default)",
+                N0,
+            ),
+            r("socket_backlog_size", "Socket backlog size", N1),
+        ],
+    ),
+    (
+        "Connections",
+        &[
+            r("connection_speed", "Outgoing connections per second", N0),
+            r(
+                "utp_tcp_mixed_mode",
+                "uTP/TCP mixed mode",
+                Kind::Select(&[(0, "Prefer TCP"), (1, "Peer Proportional")]),
+            ),
+            r(
+                "upload_slots_behavior",
+                "Upload slots behavior",
+                Kind::Select(&[(0, "Fixed Slots"), (1, "Upload Rate Based")]),
+            ),
+            r(
+                "upload_choking_algorithm",
+                "Upload choking algorithm",
+                Kind::Select(&[(0, "Round Robin"), (1, "Fastest Upload"), (2, "Anti Leech")]),
+            ),
+            r(
+                "request_queue_size",
+                "Max outstanding requests to a peer",
+                N1,
+            ),
+            r(
+                "max_concurrent_http_announces",
+                "Max concurrent HTTP announces",
+                N0,
+            ),
+            r("stop_tracker_timeout", "Stop tracker timeout (seconds)", N0),
+            r(
+                "peer_tos",
+                "Type of service (ToS) for peer connections",
+                Kind::Num(Some(0), Some(255)),
+            ),
+            r("peer_turnover", "Peer turnover disconnect percentage", N0),
+            r(
+                "peer_turnover_cutoff",
+                "Peer turnover threshold percentage",
+                N0,
+            ),
+            r(
+                "peer_turnover_interval",
+                "Peer turnover interval (seconds)",
+                N0,
+            ),
+            r(
+                "dht_bootstrap_nodes",
+                "DHT bootstrap nodes",
+                tx("host:port (comma-separated)"),
+            ),
+            r(
+                "idn_support_enabled",
+                "Support internationalized domain names (IDN)",
+                T,
+            ),
+            r(
+                "enable_multi_connections_from_same_ip",
+                "Allow multiple connections from the same IP",
+                T,
+            ),
+        ],
+    ),
+    (
+        "Security",
+        &[
+            r(
+                "validate_https_tracker_certificate",
+                "Validate HTTPS tracker certificates",
+                T,
+            ),
+            r("ssrf_mitigation", "SSRF mitigation", T),
+            r(
+                "block_peers_on_privileged_ports",
+                "Block peers on privileged ports (< 1024)",
+                T,
+            ),
+            r("enable_embedded_tracker", "Enable embedded tracker", T),
+            w(
+                &["enable_embedded_tracker"],
+                "embedded_tracker_port",
+                "Embedded tracker port",
+                PORT,
+            ),
+            w(
+                &["enable_embedded_tracker"],
+                "embedded_tracker_port_forwarding",
+                "Enable port forwarding for embedded tracker",
+                T,
+            ),
+        ],
+    ),
+    (
+        "Performance",
+        &[
+            r("bdecode_depth_limit", "Bencoding depth limit", N1),
+            r("bdecode_token_limit", "Bencoding token limit", N1),
+            r(
+                "recheck_completed_torrents",
+                "Recheck completed torrents on startup",
+                T,
+            ),
+            r(
+                "resolve_peer_countries",
+                "Resolve peer countries (flag display)",
+                T,
+            ),
+            r(
+                "reannounce_when_address_changed",
+                "Reannounce to all trackers when IP/port changes",
+                T,
+            ),
+            r(
+                "memory_working_set_limit",
+                "Physical memory usage limit (MiB, 0=disabled)",
+                N0,
+            ),
+            r("performance_warning", "Log performance warnings", T),
+        ],
+    ),
 ];
 
 const RSS: &[Section] = &[
-    ("RSS Feed Settings", &[
-        r("rss_processing_enabled", "Enable RSS feed processing", T),
-        w(&["rss_processing_enabled"], "rss_refresh_interval", "Refresh interval (minutes)", Kind::Num(Some(5), None)),
-        w(&["rss_processing_enabled"], "rss_max_articles_per_feed", "Max articles per feed", N1),
-        w(&["rss_processing_enabled"], "rss_fetch_delay", "Same-host fetch delay (seconds)", N0),
-    ]),
-    ("Auto-downloading", &[
-        r("rss_auto_downloading_enabled", "Enable auto-downloading from RSS", T),
-        w(&["rss_auto_downloading_enabled"], "rss_download_repack_proper_episodes", "Prefer repack/proper episodes", T),
-        w(&["rss_auto_downloading_enabled"], "rss_smart_episode_filters", "Smart episode filters (one per line)", Kind::Area(4, "", "e.g. |720p to only download 720p releases")),
-    ]),
+    (
+        "RSS Feed Settings",
+        &[
+            r("rss_processing_enabled", "Enable RSS feed processing", T),
+            w(
+                &["rss_processing_enabled"],
+                "rss_refresh_interval",
+                "Refresh interval (minutes)",
+                Kind::Num(Some(5), None),
+            ),
+            w(
+                &["rss_processing_enabled"],
+                "rss_max_articles_per_feed",
+                "Max articles per feed",
+                N1,
+            ),
+            w(
+                &["rss_processing_enabled"],
+                "rss_fetch_delay",
+                "Same-host fetch delay (seconds)",
+                N0,
+            ),
+        ],
+    ),
+    (
+        "Auto-downloading",
+        &[
+            r(
+                "rss_auto_downloading_enabled",
+                "Enable auto-downloading from RSS",
+                T,
+            ),
+            w(
+                &["rss_auto_downloading_enabled"],
+                "rss_download_repack_proper_episodes",
+                "Prefer repack/proper episodes",
+                T,
+            ),
+            w(
+                &["rss_auto_downloading_enabled"],
+                "rss_smart_episode_filters",
+                "Smart episode filters (one per line)",
+                Kind::Area(4, "", "e.g. |720p to only download 720p releases"),
+            ),
+        ],
+    ),
 ];
 
 const WEBUI: &[Section] = &[
-    ("Listening", &[
-        r("web_ui_address", "IP address", tx("* (all interfaces)")),
-        r("web_ui_port", "Port", PORT),
-        r("web_ui_upnp", "Use UPnP to forward port", T),
-        r("use_https", "Use HTTPS", T),
-        w(&["use_https"], "web_ui_https_cert_path", "SSL certificate path", TX),
-        w(&["use_https"], "web_ui_https_key_path", "SSL key path", TX),
-    ]),
-    ("Authentication", &[
-        r("web_ui_username", "Username", TX),
-        r("bypass_local_auth", "Bypass authentication for localhost (127.0.0.1)", T),
-        r("bypass_auth_subnet_whitelist_enabled", "Bypass authentication for whitelisted subnets", T),
-        w(&["bypass_auth_subnet_whitelist_enabled"], "bypass_auth_subnet_whitelist", "Whitelisted subnets (comma-separated)", tx("192.168.1.0/24, ...")),
-        r("web_ui_max_auth_fail_count", "Max authentication failures before ban", N0),
-        r("web_ui_ban_duration", "IP ban duration (seconds)", N0),
-        r("web_ui_session_timeout", "Session timeout (seconds)", N0),
-    ]),
-    ("Security", &[
-        r("web_ui_clickjacking_protection_enabled", "Enable clickjacking protection", T),
-        r("web_ui_csrf_protection_enabled", "Enable CSRF protection", T),
-        r("web_ui_secure_cookie_enabled", "Mark cookie Secure (HTTPS only)", T),
-        r("web_ui_host_header_validation_enabled", "Enable host header validation", T),
-        w(&["web_ui_host_header_validation_enabled"], "web_ui_domain_list", "Allowed domains (comma-separated)", TX),
-        r("web_ui_reverse_proxy_enabled", "Enable reverse proxy support", T),
-        w(&["web_ui_reverse_proxy_enabled"], "web_ui_reverse_proxies_list", "Trusted reverse proxies (comma-separated)", TX),
-        r("web_ui_use_custom_http_headers_enabled", "Add custom HTTP headers", T),
-        w(&["web_ui_use_custom_http_headers_enabled"], "web_ui_custom_http_headers", "Custom HTTP headers (one per line)", Kind::Area(4, "", "")),
-    ]),
-    ("Alternative UI", &[
-        r("alternative_webui_enabled", "Use alternative WebUI", T),
-        w(&["alternative_webui_enabled"], "alternative_webui_path", "Alternative WebUI path", TX),
-    ]),
-    ("Dynamic DNS", &[
-        r("dyndns_enabled", "Enable Dynamic DNS", T),
-        w(&["dyndns_enabled"], "dyndns_service", "Service", Kind::Select(&[(0, "DynDNS"), (1, "No-IP")])),
-        w(&["dyndns_enabled"], "dyndns_domain", "Domain name", TX),
-        w(&["dyndns_enabled"], "dyndns_username", "Username", TX),
-        w(&["dyndns_enabled"], "dyndns_password", "Password", Kind::Password),
-    ]),
+    (
+        "Listening",
+        &[
+            r("web_ui_address", "IP address", tx("* (all interfaces)")),
+            r("web_ui_port", "Port", PORT),
+            r("web_ui_upnp", "Use UPnP to forward port", T),
+            r("use_https", "Use HTTPS", T),
+            w(
+                &["use_https"],
+                "web_ui_https_cert_path",
+                "SSL certificate path",
+                TX,
+            ),
+            w(&["use_https"], "web_ui_https_key_path", "SSL key path", TX),
+        ],
+    ),
+    (
+        "Authentication",
+        &[
+            r("web_ui_username", "Username", TX),
+            r(
+                "bypass_local_auth",
+                "Bypass authentication for localhost (127.0.0.1)",
+                T,
+            ),
+            r(
+                "bypass_auth_subnet_whitelist_enabled",
+                "Bypass authentication for whitelisted subnets",
+                T,
+            ),
+            w(
+                &["bypass_auth_subnet_whitelist_enabled"],
+                "bypass_auth_subnet_whitelist",
+                "Whitelisted subnets (comma-separated)",
+                tx("192.168.1.0/24, ..."),
+            ),
+            r(
+                "web_ui_max_auth_fail_count",
+                "Max authentication failures before ban",
+                N0,
+            ),
+            r("web_ui_ban_duration", "IP ban duration (seconds)", N0),
+            r("web_ui_session_timeout", "Session timeout (seconds)", N0),
+        ],
+    ),
+    (
+        "Security",
+        &[
+            r(
+                "web_ui_clickjacking_protection_enabled",
+                "Enable clickjacking protection",
+                T,
+            ),
+            r(
+                "web_ui_csrf_protection_enabled",
+                "Enable CSRF protection",
+                T,
+            ),
+            r(
+                "web_ui_secure_cookie_enabled",
+                "Mark cookie Secure (HTTPS only)",
+                T,
+            ),
+            r(
+                "web_ui_host_header_validation_enabled",
+                "Enable host header validation",
+                T,
+            ),
+            w(
+                &["web_ui_host_header_validation_enabled"],
+                "web_ui_domain_list",
+                "Allowed domains (comma-separated)",
+                TX,
+            ),
+            r(
+                "web_ui_reverse_proxy_enabled",
+                "Enable reverse proxy support",
+                T,
+            ),
+            w(
+                &["web_ui_reverse_proxy_enabled"],
+                "web_ui_reverse_proxies_list",
+                "Trusted reverse proxies (comma-separated)",
+                TX,
+            ),
+            r(
+                "web_ui_use_custom_http_headers_enabled",
+                "Add custom HTTP headers",
+                T,
+            ),
+            w(
+                &["web_ui_use_custom_http_headers_enabled"],
+                "web_ui_custom_http_headers",
+                "Custom HTTP headers (one per line)",
+                Kind::Area(4, "", ""),
+            ),
+        ],
+    ),
+    (
+        "Alternative UI",
+        &[
+            r("alternative_webui_enabled", "Use alternative WebUI", T),
+            w(
+                &["alternative_webui_enabled"],
+                "alternative_webui_path",
+                "Alternative WebUI path",
+                TX,
+            ),
+        ],
+    ),
+    (
+        "Dynamic DNS",
+        &[
+            r("dyndns_enabled", "Enable Dynamic DNS", T),
+            w(
+                &["dyndns_enabled"],
+                "dyndns_service",
+                "Service",
+                Kind::Select(&[(0, "DynDNS"), (1, "No-IP")]),
+            ),
+            w(&["dyndns_enabled"], "dyndns_domain", "Domain name", TX),
+            w(&["dyndns_enabled"], "dyndns_username", "Username", TX),
+            w(
+                &["dyndns_enabled"],
+                "dyndns_password",
+                "Password",
+                Kind::Password,
+            ),
+        ],
+    ),
 ];
 
 const TABS: &[(&str, &str, &[Section])] = &[
@@ -463,17 +1223,25 @@ pub fn toggle_live(checked: Signal<bool>, set: impl Fn(bool) + 'static) -> impl 
 /// One row's control. Values are read live, so typing never redraws the tab.
 fn control(row: Row, current: RwSignal<Option<Value>>, show_password: RwSignal<bool>) -> AnyView {
     let key = row.key;
-    let set = move |v: Value| current.update(|c| if let Some(c) = c { c[key] = v });
+    let set = move |v: Value| {
+        current.update(|c| {
+            if let Some(c) = c {
+                c[key] = v
+            }
+        })
+    };
     let shown = move || value_text(&get_value(current, key));
-    let number = move |min: Option<i64>, max: Option<i64>| view! {
-        <input
-            type="number"
-            prop:value=shown
-            min=min.map(|m| m.to_string())
-            max=max.map(|m| m.to_string())
-            on:input=move |ev| { if let Ok(n) = event_target_value(&ev).trim().parse::<i64>() { set(json!(n)) } }
-            class=format!("w-28 {CONTROL}")
-        />
+    let number = move |min: Option<i64>, max: Option<i64>| {
+        view! {
+            <input
+                type="number"
+                prop:value=shown
+                min=min.map(|m| m.to_string())
+                max=max.map(|m| m.to_string())
+                on:input=move |ev| { if let Ok(n) = event_target_value(&ev).trim().parse::<i64>() { set(json!(n)) } }
+                class=format!("w-28 {CONTROL}")
+            />
+        }
     };
     match row.kind {
         Kind::Toggle => toggle_live(Signal::derive(move || current.with(|c| c.as_ref().is_some_and(|c| on(c, key)))), move |b| set(json!(b))).into_any(),
@@ -538,7 +1306,12 @@ fn js_random() -> f64 {
     }
 }
 
-fn render_sections(sections: &'static [Section], prefs: Value, current: RwSignal<Option<Value>>, show_password: RwSignal<bool>) -> impl IntoView {
+fn render_sections(
+    sections: &'static [Section],
+    prefs: Value,
+    current: RwSignal<Option<Value>>,
+    show_password: RwSignal<bool>,
+) -> impl IntoView {
     view! {
         <div class="space-y-6">
             {sections.iter().map(|(title, rows)| {
@@ -566,11 +1339,25 @@ fn render_sections(sections: &'static [Section], prefs: Value, current: RwSignal
 }
 
 const COLUMNS: &[(&str, &str)] = &[
-    ("name", "Name"), ("state", "Status"), ("size", "Size"), ("progress", "Progress"), ("dlspeed", "DL Speed"),
-    ("upspeed", "UL Speed"), ("eta", "ETA"), ("ratio", "Ratio"), ("num_seeds", "Seeds"), ("num_leechs", "Peers"),
-    ("added_on", "Added"), ("category", "Category"), ("tags", "Tags"), ("save_path", "Save Path"),
-    ("completion_on", "Completed"), ("time_active", "Time Active"), ("uploaded", "Upload Total"),
-    ("downloaded", "Download Total"), ("availability", "Availability"),
+    ("name", "Name"),
+    ("state", "Status"),
+    ("size", "Size"),
+    ("progress", "Progress"),
+    ("dlspeed", "DL Speed"),
+    ("upspeed", "UL Speed"),
+    ("eta", "ETA"),
+    ("ratio", "Ratio"),
+    ("num_seeds", "Seeds"),
+    ("num_leechs", "Peers"),
+    ("added_on", "Added"),
+    ("category", "Category"),
+    ("tags", "Tags"),
+    ("save_path", "Save Path"),
+    ("completion_on", "Completed"),
+    ("time_active", "Time Active"),
+    ("uploaded", "Upload Total"),
+    ("downloaded", "Download Total"),
+    ("availability", "Availability"),
 ];
 const UI_KEY: &str = "unified-torrent-prefs";
 
@@ -586,7 +1373,9 @@ fn default_ui() -> Value {
 
 fn load_ui() -> Value {
     let mut out = default_ui();
-    if let Some(Value::Object(stored)) = crate::browser::load(UI_KEY).and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+    if let Some(Value::Object(stored)) =
+        crate::browser::load(UI_KEY).and_then(|r| serde_json::from_str::<Value>(&r).ok())
+    {
         if let Value::Object(o) = &mut out {
             for (k, v) in stored {
                 o.insert(k, v);
@@ -598,17 +1387,36 @@ fn load_ui() -> Value {
 
 fn interface_tab(ui: RwSignal<Value>) -> impl IntoView {
     let patch = move |k: &'static str, v: Value| ui.update(|u| u[k] = v);
-    let select = move |key: &'static str, options: Vec<(String, String)>, now: String, to: fn(String) -> Value| view! {
+    let select = move |key: &'static str,
+                       options: Vec<(String, String)>,
+                       now: String,
+                       to: fn(String) -> Value| {
+        view! {
         <select on:change=move |ev| patch(key, to(event_target_value(&ev))) class=CONTROL>
             {options.into_iter().map(|(v, l)| { let sel = v == now; view! { <option value=v selected=sel>{l}</option> } }).collect_view()}
         </select>
     }
-        .into_any();
+        .into_any()
+    };
     move || {
         let u = ui.get();
-        let visible: Vec<String> = u["visibleColumns"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-        let opts = |l: &[(&str, &str)]| l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
-        let rows = match &u["rowsPerPage"] { Value::String(s) => s.clone(), v => v.as_i64().unwrap_or(50).to_string() };
+        let visible: Vec<String> = u["visibleColumns"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let opts = |l: &[(&str, &str)]| {
+            l.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let rows = match &u["rowsPerPage"] {
+            Value::String(s) => s.clone(),
+            v => v.as_i64().unwrap_or(50).to_string(),
+        };
         let columns = view! {
             <div class="grid grid-cols-2 gap-2 py-2">
                 {COLUMNS.iter().map(|(key, label)| {
@@ -672,7 +1480,11 @@ pub fn TorrentSettings() -> impl IntoView {
                     original.set(Some(p.clone()));
                     current.set(Some(p));
                 }
-                Err(e) => error.set(Some(if e.status > 0 { format!("HTTP {}", e.status) } else { e.to_string() })),
+                Err(e) => error.set(Some(if e.status > 0 {
+                    format!("HTTP {}", e.status)
+                } else {
+                    e.to_string()
+                })),
             }
             loading.set(false);
         });
@@ -690,10 +1502,12 @@ pub fn TorrentSettings() -> impl IntoView {
         if id == "interface" {
             return ui.with(|u| ui_saved.with(|s| u != s));
         }
-        current.with(|c| original.with(|o| match (c, o) {
-            (Some(c), Some(o)) => tab_fields(id).iter().any(|f| c[*f] != o[*f]),
-            _ => false,
-        }))
+        current.with(|c| {
+            original.with(|o| match (c, o) {
+                (Some(c), Some(o)) => tab_fields(id).iter().any(|f| c[*f] != o[*f]),
+                _ => false,
+            })
+        })
     };
     let flash = move || {
         saved.set(true);
@@ -710,7 +1524,9 @@ pub fn TorrentSettings() -> impl IntoView {
             flash();
             return;
         }
-        let (Some(c), Some(o)) = (current.get_untracked(), original.get_untracked()) else { return };
+        let (Some(c), Some(o)) = (current.get_untracked(), original.get_untracked()) else {
+            return;
+        };
         let mut diff = Map::new();
         for f in tab_fields(id) {
             if c[f] != o[f] {
@@ -727,10 +1543,20 @@ pub fn TorrentSettings() -> impl IntoView {
             let body = Value::Object(diff.clone()).to_string();
             match api::post_form("/api/qbit/app/setPreferences", vec![("json", body)]).await {
                 Ok(_) => {
-                    original.update(|o| if let Some(o) = o { for (k, v) in diff { o[k.as_str()] = v; } });
+                    original.update(|o| {
+                        if let Some(o) = o {
+                            for (k, v) in diff {
+                                o[k.as_str()] = v;
+                            }
+                        }
+                    });
                     flash();
                 }
-                Err(e) => save_error.set(Some(if e.status > 0 { format!("HTTP {}", e.status) } else { e.to_string() })),
+                Err(e) => save_error.set(Some(if e.status > 0 {
+                    format!("HTTP {}", e.status)
+                } else {
+                    e.to_string()
+                })),
             }
             saving.set(false);
         });
@@ -741,15 +1567,29 @@ pub fn TorrentSettings() -> impl IntoView {
             ui.set(ui_saved.get_untracked());
             return;
         }
-        let Some(o) = original.get_untracked() else { return };
-        current.update(|c| if let Some(c) = c { for f in tab_fields(id) { c[f] = o[f].clone(); } });
+        let Some(o) = original.get_untracked() else {
+            return;
+        };
+        current.update(|c| {
+            if let Some(c) = c {
+                for f in tab_fields(id) {
+                    c[f] = o[f].clone();
+                }
+            }
+        });
     };
     let shape = Memo::new(move |_| {
         let id = tab.get();
         current.with(|c| {
             let Some(c) = c else { return None };
             let sections = TABS.iter().find(|t| t.0 == id).map(|t| t.2).unwrap_or(&[]);
-            Some(sections.iter().flat_map(|(_, rows)| rows.iter()).map(|r| r.when.iter().all(|k| on(c, k))).collect::<Vec<_>>())
+            Some(
+                sections
+                    .iter()
+                    .flat_map(|(_, rows)| rows.iter())
+                    .map(|r| r.when.iter().all(|k| on(c, k)))
+                    .collect::<Vec<_>>(),
+            )
         })
     });
 

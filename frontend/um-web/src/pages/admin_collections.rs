@@ -49,7 +49,8 @@ pub fn Collections() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::get::<Value>("/api/admin/collections").await {
                 Ok(d) => {
-                    let _ = collections.try_set(d["collections"].as_array().cloned().unwrap_or_default());
+                    let _ = collections
+                        .try_set(d["collections"].as_array().cloned().unwrap_or_default());
                 }
                 Err(e) if e.status == 0 => {
                     let _ = error.try_set(Some("Failed to load collections".into()));
@@ -87,7 +88,12 @@ pub fn Collections() -> impl IntoView {
             }
             searching.set(true);
             leptos::task::spawn_local(async move {
-                if let Ok(list) = api::get::<Vec<Value>>(format!("/api/tmdb/collections/search?q={}", enc(value.trim()))).await {
+                if let Ok(list) = api::get::<Vec<Value>>(format!(
+                    "/api/tmdb/collections/search?q={}",
+                    enc(value.trim())
+                ))
+                .await
+                {
                     if generation.try_get_value() == mine {
                         let _ = results.try_set(list);
                     }
@@ -105,7 +111,9 @@ pub fn Collections() -> impl IntoView {
     let add = move || {
         form_error.set(None);
         let Some(c) = picked.get_untracked() else {
-            form_error.set(Some("Select a collection from the search results first".into()));
+            form_error.set(Some(
+                "Select a collection from the search results first".into(),
+            ));
             return;
         };
         adding.set(true);
@@ -116,7 +124,11 @@ pub fn Collections() -> impl IntoView {
                     clear();
                     fetch();
                 }
-                Err(e) => form_error.set(Some(if e.message.is_empty() { "Failed to add collection".into() } else { e.message })),
+                Err(e) => form_error.set(Some(if e.message.is_empty() {
+                    "Failed to add collection".into()
+                } else {
+                    e.message
+                })),
             }
             adding.set(false);
         });
@@ -124,7 +136,12 @@ pub fn Collections() -> impl IntoView {
     let toggle = move |id: i64, enabled: bool| {
         busy.set(Some(id));
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Patch, format!("/api/admin/collections/{id}"), Some(json!({ "enabled": !enabled }))).await;
+            let _ = api::write::<Value>(
+                Method::Patch,
+                format!("/api/admin/collections/{id}"),
+                Some(json!({ "enabled": !enabled })),
+            )
+            .await;
             busy.set(None);
             fetch();
         });
@@ -133,25 +150,42 @@ pub fn Collections() -> impl IntoView {
         busy.set(Some(id));
         sync_msg.set(None);
         leptos::task::spawn_local(async move {
-            let msg = match api::post::<Value>(format!("/api/admin/collections/{id}/sync"), json!({})).await {
-                Ok(d) => match d["error"].as_str() {
-                    Some(e) => format!("{name}: {e}"),
-                    None => format!("{name}: added {} new film(s)", d["added"].as_i64().unwrap_or(0)),
-                },
-                Err(e) => format!("{name}: {}", if e.message.is_empty() { "added 0 new film(s)".to_owned() } else { e.message }),
-            };
+            let msg =
+                match api::post::<Value>(format!("/api/admin/collections/{id}/sync"), json!({}))
+                    .await
+                {
+                    Ok(d) => match d["error"].as_str() {
+                        Some(e) => format!("{name}: {e}"),
+                        None => format!(
+                            "{name}: added {} new film(s)",
+                            d["added"].as_i64().unwrap_or(0)
+                        ),
+                    },
+                    Err(e) => format!(
+                        "{name}: {}",
+                        if e.message.is_empty() {
+                            "added 0 new film(s)".to_owned()
+                        } else {
+                            e.message
+                        }
+                    ),
+                };
             sync_msg.set(Some(msg));
             busy.set(None);
             fetch();
         });
     };
     let remove = move |id: i64, name: String| {
-        if !crate::browser::confirm(&format!("Remove \"{name}\" from monitoring? Films already added stay in the library.")) {
+        if !crate::browser::confirm(&format!(
+            "Remove \"{name}\" from monitoring? Films already added stay in the library."
+        )) {
             return;
         }
         busy.set(Some(id));
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Delete, format!("/api/admin/collections/{id}"), None).await;
+            let _ =
+                api::write::<Value>(Method::Delete, format!("/api/admin/collections/{id}"), None)
+                    .await;
             busy.set(None);
             fetch();
         });

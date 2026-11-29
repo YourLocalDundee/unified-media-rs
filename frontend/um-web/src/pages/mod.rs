@@ -24,7 +24,12 @@ pub mod search;
 pub mod settings;
 pub mod torrent_settings;
 
-fn centred(big: &'static str, title: &'static str, text: &'static str, link: &'static str) -> impl IntoView {
+fn centred(
+    big: &'static str,
+    title: &'static str,
+    text: &'static str,
+    link: &'static str,
+) -> impl IntoView {
     view! {
         <div class="flex min-h-[60vh] flex-col items-center justify-center px-6 text-center">
             <div class="max-w-md space-y-4">
@@ -50,7 +55,12 @@ pub fn NotFound() -> impl IntoView {
     if let Some(response) = use_context::<leptos_axum::ResponseOptions>() {
         response.set_status(axum::http::StatusCode::NOT_FOUND);
     }
-    centred("404", "Page not found", "The page you are looking for does not exist or may have been moved.", "Go home")
+    centred(
+        "404",
+        "Page not found",
+        "The page you are looking for does not exist or may have been moved.",
+        "Go home",
+    )
 }
 
 #[component]

@@ -18,12 +18,27 @@ use crate::request::RequestOptions;
 use crate::season::{ArcCard, SeasonCard};
 use crate::ui::{enc, Loading};
 
-const SORTS: [(&str, &str); 5] = [("popularity", "Popularity"), ("rating", "Rating"), ("date", "Release Year"), ("title", "Title"), ("votes", "Vote Count")];
+const SORTS: [(&str, &str); 5] = [
+    ("popularity", "Popularity"),
+    ("rating", "Rating"),
+    ("date", "Release Year"),
+    ("title", "Title"),
+    ("votes", "Vote Count"),
+];
 const COUNTS: [i64; 7] = [10, 15, 20, 25, 50, 75, 100];
-const WATCHED: [(&str, &str); 4] = [("any", "Any status"), ("unwatched", "Unwatched"), ("in-progress", "In progress"), ("watched", "Watched")];
+const WATCHED: [(&str, &str); 4] = [
+    ("any", "Any status"),
+    ("unwatched", "Unwatched"),
+    ("in-progress", "In progress"),
+    ("watched", "Watched"),
+];
 
 fn default_dir(sort: &str) -> &'static str {
-    if sort == "title" { "asc" } else { "desc" }
+    if sort == "title" {
+        "asc"
+    } else {
+        "desc"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -85,7 +100,13 @@ impl Filters {
     }
 
     fn filtered(&self) -> bool {
-        self.query.is_some() || self.year.is_some() || self.min_rating.is_some() || self.sort != "popularity" || self.dir != default_dir(&self.sort) || self.genre.is_some() || self.watched != "any"
+        self.query.is_some()
+            || self.year.is_some()
+            || self.min_rating.is_some()
+            || self.sort != "popularity"
+            || self.dir != default_dir(&self.sort)
+            || self.genre.is_some()
+            || self.watched != "any"
     }
 }
 
@@ -104,7 +125,10 @@ pub fn Browse() -> impl IntoView {
     let f = Memo::new(move |_| {
         query.with(|p| {
             let num = |k: &str| p.get(k).and_then(|v| v.trim().parse::<i64>().ok());
-            let item_type = p.get("type").filter(|t| ["movies", "shows", "discover"].contains(&t.as_str())).unwrap_or_else(|| "discover".into());
+            let item_type = p
+                .get("type")
+                .filter(|t| ["movies", "shows", "discover"].contains(&t.as_str()))
+                .unwrap_or_else(|| "discover".into());
             let raw_sort = p.get("sort").unwrap_or_else(|| "popularity".into());
             let (sort, legacy) = match raw_sort.as_str() {
                 "newest" => ("date".to_owned(), Some("desc")),
@@ -112,9 +136,15 @@ pub fn Browse() -> impl IntoView {
                 other if SORTS.iter().any(|(k, _)| *k == other) => (other.to_owned(), None),
                 _ => ("popularity".to_owned(), None),
             };
-            let dir = legacy.map(str::to_owned).or_else(|| p.get("dir").filter(|d| d == "asc" || d == "desc")).unwrap_or_else(|| default_dir(&sort).to_owned());
+            let dir = legacy
+                .map(str::to_owned)
+                .or_else(|| p.get("dir").filter(|d| d == "asc" || d == "desc"))
+                .unwrap_or_else(|| default_dir(&sort).to_owned());
             let mut f = Filters {
-                query: p.get("q").map(|q| q.trim().to_owned()).filter(|q| !q.is_empty()),
+                query: p
+                    .get("q")
+                    .map(|q| q.trim().to_owned())
+                    .filter(|q| !q.is_empty()),
                 page: num("page").unwrap_or(1).max(1),
                 item_type,
                 sort,
@@ -123,7 +153,10 @@ pub fn Browse() -> impl IntoView {
                 min_rating: num("minRating").filter(|r| *r > 0),
                 genre: num("genre").filter(|g| *g != 0),
                 count: num("count").filter(|c| COUNTS.contains(c)).unwrap_or(20),
-                watched: p.get("watched").filter(|w| WATCHED.iter().any(|(k, _)| k == w)).unwrap_or_else(|| "any".into()),
+                watched: p
+                    .get("watched")
+                    .filter(|w| WATCHED.iter().any(|(k, _)| k == w))
+                    .unwrap_or_else(|| "any".into()),
             };
             if f.discover_type() == "all" || f.query.is_some() {
                 f.genre = None;
@@ -131,21 +164,59 @@ pub fn Browse() -> impl IntoView {
             f
         })
     });
-    let data = Resource::new(move || f.get(), |f| async move {
-        let mut url = format!("/api/tmdb/browse?type={}&sort={}&dir={}&page={}&count={}&watched={}", f.discover_type(), f.sort, f.dir, f.page, f.count, f.watched);
-        if let Some(q) = &f.query { url.push_str(&format!("&q={}", enc(q))); }
-        if let Some(y) = f.year { url.push_str(&format!("&year={y}")); }
-        if let Some(r) = f.min_rating { url.push_str(&format!("&minRating={r}")); }
-        if let Some(g) = f.genre { url.push_str(&format!("&genre={g}")); }
-        let page: Value = api::get(url).await.unwrap_or_default();
-        let results: Vec<TmdbResult> = serde_json::from_value(page["results"].clone()).unwrap_or_default();
-        BrowseData { items: annotate(results).await, total_pages: page["totalPages"].as_i64().unwrap_or(1), total_results: page["totalResults"].as_i64().unwrap_or(0) }
-    });
-    let genres = Resource::new(move || { let f = f.get(); (f.discover_type(), f.query.is_some()) }, |(kind, searching)| async move {
-        if kind == "all" || searching { return Vec::new(); }
-        api::get::<Vec<Value>>(format!("/api/tmdb/genres/{kind}")).await.unwrap_or_default()
-    });
-    let this_year = crate::ui::date(crate::ui::now_ms()).rsplit(' ').next().and_then(|y| y.parse::<i64>().ok()).unwrap_or(2026);
+    let data = Resource::new(
+        move || f.get(),
+        |f| async move {
+            let mut url = format!(
+                "/api/tmdb/browse?type={}&sort={}&dir={}&page={}&count={}&watched={}",
+                f.discover_type(),
+                f.sort,
+                f.dir,
+                f.page,
+                f.count,
+                f.watched
+            );
+            if let Some(q) = &f.query {
+                url.push_str(&format!("&q={}", enc(q)));
+            }
+            if let Some(y) = f.year {
+                url.push_str(&format!("&year={y}"));
+            }
+            if let Some(r) = f.min_rating {
+                url.push_str(&format!("&minRating={r}"));
+            }
+            if let Some(g) = f.genre {
+                url.push_str(&format!("&genre={g}"));
+            }
+            let page: Value = api::get(url).await.unwrap_or_default();
+            let results: Vec<TmdbResult> =
+                serde_json::from_value(page["results"].clone()).unwrap_or_default();
+            BrowseData {
+                items: annotate(results).await,
+                total_pages: page["totalPages"].as_i64().unwrap_or(1),
+                total_results: page["totalResults"].as_i64().unwrap_or(0),
+            }
+        },
+    );
+    let genres = Resource::new(
+        move || {
+            let f = f.get();
+            (f.discover_type(), f.query.is_some())
+        },
+        |(kind, searching)| async move {
+            if kind == "all" || searching {
+                return Vec::new();
+            }
+            api::get::<Vec<Value>>(format!("/api/tmdb/genres/{kind}"))
+                .await
+                .unwrap_or_default()
+        },
+    );
+    let this_year = crate::ui::date(crate::ui::now_ms())
+        .rsplit(' ')
+        .next()
+        .and_then(|y| y.parse::<i64>().ok())
+        .unwrap_or(2026);
 
     view! {
         <Title text="Browse — unified-frontend" />
@@ -277,25 +348,40 @@ fn RescanButton() -> impl IntoView {
     let settle = move |st: &'static str, t: &str| {
         state.set(st);
         text.set(Some(t.to_owned()));
-        crate::browser::after(3000, move || { state.set("idle"); text.set(None); });
+        crate::browser::after(3000, move || {
+            state.set("idle");
+            text.set(None);
+        });
     };
     let scan = move || {
-        if state.get_untracked() == "scanning" { return; }
+        if state.get_untracked() == "scanning" {
+            return;
+        }
         state.set("scanning");
         text.set(None);
         leptos::task::spawn_local(async move {
-            let Ok(started) = api::write::<Value>(api::Method::Post, "/api/media/scan", None).await else {
+            let Ok(started) = api::write::<Value>(api::Method::Post, "/api/media/scan", None).await
+            else {
                 settle("error", "Scan failed");
                 return;
             };
             let job = s(&started, "jobId");
             for _ in 0..300 {
                 crate::browser::sleep(1000).await;
-                let Ok(status) = api::get::<Value>(format!("/api/jobs/{job}")).await else { break };
+                let Ok(status) = api::get::<Value>(format!("/api/jobs/{job}")).await else {
+                    break;
+                };
                 match status["status"].as_str() {
                     Some("done") => {
                         let found = status["result"]["scanned"].as_i64().unwrap_or(0);
-                        let msg = if found > 0 { format!("Scan complete — {found} new item{}", if found == 1 { "" } else { "s" }) } else { "Scan complete — no new items".into() };
+                        let msg = if found > 0 {
+                            format!(
+                                "Scan complete — {found} new item{}",
+                                if found == 1 { "" } else { "s" }
+                            )
+                        } else {
+                            "Scan complete — no new items".into()
+                        };
                         settle("done", &msg);
                         return;
                     }
@@ -340,9 +426,16 @@ pub fn BrowseDetail() -> impl IntoView {
 pub fn LibraryRequest(item: MediaItem) -> impl IntoView {
     let media_type = if item.kind == "movie" { "movie" } else { "tv" };
     let tmdb_id = item.tmdb_id.unwrap_or(0);
-    let existing = Resource::new(|| (), move |_| async move {
-        api::get::<Vec<Request>>("/api/requests").await.unwrap_or_default().into_iter().find(|r| r.tmdb_id == tmdb_id && r.media_type == media_type)
-    });
+    let existing = Resource::new(
+        || (),
+        move |_| async move {
+            api::get::<Vec<Request>>("/api/requests")
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .find(|r| r.tmdb_id == tmdb_id && r.media_type == media_type)
+        },
+    );
     let item = StoredValue::new(item);
     view! {
         <Suspense fallback=|| ()>
@@ -367,12 +460,25 @@ struct DiscoverPage {
 pub fn Discover() -> impl IntoView {
     let params = use_params_map();
     let auth = use_auth();
-    let key = move || params.with(|p| (p.get("media_type").unwrap_or_default(), p.get("tmdb_id").and_then(|i| i.parse::<i64>().ok())));
+    let key = move || {
+        params.with(|p| {
+            (
+                p.get("media_type").unwrap_or_default(),
+                p.get("tmdb_id").and_then(|i| i.parse::<i64>().ok()),
+            )
+        })
+    };
     let data = Resource::new(key, |(kind, id)| async move {
         let id = id?;
-        if kind != "movie" && kind != "tv" { return None; }
+        if kind != "movie" && kind != "tv" {
+            return None;
+        }
         let page: Value = api::get(format!("/api/tmdb/{kind}/{id}/page")).await.ok()?;
-        let request = api::get::<Vec<Request>>("/api/requests").await.unwrap_or_default().into_iter().find(|r| r.tmdb_id == id && r.media_type == kind);
+        let request = api::get::<Vec<Request>>("/api/requests")
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .find(|r| r.tmdb_id == id && r.media_type == kind);
         Some(DiscoverPage { page, request })
     });
     view! {
@@ -400,16 +506,30 @@ fn star_rating(rating: Option<f64>) -> impl IntoView {
     })
 }
 
-fn discover_page(kind: String, tmdb_id: i64, d: DiscoverPage, auth: crate::auth::Auth) -> impl IntoView {
+fn discover_page(
+    kind: String,
+    tmdb_id: i64,
+    d: DiscoverPage,
+    auth: crate::auth::Auth,
+) -> impl IntoView {
     let detail = d.page["detail"].clone();
     let arcs = d.page["arcs"].as_array().cloned().unwrap_or_default();
     let mode = d.page["displayMode"].as_str().map(str::to_owned);
     let library_id = d.page["libraryId"].as_str().map(str::to_owned);
     let is_movie = kind == "movie";
     let title = s(&detail, "title");
-    let year = detail["date"].as_str().and_then(|d| d.get(..4)).and_then(|y| y.parse::<i64>().ok());
-    let poster = detail["posterPath"].as_str().filter(|p| !p.is_empty()).map(|p| format!("https://image.tmdb.org/t/p/w342{p}"));
-    let backdrop = detail["backdropPath"].as_str().filter(|p| !p.is_empty()).map(|p| format!("https://image.tmdb.org/t/p/w1280{p}"));
+    let year = detail["date"]
+        .as_str()
+        .and_then(|d| d.get(..4))
+        .and_then(|y| y.parse::<i64>().ok());
+    let poster = detail["posterPath"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .map(|p| format!("https://image.tmdb.org/t/p/w342{p}"));
+    let backdrop = detail["backdropPath"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .map(|p| format!("https://image.tmdb.org/t/p/w1280{p}"));
     let poster_path = detail["posterPath"].as_str().map(str::to_owned);
     let overview = detail["overview"].as_str().map(str::to_owned);
     let pill = "rounded-full bg-zinc-800 px-3 py-0.5 text-xs font-medium text-zinc-300";
@@ -563,11 +683,19 @@ fn DisplayModeToggle(tmdb_id: i64, mode: &'static str) -> impl IntoView {
     let current = RwSignal::new(mode);
     let saving = RwSignal::new(false);
     let choose = move |next: &'static str| {
-        if next == current.get_untracked() || saving.get_untracked() { return; }
+        if next == current.get_untracked() || saving.get_untracked() {
+            return;
+        }
         saving.set(true);
         current.set(next);
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(api::Method::Patch, format!("/api/media/display-mode/{tmdb_id}"), Some(json!({ "mode": next }))).await {
+            match api::write::<Value>(
+                api::Method::Patch,
+                format!("/api/media/display-mode/{tmdb_id}"),
+                Some(json!({ "mode": next })),
+            )
+            .await
+            {
                 Ok(_) => crate::browser::reload_to(""),
                 Err(_) => current.set(mode),
             }

@@ -75,9 +75,17 @@ fn decode<T: DeserializeOwned>(status: u16, text: &str) -> Result<T, ApiError> {
             .ok()
             .and_then(|v| {
                 // `{ error }`, or a list of reasons `{ errors: [...] }`, one per line.
-                v.get("error").and_then(|e| e.as_str()).map(str::to_owned).or_else(|| {
-                    v.get("errors").and_then(|e| e.as_array()).map(|l| l.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n"))
-                })
+                v.get("error")
+                    .and_then(|e| e.as_str())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        v.get("errors").and_then(|e| e.as_array()).map(|l| {
+                            l.iter()
+                                .filter_map(|x| x.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                    })
             })
             .unwrap_or_default();
         return Err(ApiError { status, message });
@@ -95,14 +103,20 @@ fn request<T: DeserializeOwned + Send + 'static>(
     body: Option<serde_json::Value>,
 ) -> impl Future<Output = Result<T, ApiError>> + Send + 'static {
     // Read the viewer's request now, while the render's context is in scope.
-    let forwarded: Vec<(&'static str, Vec<u8>)> = leptos::prelude::use_context::<axum::http::request::Parts>()
-        .map(|parts| {
-            ["cookie", "x-forwarded-for", "x-real-ip", "user-agent"]
-                .into_iter()
-                .filter_map(|name| parts.headers.get(name).map(|v| (name, v.as_bytes().to_vec())))
-                .collect()
-        })
-        .unwrap_or_default();
+    let forwarded: Vec<(&'static str, Vec<u8>)> =
+        leptos::prelude::use_context::<axum::http::request::Parts>()
+            .map(|parts| {
+                ["cookie", "x-forwarded-for", "x-real-ip", "user-agent"]
+                    .into_iter()
+                    .filter_map(|name| {
+                        parts
+                            .headers
+                            .get(name)
+                            .map(|v| (name, v.as_bytes().to_vec()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     async move {
         let base = std::env::var("UM_API_URL").unwrap_or_else(|_| "http://um-api:8084".to_owned());
         let url = format!("{}{path}", base.trim_end_matches('/'));
@@ -204,34 +218,66 @@ async fn form_request(path: String, body: String) -> Result<String, ApiError> {
             .body(body)
             .send()
             .await
-            .map_err(|err| ApiError { status: 0, message: err.to_string() })?;
+            .map_err(|err| ApiError {
+                status: 0,
+                message: err.to_string(),
+            })?;
         let status = response.status().as_u16();
         let text = response.text().await.unwrap_or_default();
-        if (200..300).contains(&status) { Ok(text) } else { Err(decode::<serde_json::Value>(status, &text).err().unwrap_or(ApiError { status, message: String::new() })) }
+        if (200..300).contains(&status) {
+            Ok(text)
+        } else {
+            Err(decode::<serde_json::Value>(status, &text)
+                .err()
+                .unwrap_or(ApiError {
+                    status,
+                    message: String::new(),
+                }))
+        }
     }
 }
 
 #[cfg(not(feature = "ssr"))]
-fn form_request(path: String, body: String) -> impl Future<Output = Result<String, ApiError>> + Send + 'static {
+fn form_request(
+    path: String,
+    body: String,
+) -> impl Future<Output = Result<String, ApiError>> + Send + 'static {
     send_wrapper::SendWrapper::new(async move {
         #[cfg(feature = "hydrate")]
         {
             let response = gloo_net::http::Request::post(&path)
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(body)
-                .map_err(|err| ApiError { status: 0, message: err.to_string() })?
+                .map_err(|err| ApiError {
+                    status: 0,
+                    message: err.to_string(),
+                })?
                 .send()
                 .await
-                .map_err(|err| ApiError { status: 0, message: err.to_string() })?;
+                .map_err(|err| ApiError {
+                    status: 0,
+                    message: err.to_string(),
+                })?;
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
-            if (200..300).contains(&status) { Ok(text) } else { Err(decode::<serde_json::Value>(status, &text).err().unwrap_or(ApiError { status, message: String::new() })) }
+            if (200..300).contains(&status) {
+                Ok(text)
+            } else {
+                Err(decode::<serde_json::Value>(status, &text)
+                    .err()
+                    .unwrap_or(ApiError {
+                        status,
+                        message: String::new(),
+                    }))
+            }
         }
         #[cfg(not(feature = "hydrate"))]
         {
             let _ = (path, body);
-            Err(ApiError { status: 0, message: "No transport in this build".to_owned() })
+            Err(ApiError {
+                status: 0,
+                message: "No transport in this build".to_owned(),
+            })
         }
     })
 }
-

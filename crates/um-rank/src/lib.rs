@@ -21,6 +21,7 @@ pub mod grabber;
 pub mod parser;
 pub mod quality;
 pub mod scope_key;
+pub mod title;
 
 pub use fake_upscale::{detect_suspicious_upscale, UpscaleCheck};
 pub use flags::{matching_flags, revision_level, FLAG_KEYS};
@@ -37,6 +38,7 @@ pub use parser::{
 };
 pub use quality::{score_with_profile, ProfileFormat, ScoreResult, TierTable};
 pub use scope_key::compute_scope_key;
+pub use title::{item_titles, names_title};
 
 use serde::{Deserialize, Serialize};
 

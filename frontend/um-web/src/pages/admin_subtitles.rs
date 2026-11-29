@@ -53,13 +53,21 @@ pub fn Subtitles() -> impl IntoView {
         loading.set(true);
         let f = filter.get_untracked();
         leptos::task::spawn_local(async move {
-            let qs = if f == "all" { String::new() } else { format!("?filter={f}") };
+            let qs = if f == "all" {
+                String::new()
+            } else {
+                format!("?filter={f}")
+            };
             match api::get::<Vec<Value>>(format!("/api/subtitle{qs}")).await {
                 Ok(list) => {
                     let _ = items.try_set(list);
                 }
                 Err(e) => {
-                    let _ = error.try_set(Some(if e.status == 0 { "Network error".into() } else { "Failed to load subtitles".into() }));
+                    let _ = error.try_set(Some(if e.status == 0 {
+                        "Network error".into()
+                    } else {
+                        "Failed to load subtitles".into()
+                    }));
                 }
             }
             let _ = loading.try_set(false);
@@ -81,9 +89,19 @@ pub fn Subtitles() -> impl IntoView {
     let set_mode = move |series: String, mode: Option<&'static str>| {
         numbering_saving.set(Some(series.clone()));
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Patch, format!("/api/media/series/{}/subtitle-numbering", enc(&series)), Some(json!({ "mode": mode }))).await {
+            match api::write::<Value>(
+                Method::Patch,
+                format!("/api/media/series/{}/subtitle-numbering", enc(&series)),
+                Some(json!({ "mode": mode })),
+            )
+            .await
+            {
                 Ok(_) => fetch_numbering(),
-                Err(e) => error.set(Some(if e.status == 0 { "Network error".into() } else { "Failed to update numbering mode".into() })),
+                Err(e) => error.set(Some(if e.status == 0 {
+                    "Network error".into()
+                } else {
+                    "Failed to update numbering mode".into()
+                })),
             }
             numbering_saving.set(None);
         });
@@ -94,11 +112,20 @@ pub fn Subtitles() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/subtitle/scan", json!({})).await {
                 Ok(d) => {
-                    scan_result.set(Some(format!("Scanned {} items, {} new wanted, {} orphaned pruned", n(&d, "scanned") as i64, n(&d, "created") as i64, n(&d, "pruned") as i64)));
+                    scan_result.set(Some(format!(
+                        "Scanned {} items, {} new wanted, {} orphaned pruned",
+                        n(&d, "scanned") as i64,
+                        n(&d, "created") as i64,
+                        n(&d, "pruned") as i64
+                    )));
                     fetch_items();
                     fetch_numbering();
                 }
-                Err(e) => error.set(Some(if e.status == 0 { "Scan error".into() } else { "Scan failed".into() })),
+                Err(e) => error.set(Some(if e.status == 0 {
+                    "Scan error".into()
+                } else {
+                    "Scan failed".into()
+                })),
             }
             scanning.set(false);
         });
@@ -112,7 +139,11 @@ pub fn Subtitles() -> impl IntoView {
                     recheck_result.set(Some(format!("{} skipped items reset to wanted — run \"Download Pending\" to re-search them", n(&d, "reset") as i64)));
                     fetch_items();
                 }
-                Err(e) => error.set(Some(if e.status == 0 { "Recheck error".into() } else { "Recheck failed".into() })),
+                Err(e) => error.set(Some(if e.status == 0 {
+                    "Recheck error".into()
+                } else {
+                    "Recheck failed".into()
+                })),
             }
             rechecking.set(false);
         });
@@ -124,14 +155,20 @@ pub fn Subtitles() -> impl IntoView {
             let job = match api::post::<Value>("/api/subtitle/download", json!({})).await {
                 Ok(d) => s(&d, "jobId"),
                 Err(e) => {
-                    error.set(Some(if e.status == 0 { "Download error".into() } else { "Download failed".into() }));
+                    error.set(Some(if e.status == 0 {
+                        "Download error".into()
+                    } else {
+                        "Download failed".into()
+                    }));
                     downloading.set(false);
                     return;
                 }
             };
             for _ in 0..300 {
                 crate::browser::sleep(1000).await;
-                let Ok(j) = api::get::<Value>(format!("/api/jobs/{}", enc(&job))).await else { break };
+                let Ok(j) = api::get::<Value>(format!("/api/jobs/{}", enc(&job))).await else {
+                    break;
+                };
                 match j["status"].as_str() {
                     Some("done") => {
                         let r = &j["result"];
@@ -141,7 +178,11 @@ pub fn Subtitles() -> impl IntoView {
                                 n(r, "downloaded") as i64,
                                 n(r, "skipped") as i64,
                                 n(r, "failed") as i64,
-                                if r["quotaExhausted"].as_bool() == Some(true) { " — daily quota exhausted, rest left for tomorrow" } else { "" }
+                                if r["quotaExhausted"].as_bool() == Some(true) {
+                                    " — daily quota exhausted, rest left for tomorrow"
+                                } else {
+                                    ""
+                                }
                             )
                         } else {
                             "Done".into()
@@ -152,7 +193,9 @@ pub fn Subtitles() -> impl IntoView {
                         break;
                     }
                     Some("failed") => {
-                        let _ = error.try_set(Some(j["error"].as_str().unwrap_or("Download failed").to_owned()));
+                        let _ = error.try_set(Some(
+                            j["error"].as_str().unwrap_or("Download failed").to_owned(),
+                        ));
                         break;
                     }
                     _ => {}
@@ -163,7 +206,12 @@ pub fn Subtitles() -> impl IntoView {
     };
     let skip = move |id: i64| {
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Patch, format!("/api/subtitle/{id}"), Some(json!({ "status": "skipped" }))).await;
+            let _ = api::write::<Value>(
+                Method::Patch,
+                format!("/api/subtitle/{id}"),
+                Some(json!({ "status": "skipped" })),
+            )
+            .await;
             fetch_items();
         });
     };
@@ -177,14 +225,18 @@ pub fn Subtitles() -> impl IntoView {
         });
     };
     let banner = |sig: RwSignal<Option<String>>, box_cls: &'static str, btn_cls: &'static str| {
-        move || sig.get().map(|m| view! {
+        move || {
+            sig.get().map(|m| view! {
             <div class=format!("rounded-lg border px-4 py-3 text-sm flex justify-between {box_cls}")>
                 {m}
                 <button on:click=move |_| sig.set(None) class=btn_cls>"✕"</button>
             </div>
         })
+        }
     };
-    let count = move |st: &'static str| move || items.with(|l| l.iter().filter(|i| s(i, "status") == st).count());
+    let count = move |st: &'static str| {
+        move || items.with(|l| l.iter().filter(|i| s(i, "status") == st).count())
+    };
     let th = "px-4 py-3 font-medium";
     view! {
         <AdminLayout title="Subtitles">

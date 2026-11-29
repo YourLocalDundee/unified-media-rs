@@ -40,7 +40,11 @@ fn size(bytes: f64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if v >= 10.0 || i == 0 { format!("{v:.0} {}", units[i]) } else { format!("{v:.1} {}", units[i]) }
+    if v >= 10.0 || i == 0 {
+        format!("{v:.0} {}", units[i])
+    } else {
+        format!("{v:.1} {}", units[i])
+    }
 }
 
 fn health(status: Option<&str>, last: Option<i64>) -> AnyView {
@@ -53,9 +57,13 @@ fn health(status: Option<&str>, last: Option<i64>) -> AnyView {
 }
 
 fn categories(cats: Option<Vec<Value>>) -> AnyView {
-    let Some(cats) = cats else { return view! { <span class="text-muted-foreground text-xs">"Not probed"</span> }.into_any() };
+    let Some(cats) = cats else {
+        return view! { <span class="text-muted-foreground text-xs">"Not probed"</span> }
+            .into_any();
+    };
     if cats.is_empty() {
-        return view! { <span class="text-muted-foreground text-xs">"None advertised"</span> }.into_any();
+        return view! { <span class="text-muted-foreground text-xs">"None advertised"</span> }
+            .into_any();
     }
     let overflow: Vec<String> = cats.iter().skip(3).map(|c| s(c, "name")).collect();
     view! {
@@ -89,23 +97,47 @@ fn PendingCard(indexer: Value, on_activated: Callback<()>) -> impl IntoView {
     let fields: Vec<(String, String)> = indexer["pending_credentials"]
         .as_str()
         .and_then(|j| serde_json::from_str::<Map<String, Value>>(j).ok())
-        .map(|m| m.into_iter().map(|(k, v)| (k, v.as_str().unwrap_or("").to_owned())).collect())
+        .map(|m| {
+            m.into_iter()
+                .map(|(k, v)| (k, v.as_str().unwrap_or("").to_owned()))
+                .collect()
+        })
         .unwrap_or_default();
-    let values = RwSignal::new(fields.iter().map(|(k, _)| (k.clone(), String::new())).collect::<HashMap<_, _>>());
+    let values = RwSignal::new(
+        fields
+            .iter()
+            .map(|(k, _)| (k.clone(), String::new()))
+            .collect::<HashMap<_, _>>(),
+    );
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let success = RwSignal::new(false);
     let activate = move || {
         busy.set(true);
         error.set(None);
-        let creds: Map<String, Value> = values.get_untracked().into_iter().map(|(k, v)| (k, json!(v))).collect();
+        let creds: Map<String, Value> = values
+            .get_untracked()
+            .into_iter()
+            .map(|(k, v)| (k, json!(v)))
+            .collect();
         leptos::task::spawn_local(async move {
-            match api::post::<Value>(format!("/api/indexer/{id}/activate"), json!({ "credentials": creds })).await {
+            match api::post::<Value>(
+                format!("/api/indexer/{id}/activate"),
+                json!({ "credentials": creds }),
+            )
+            .await
+            {
                 Ok(_) => {
                     success.set(true);
                     on_activated.run(());
                 }
-                Err(e) => error.set(Some(if e.status == 0 { e.message } else if e.message.is_empty() { format!("Activation failed ({})", e.status) } else { e.message })),
+                Err(e) => error.set(Some(if e.status == 0 {
+                    e.message
+                } else if e.message.is_empty() {
+                    format!("Activation failed ({})", e.status)
+                } else {
+                    e.message
+                })),
             }
             busy.set(false);
         });
@@ -182,7 +214,11 @@ pub fn Indexers() -> impl IntoView {
                     let _ = indexers.try_set(list);
                 }
                 Err(e) => {
-                    let _ = error.try_set(Some(if e.status == 0 { e.message } else { format!("Failed to load indexers ({})", e.status) }));
+                    let _ = error.try_set(Some(if e.status == 0 {
+                        e.message
+                    } else {
+                        format!("Failed to load indexers ({})", e.status)
+                    }));
                 }
             }
             let _ = loading.try_set(false);
@@ -195,7 +231,12 @@ pub fn Indexers() -> impl IntoView {
     });
     let open_add = move || {
         editing.set(None);
-        form.set(Form { per_min: "0".into(), per_day: "0".into(), grabs: "0".into(), ..Default::default() });
+        form.set(Form {
+            per_min: "0".into(),
+            per_day: "0".into(),
+            grabs: "0".into(),
+            ..Default::default()
+        });
         form_errors.set((None, None));
         modal.set(true);
     };
@@ -221,8 +262,14 @@ pub fn Indexers() -> impl IntoView {
     let submit = move || {
         let f = form.get_untracked();
         let errs = (
-            f.name.trim().is_empty().then(|| "Name is required".to_owned()),
-            f.url.trim().is_empty().then(|| "Torznab URL is required".to_owned()),
+            f.name
+                .trim()
+                .is_empty()
+                .then(|| "Name is required".to_owned()),
+            f.url
+                .trim()
+                .is_empty()
+                .then(|| "Torznab URL is required".to_owned()),
         );
         let bad = errs.0.is_some() || errs.1.is_some();
         form_errors.set(errs);
@@ -239,7 +286,10 @@ pub fn Indexers() -> impl IntoView {
         let target = editing.get_untracked();
         leptos::task::spawn_local(async move {
             let result = match target {
-                Some(id) => api::write::<Value>(Method::Patch, format!("/api/indexer/{id}"), Some(body)).await,
+                Some(id) => {
+                    api::write::<Value>(Method::Patch, format!("/api/indexer/{id}"), Some(body))
+                        .await
+                }
                 None => api::post::<Value>("/api/indexer", body).await,
             };
             match result {
@@ -247,13 +297,19 @@ pub fn Indexers() -> impl IntoView {
                     close();
                     fetch();
                 }
-                Err(e) => error.set(Some(if e.message.is_empty() { format!("Request failed ({})", e.status) } else { e.message })),
+                Err(e) => error.set(Some(if e.message.is_empty() {
+                    format!("Request failed ({})", e.status)
+                } else {
+                    e.message
+                })),
             }
             submitting.set(false);
         });
     };
     let delete = move |id: i64, name: String| {
-        if !crate::browser::confirm(&format!("Delete indexer \"{name}\"? This cannot be undone.")) {
+        if !crate::browser::confirm(&format!(
+            "Delete indexer \"{name}\"? This cannot be undone."
+        )) {
             return;
         }
         error.set(None);
@@ -273,7 +329,13 @@ pub fn Indexers() -> impl IntoView {
         });
         error.set(None);
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Patch, format!("/api/indexer/{id}"), Some(json!({ "enabled": if enabled { 0 } else { 1 } }))).await {
+            match api::write::<Value>(
+                Method::Patch,
+                format!("/api/indexer/{id}"),
+                Some(json!({ "enabled": if enabled { 0 } else { 1 } })),
+            )
+            .await
+            {
                 Ok(_) => fetch(),
                 Err(e) => error.set(Some(format!("Toggle failed ({})", e.status))),
             }
@@ -288,7 +350,9 @@ pub fn Indexers() -> impl IntoView {
         });
         let result = match api::post::<Value>(format!("/api/indexer/{id}/test"), json!({})).await {
             Ok(d) => d,
-            Err(e) => json!({ "status": "error", "responseTimeMs": 0, "errorMessage": if e.message.is_empty() { "Network error".to_owned() } else { e.message } }),
+            Err(e) => {
+                json!({ "status": "error", "responseTimeMs": 0, "errorMessage": if e.message.is_empty() { "Network error".to_owned() } else { e.message } })
+            }
         };
         let ok = result["status"].as_str() == Some("ok");
         let _ = tests.try_update(|t| {
@@ -323,7 +387,16 @@ pub fn Indexers() -> impl IntoView {
         let finished = RwSignal::new(0usize);
         for _ in 0..workers {
             leptos::task::spawn_local(async move {
-                while let Some(id) = queue.try_update_value(|q| if q.is_empty() { None } else { Some(q.remove(0)) }).flatten() {
+                while let Some(id) = queue
+                    .try_update_value(|q| {
+                        if q.is_empty() {
+                            None
+                        } else {
+                            Some(q.remove(0))
+                        }
+                    })
+                    .flatten()
+                {
                     let ok = run_test(id, tests).await;
                     done.update(|d| if ok { d.0 += 1 } else { d.1 += 1 });
                 }
@@ -337,7 +410,13 @@ pub fn Indexers() -> impl IntoView {
         }
     };
 
-    let field = move |label: &'static str, required: bool, value: Box<dyn Fn(&Form) -> String + Send + Sync>, set: fn(&mut Form, String), placeholder: Signal<String>, mono: bool, number: bool| {
+    let field = move |label: &'static str,
+                      required: bool,
+                      value: Box<dyn Fn(&Form) -> String + Send + Sync>,
+                      set: fn(&mut Form, String),
+                      placeholder: Signal<String>,
+                      mono: bool,
+                      number: bool| {
         let value = std::sync::Arc::new(value);
         view! {
             <div>
@@ -511,8 +590,16 @@ pub fn Indexers() -> impl IntoView {
 }
 
 const CATEGORIES: [(&str, &str); 10] = [
-    ("2000", "Movies"), ("2040", "Movies/HD"), ("2045", "Movies/UHD"), ("5000", "TV"), ("5040", "TV/HD"),
-    ("5045", "TV/UHD"), ("5070", "TV/Anime"), ("5080", "TV/Documentary"), ("3000", "Audio"), ("7000", "Books"),
+    ("2000", "Movies"),
+    ("2040", "Movies/HD"),
+    ("2045", "Movies/UHD"),
+    ("5000", "TV"),
+    ("5040", "TV/HD"),
+    ("5045", "TV/UHD"),
+    ("5070", "TV/Anime"),
+    ("5080", "TV/Documentary"),
+    ("3000", "Audio"),
+    ("7000", "Books"),
 ];
 
 fn back_link() -> impl IntoView {
@@ -539,20 +626,31 @@ pub fn IndexerSearch() -> impl IntoView {
         let mut qs = format!("q={}", enc(&query));
         let picked = cats.get_untracked();
         if !picked.is_empty() {
-            qs.push_str(&format!("&cats={}", enc(&picked.into_iter().collect::<Vec<_>>().join(","))));
+            qs.push_str(&format!(
+                "&cats={}",
+                enc(&picked.into_iter().collect::<Vec<_>>().join(","))
+            ));
         }
         leptos::task::spawn_local(async move {
             match api::get::<Value>(format!("/api/torznab/search?{qs}")).await {
                 Ok(d) => results.set(Some(d["results"].as_array().cloned().unwrap_or_default())),
-                Err(e) => error.set(Some(if e.status == 0 { e.message } else { format!("Search failed ({})", e.status) })),
+                Err(e) => error.set(Some(if e.status == 0 {
+                    e.message
+                } else {
+                    format!("Search failed ({})", e.status)
+                })),
             }
             loading.set(false);
         });
     };
     let grab = move |r: Value| {
-        let url = [s(&r, "magnetUrl"), s(&r, "downloadUrl")].into_iter().find(|u| !u.is_empty());
+        let url = [s(&r, "magnetUrl"), s(&r, "downloadUrl")]
+            .into_iter()
+            .find(|u| !u.is_empty());
         let Some(url) = url else { return };
-        let key = Some(s(&r, "infoHash")).filter(|h| !h.is_empty()).unwrap_or_else(|| url.clone());
+        let key = Some(s(&r, "infoHash"))
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| url.clone());
         grabbing.update(|g| {
             g.insert(key.clone());
         });
@@ -649,10 +747,14 @@ pub fn IndexerSearch() -> impl IntoView {
 /// or is contained by it.
 fn suggest_twin(native: &Value, all: &[Value]) -> Option<i64> {
     let me = s(native, "name").to_lowercase();
-    all.iter().find(|c| c["id"] != native["id"] && {
-        let other = s(c, "name").to_lowercase();
-        other.contains(&me) || me.contains(&other)
-    }).and_then(|c| c["id"].as_i64())
+    all.iter()
+        .find(|c| {
+            c["id"] != native["id"] && {
+                let other = s(c, "name").to_lowercase();
+                other.contains(&me) || me.contains(&other)
+            }
+        })
+        .and_then(|c| c["id"].as_i64())
 }
 
 fn result_card(side: &Value, label: &'static str) -> impl IntoView {
@@ -724,7 +826,9 @@ pub fn Compare() -> impl IntoView {
         result.set(None);
         let Some(id) = id else { return };
         let all = indexers.get_untracked();
-        let Some(native) = all.iter().find(|i| i["id"].as_i64() == Some(id)) else { return };
+        let Some(native) = all.iter().find(|i| i["id"].as_i64() == Some(id)) else {
+            return;
+        };
         match suggest_twin(native, &all) {
             Some(t) => {
                 id_b.set(Some(t));
@@ -736,10 +840,19 @@ pub fn Compare() -> impl IntoView {
             }
         }
     };
-    let ready = move || id_a.get().is_some() && id_b.get().is_some() && (!q.get().trim().is_empty() || !imdb.get().trim().is_empty());
+    let ready = move || {
+        id_a.get().is_some()
+            && id_b.get().is_some()
+            && (!q.get().trim().is_empty() || !imdb.get().trim().is_empty())
+    };
     let compare = move || {
-        let (Some(a), Some(b)) = (id_a.get_untracked(), id_b.get_untracked()) else { return };
-        let (query, imdbid) = (q.get_untracked().trim().to_owned(), imdb.get_untracked().trim().to_owned());
+        let (Some(a), Some(b)) = (id_a.get_untracked(), id_b.get_untracked()) else {
+            return;
+        };
+        let (query, imdbid) = (
+            q.get_untracked().trim().to_owned(),
+            imdb.get_untracked().trim().to_owned(),
+        );
         if query.is_empty() && imdbid.is_empty() {
             return;
         }
@@ -756,16 +869,22 @@ pub fn Compare() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/admin/indexers/compare", body).await {
                 Ok(d) => result.set(Some(d)),
-                Err(e) => error.set(Some(if e.message.is_empty() { format!("Compare failed ({})", e.status) } else { e.message })),
+                Err(e) => error.set(Some(if e.message.is_empty() {
+                    format!("Compare failed ({})", e.status)
+                } else {
+                    e.message
+                })),
             }
             running.set(false);
         });
     };
-    let options = move |selected: RwSignal<Option<i64>>| move || {
-        let now = selected.get();
-        view! {
-            <option value="" selected=now.is_none()>"Select…"</option>
-            {indexers.get().into_iter().map(|i| { let id = n(&i, "id") as i64; view! { <option value=id.to_string() selected=now == Some(id)>{format!("{} ({})", s(&i, "name"), s(&i, "search_type"))}</option> } }).collect_view()}
+    let options = move |selected: RwSignal<Option<i64>>| {
+        move || {
+            let now = selected.get();
+            view! {
+                <option value="" selected=now.is_none()>"Select…"</option>
+                {indexers.get().into_iter().map(|i| { let id = n(&i, "id") as i64; view! { <option value=id.to_string() selected=now == Some(id)>{format!("{} ({})", s(&i, "name"), s(&i, "search_type"))}</option> } }).collect_view()}
+            }
         }
     };
     view! {
@@ -841,7 +960,11 @@ mod tests {
 
     #[test]
     fn twins_match_by_name() {
-        let all = vec![json!({ "id": 1, "name": "EZTV" }), json!({ "id": 2, "name": "EZTV (Jackett)" }), json!({ "id": 3, "name": "Other" })];
+        let all = vec![
+            json!({ "id": 1, "name": "EZTV" }),
+            json!({ "id": 2, "name": "EZTV (Jackett)" }),
+            json!({ "id": 3, "name": "Other" }),
+        ];
         assert_eq!(suggest_twin(&all[0], &all), Some(2));
         assert_eq!(suggest_twin(&all[2], &all), None);
     }

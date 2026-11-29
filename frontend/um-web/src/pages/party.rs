@@ -8,7 +8,9 @@ use crate::{api, icons};
 
 /// `/play/<media>?party=<code>` for a party the viewer has just joined.
 async fn join(code: String) -> Result<String, String> {
-    let joined: Value = api::post("/api/party/join", json!({ "joinCode": code })).await.map_err(|e| e.to_string())?;
+    let joined: Value = api::post("/api/party/join", json!({ "joinCode": code }))
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(format!(
         "/play/{}?party={}",
         joined["mediaId"].as_str().unwrap_or_default(),
@@ -112,7 +114,13 @@ fn notice(title: &'static str, text: String) -> impl IntoView {
 pub fn Join() -> impl IntoView {
     let query = use_query_map();
     let auth = crate::auth::use_auth();
-    let code = move || query.with(|q| q.get("code")).unwrap_or_default().trim().to_uppercase();
+    let code = move || {
+        query
+            .with(|q| q.get("code"))
+            .unwrap_or_default()
+            .trim()
+            .to_uppercase()
+    };
     let member_error = RwSignal::new(None::<String>);
     let navigate = use_navigate();
     let member_join = Action::new(|code: &String| {
@@ -145,7 +153,11 @@ pub fn Join() -> impl IntoView {
     let guest_error = RwSignal::new(String::new());
     let guest_join = Action::new(move |_: &()| {
         let nickname = name.get_untracked().trim().to_owned();
-        let nickname = if nickname.is_empty() { "Guest".to_owned() } else { nickname };
+        let nickname = if nickname.is_empty() {
+            "Guest".to_owned()
+        } else {
+            nickname
+        };
         let body = json!({ "joinCode": code(), "displayName": nickname });
         async move { api::post::<Value>("/api/party/guest-session", body).await }
     });
@@ -156,9 +168,17 @@ pub fn Join() -> impl IntoView {
             joined["mediaId"].as_str().unwrap_or_default(),
             joined["joinCode"].as_str().unwrap_or_default()
         )),
-        Some(Err(err)) if err.status == 0 => guest_error.set("Network error. Please try again.".into()),
-        Some(Err(err)) if err.status == 404 => guest_error.set("This watch party may have ended or the link is invalid.".into()),
-        Some(Err(err)) => guest_error.set(if err.message.is_empty() { "Failed to join. Please try again.".into() } else { err.message }),
+        Some(Err(err)) if err.status == 0 => {
+            guest_error.set("Network error. Please try again.".into())
+        }
+        Some(Err(err)) if err.status == 404 => {
+            guest_error.set("This watch party may have ended or the link is invalid.".into())
+        }
+        Some(Err(err)) => guest_error.set(if err.message.is_empty() {
+            "Failed to join. Please try again.".into()
+        } else {
+            err.message
+        }),
         None => {}
     });
     let pending = guest_join.pending();

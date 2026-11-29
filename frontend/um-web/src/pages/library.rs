@@ -37,7 +37,10 @@ struct LibraryQuery {
 impl LibraryQuery {
     fn href(&self, page: i64) -> String {
         let year = self.year.map(|y| format!("&year={y}")).unwrap_or_default();
-        format!("?page={page}&type={}&sort={}&count={}&view={}{year}", self.kind, self.sort, self.count, self.view)
+        format!(
+            "?page={page}&type={}&sort={}&count={}&view={}{year}",
+            self.kind, self.sort, self.count, self.view
+        )
     }
 }
 
@@ -60,16 +63,37 @@ pub fn Library() -> impl IntoView {
     let query = use_query_map();
     let q = Memo::new(move |_| {
         query.with(|p| {
-            let kind = p.get("type").filter(|t| ["all", "movies", "shows"].contains(&t.as_str())).unwrap_or_else(|| "all".into());
-            let sort = p.get("sort").filter(|s| SORTS.iter().any(|(k, _)| k == s)).unwrap_or_else(|| "title_asc".into());
-            let count = p.get("count").and_then(|c| c.parse().ok()).filter(|c| COUNTS.contains(c)).unwrap_or(25);
+            let kind = p
+                .get("type")
+                .filter(|t| ["all", "movies", "shows"].contains(&t.as_str()))
+                .unwrap_or_else(|| "all".into());
+            let sort = p
+                .get("sort")
+                .filter(|s| SORTS.iter().any(|(k, _)| k == s))
+                .unwrap_or_else(|| "title_asc".into());
+            let count = p
+                .get("count")
+                .and_then(|c| c.parse().ok())
+                .filter(|c| COUNTS.contains(c))
+                .unwrap_or(25);
             LibraryQuery {
                 kind,
                 sort,
-                year: p.get("year").and_then(|y| y.parse().ok()).filter(|y| *y != 0),
-                page: p.get("page").and_then(|n| n.parse().ok()).unwrap_or(1).max(1),
+                year: p
+                    .get("year")
+                    .and_then(|y| y.parse().ok())
+                    .filter(|y| *y != 0),
+                page: p
+                    .get("page")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(1)
+                    .max(1),
                 count,
-                view: if p.get("view").as_deref() == Some("list") { "list".into() } else { "grid".into() },
+                view: if p.get("view").as_deref() == Some("list") {
+                    "list".into()
+                } else {
+                    "grid".into()
+                },
             }
         })
     });
@@ -78,24 +102,30 @@ pub fn Library() -> impl IntoView {
         "shows" => "series",
         _ => "all",
     };
-    let page = Resource::new(move || q.get(), move |q| {
-        let year = q.year.map(|y| format!("&year={y}")).unwrap_or_default();
-        api::get::<LibraryPage>(format!(
-            "/api/media/library?type={}&sort={}&limit={}&offset={}{year}",
-            db_type(&q.kind),
-            q.sort,
-            q.count,
-            (q.page - 1) * q.count
-        ))
-    });
-    let filters = Resource::new(move || q.get().kind, move |kind| {
-        let scope = match kind.as_str() {
-            "movies" => "?type=movie",
-            "shows" => "?type=series",
-            _ => "",
-        };
-        api::get::<Filters>(format!("/api/media/filters{scope}"))
-    });
+    let page = Resource::new(
+        move || q.get(),
+        move |q| {
+            let year = q.year.map(|y| format!("&year={y}")).unwrap_or_default();
+            api::get::<LibraryPage>(format!(
+                "/api/media/library?type={}&sort={}&limit={}&offset={}{year}",
+                db_type(&q.kind),
+                q.sort,
+                q.count,
+                (q.page - 1) * q.count
+            ))
+        },
+    );
+    let filters = Resource::new(
+        move || q.get().kind,
+        move |kind| {
+            let scope = match kind.as_str() {
+                "movies" => "?type=movie",
+                "shows" => "?type=series",
+                _ => "",
+            };
+            api::get::<Filters>(format!("/api/media/filters{scope}"))
+        },
+    );
 
     view! {
         <Title text="Library — minime" />
@@ -213,7 +243,11 @@ pub fn thousands(n: i64) -> String {
         }
         out.push(c);
     }
-    if n < 0 { format!("-{out}") } else { out }
+    if n < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
 }
 
 fn grid_skeleton() -> impl IntoView {
@@ -237,7 +271,9 @@ fn grid_skeleton() -> impl IntoView {
 
 fn pagination(q: &LibraryQuery, total: i64) -> impl IntoView {
     let current = q.page;
-    let pages: Vec<i64> = (1..=total).filter(|p| *p == 1 || *p == total || (*p >= current - 2 && *p <= current + 2)).collect();
+    let pages: Vec<i64> = (1..=total)
+        .filter(|p| *p == 1 || *p == total || (*p >= current - 2 && *p <= current + 2))
+        .collect();
     let link = "rounded bg-zinc-800 px-3 py-1.5 text-sm text-white hover:bg-zinc-700";
     view! {
         <nav class="flex items-center justify-center gap-1 flex-wrap" aria-label="Pagination">
@@ -265,7 +301,13 @@ fn pagination(q: &LibraryQuery, total: i64) -> impl IntoView {
 #[component]
 fn LibraryItems(items: Vec<MediaItem>, list: bool) -> impl IntoView {
     let prefs = use_prefs();
-    let kind = |item: &MediaItem| if item.kind == "movie" { "Movie" } else { "Series" };
+    let kind = |item: &MediaItem| {
+        if item.kind == "movie" {
+            "Movie"
+        } else {
+            "Series"
+        }
+    };
     let poster = |item: &MediaItem| tmdb_image(item.poster_path.as_deref(), "w300");
     if list {
         return view! {
@@ -366,8 +408,12 @@ pub fn ItemDetail(browse: bool) -> impl IntoView {
     let params = use_params_map();
     let auth = use_auth();
     let id = move || params.with(|p| p.get("id")).unwrap_or_default();
-    let page = Resource::new(id, |id| api::get::<DetailPage>(format!("/api/media/items/{id}/page")));
-    let similar = Resource::new(id, |id| api::get::<Vec<MediaItem>>(format!("/api/media/items/{id}/similar?limit=12")));
+    let page = Resource::new(id, |id| {
+        api::get::<DetailPage>(format!("/api/media/items/{id}/page"))
+    });
+    let similar = Resource::new(id, |id| {
+        api::get::<Vec<MediaItem>>(format!("/api/media/items/{id}/similar?limit=12"))
+    });
     view! {
         <Suspense fallback=|| view! { <Loading /> }>
             {move || page.get().map(|result| match result {
@@ -379,7 +425,12 @@ pub fn ItemDetail(browse: bool) -> impl IntoView {
     }
 }
 
-fn detail(data: DetailPage, auth: crate::auth::Auth, similar: Resource<Result<Vec<MediaItem>, api::ApiError>>, browse: bool) -> impl IntoView {
+fn detail(
+    data: DetailPage,
+    auth: crate::auth::Auth,
+    similar: Resource<Result<Vec<MediaItem>, api::ApiError>>,
+    browse: bool,
+) -> impl IntoView {
     let item = data.item;
     let poster = tmdb_image(item.poster_path.as_deref(), "w342");
     let backdrop = tmdb_image(item.backdrop_path.as_deref(), "w1280");
@@ -388,7 +439,8 @@ fn detail(data: DetailPage, auth: crate::auth::Auth, similar: Resource<Result<Ve
     let is_series = item.kind == "series";
     let not_episode = item.kind != "episode";
     let (item_id, item_title) = (item.id.clone(), item.title.clone());
-    let request_slot = (browse && item.tmdb_id.is_some() && item.kind != "episode").then(|| view! { <crate::pages::browse::LibraryRequest item=item.clone() /> });
+    let request_slot = (browse && item.tmdb_id.is_some() && item.kind != "episode")
+        .then(|| view! { <crate::pages::browse::LibraryRequest item=item.clone() /> });
     view! {
         <Title text=format!("{} — minime", item.title) />
         <div class="relative min-h-screen">
@@ -540,10 +592,18 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
     let deleting = delete.pending();
     Effect::new(move |_| match delete.value().get() {
         Some(Ok(_)) => crate::browser::reload_to("/library"),
-        Some(Err(err)) => error.set(if err.message.is_empty() { format!("HTTP {}", err.status) } else { err.message }),
+        Some(Err(err)) => error.set(if err.message.is_empty() {
+            format!("HTTP {}", err.status)
+        } else {
+            err.message
+        }),
         None => {}
     });
-    let close = move || if !deleting.get_untracked() { confirm.set(false) };
+    let close = move || {
+        if !deleting.get_untracked() {
+            confirm.set(false)
+        }
+    };
     let title = StoredValue::new(title);
     view! {
         <div class="relative">

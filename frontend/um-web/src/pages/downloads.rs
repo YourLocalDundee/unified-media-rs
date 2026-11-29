@@ -28,20 +28,44 @@ struct UiPrefs {
 
 impl Default for UiPrefs {
     fn default() -> Self {
-        Self { rows: Some(50), sort_column: "added_on".into(), sort_reverse: true, confirm_delete: true, confirm_delete_files: true, refresh_ms: 2000 }
+        Self {
+            rows: Some(50),
+            sort_column: "added_on".into(),
+            sort_reverse: true,
+            confirm_delete: true,
+            confirm_delete_files: true,
+            refresh_ms: 2000,
+        }
     }
 }
 
 fn load_prefs() -> UiPrefs {
     let d = UiPrefs::default();
-    let Some(v) = crate::browser::load(PREFS_KEY).and_then(|r| serde_json::from_str::<Value>(&r).ok()) else { return d };
+    let Some(v) =
+        crate::browser::load(PREFS_KEY).and_then(|r| serde_json::from_str::<Value>(&r).ok())
+    else {
+        return d;
+    };
     let mut p = UiPrefs {
-        rows: match &v["rowsPerPage"] { Value::String(s) if s == "all" => None, Value::Number(n) => n.as_u64().map(|n| n as usize), _ => d.rows },
-        sort_column: v["sortColumn"].as_str().map(str::to_owned).unwrap_or(d.sort_column),
+        rows: match &v["rowsPerPage"] {
+            Value::String(s) if s == "all" => None,
+            Value::Number(n) => n.as_u64().map(|n| n as usize),
+            _ => d.rows,
+        },
+        sort_column: v["sortColumn"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or(d.sort_column),
         sort_reverse: v["sortReverse"].as_bool().unwrap_or(d.sort_reverse),
         confirm_delete: v["confirmDelete"].as_bool().unwrap_or(d.confirm_delete),
-        confirm_delete_files: v["confirmDeleteFiles"].as_bool().unwrap_or(d.confirm_delete_files),
-        refresh_ms: v["refreshInterval"].as_u64().filter(|r| *r > 0).map(|r| r as u32).unwrap_or(d.refresh_ms),
+        confirm_delete_files: v["confirmDeleteFiles"]
+            .as_bool()
+            .unwrap_or(d.confirm_delete_files),
+        refresh_ms: v["refreshInterval"]
+            .as_u64()
+            .filter(|r| *r > 0)
+            .map(|r| r as u32)
+            .unwrap_or(d.refresh_ms),
     };
     // A stored "added_on ascending" is the old default's bug, not a choice: newest first.
     if p.sort_column == "added_on" && v["sortReverse"].as_bool() == Some(false) {
@@ -51,7 +75,9 @@ fn load_prefs() -> UiPrefs {
 }
 
 fn save_sort(column: &str, reverse: bool) {
-    let mut v = crate::browser::load(PREFS_KEY).and_then(|r| serde_json::from_str::<Value>(&r).ok()).unwrap_or_else(|| json!({}));
+    let mut v = crate::browser::load(PREFS_KEY)
+        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+        .unwrap_or_else(|| json!({}));
     v["sortColumn"] = json!(column);
     v["sortReverse"] = json!(reverse);
     crate::browser::save(PREFS_KEY, &v.to_string());
@@ -79,7 +105,10 @@ fn sort_torrents(list: &mut [(Torrent, Value)], column: &str, reverse: bool) {
             "state" => state_priority(&a.state).cmp(&state_priority(&b.state)),
             "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
             other => match (&ra[other], &rb[other]) {
-                (Value::Number(x), Value::Number(y)) => x.as_f64().partial_cmp(&y.as_f64()).unwrap_or(std::cmp::Ordering::Equal),
+                (Value::Number(x), Value::Number(y)) => x
+                    .as_f64()
+                    .partial_cmp(&y.as_f64())
+                    .unwrap_or(std::cmp::Ordering::Equal),
                 (Value::String(x), Value::String(y)) => x.cmp(y),
                 _ => std::cmp::Ordering::Equal,
             },
@@ -90,19 +119,55 @@ fn sort_torrents(list: &mut [(Torrent, Value)], column: &str, reverse: bool) {
         if c.is_eq() {
             c = a.hash.cmp(&b.hash);
         }
-        if reverse { c.reverse() } else { c }
+        if reverse {
+            c.reverse()
+        } else {
+            c
+        }
     });
 }
 
-const DOWNLOADING: [&str; 8] = ["downloading", "forcedDL", "metaDL", "forcedMetaDL", "stalledDL", "queuedDL", "checkingDL", "allocating"];
-const SEEDING: [&str; 5] = ["uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP"];
+const DOWNLOADING: [&str; 8] = [
+    "downloading",
+    "forcedDL",
+    "metaDL",
+    "forcedMetaDL",
+    "stalledDL",
+    "queuedDL",
+    "checkingDL",
+    "allocating",
+];
+const SEEDING: [&str; 5] = [
+    "uploading",
+    "forcedUP",
+    "stalledUP",
+    "queuedUP",
+    "checkingUP",
+];
 const PAUSED: [&str; 4] = ["pausedDL", "pausedUP", "stoppedDL", "stoppedUP"];
 
 fn is_complete(state: &str) -> bool {
-    ["uploading", "forcedUP", "stalledUP", "queuedUP", "checkingUP", "pausedUP", "stoppedUP"].contains(&state)
+    [
+        "uploading",
+        "forcedUP",
+        "stalledUP",
+        "queuedUP",
+        "checkingUP",
+        "pausedUP",
+        "stoppedUP",
+    ]
+    .contains(&state)
 }
 fn is_active(state: &str) -> bool {
-    ["downloading", "forcedDL", "metaDL", "forcedMetaDL", "uploading", "forcedUP"].contains(&state)
+    [
+        "downloading",
+        "forcedDL",
+        "metaDL",
+        "forcedMetaDL",
+        "uploading",
+        "forcedUP",
+    ]
+    .contains(&state)
 }
 
 fn eta(eta: i64, state: &str) -> String {
@@ -113,19 +178,34 @@ fn eta(eta: i64, state: &str) -> String {
         return "∞".into();
     }
     let (h, m, sec) = (eta / 3600, (eta % 3600) / 60, eta % 60);
-    if h > 0 { format!("{h}h {m}m") } else if m > 0 { format!("{m}m {sec}s") } else { format!("{sec}s") }
+    if h > 0 {
+        format!("{h}h {m}m")
+    } else if m > 0 {
+        format!("{m}m {sec}s")
+    } else {
+        format!("{sec}s")
+    }
 }
 
 fn speed(b: f64) -> String {
-    if b == 0.0 { "—".into() } else { format!("{}/s", bytes(b)) }
+    if b == 0.0 {
+        "—".into()
+    } else {
+        format!("{}/s", bytes(b))
+    }
 }
 
 fn state_badge(state: &str) -> impl IntoView {
     let colour = match state {
-        "downloading" | "forcedDL" | "metaDL" | "forcedMetaDL" => "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
-        "uploading" | "forcedUP" | "stalledUP" => "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+        "downloading" | "forcedDL" | "metaDL" | "forcedMetaDL" => {
+            "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+        }
+        "uploading" | "forcedUP" | "stalledUP" => {
+            "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+        }
         "error" | "missingFiles" => "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400",
-        "checkingDL" | "checkingUP" | "checkingResumeData" | "allocating" | "moving" | "stalledDL" => "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
+        "checkingDL" | "checkingUP" | "checkingResumeData" | "allocating" | "moving"
+        | "stalledDL" => "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
         _ => "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
     };
     view! { <span class=format!("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {colour}")>{torrent_state_label(state)}</span> }
@@ -182,7 +262,8 @@ fn DownloadsPage() -> impl IntoView {
                         if let Some(changes) = data["torrents"].as_object() {
                             for (hash, partial) in changes {
                                 let entry = map.entry(hash.clone()).or_insert_with(|| json!({}));
-                                if let (Value::Object(into), Value::Object(from)) = (entry, partial) {
+                                if let (Value::Object(into), Value::Object(from)) = (entry, partial)
+                                {
                                     for (k, v) in from {
                                         into.insert(k.clone(), v.clone());
                                     }
@@ -196,8 +277,13 @@ fn DownloadsPage() -> impl IntoView {
                         }
                     });
                     if data["server_state"].is_object() {
-                        let mut state = transfer.try_get_untracked().flatten().unwrap_or_else(|| json!({}));
-                        if let (Value::Object(into), Some(from)) = (&mut state, data["server_state"].as_object()) {
+                        let mut state = transfer
+                            .try_get_untracked()
+                            .flatten()
+                            .unwrap_or_else(|| json!({}));
+                        if let (Value::Object(into), Some(from)) =
+                            (&mut state, data["server_state"].as_object())
+                        {
                             for (k, v) in from {
                                 into.insert(k.clone(), v.clone());
                             }
@@ -215,7 +301,11 @@ fn DownloadsPage() -> impl IntoView {
                 }
                 Err(e) => {
                     connected.set(false);
-                    error.set(Some(if e.status > 0 { format!("Error: HTTP {}", e.status) } else { e.to_string() }));
+                    error.set(Some(if e.status > 0 {
+                        format!("Error: HTTP {}", e.status)
+                    } else {
+                        e.to_string()
+                    }));
                     rid.set_value(0);
                 }
             }
@@ -254,14 +344,24 @@ fn DownloadsPage() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     });
-    let count = move |states: &[&str]| torrents.with(|l| l.iter().filter(|(t, _)| states.contains(&t.state.as_str())).count());
+    let count = move |states: &[&str]| {
+        torrents.with(|l| {
+            l.iter()
+                .filter(|(t, _)| states.contains(&t.state.as_str()))
+                .count()
+        })
+    };
     let visible = Memo::new(move |_| {
-        let mut list: Vec<(Torrent, Value)> = torrents.get().into_iter().filter(|(t, _)| match tab.get() {
-            "downloading" => DOWNLOADING.contains(&t.state.as_str()),
-            "seeding" => SEEDING.contains(&t.state.as_str()),
-            "paused" => PAUSED.contains(&t.state.as_str()),
-            _ => true,
-        }).collect();
+        let mut list: Vec<(Torrent, Value)> = torrents
+            .get()
+            .into_iter()
+            .filter(|(t, _)| match tab.get() {
+                "downloading" => DOWNLOADING.contains(&t.state.as_str()),
+                "seeding" => SEEDING.contains(&t.state.as_str()),
+                "paused" => PAUSED.contains(&t.state.as_str()),
+                _ => true,
+            })
+            .collect();
         let p = prefs.get();
         sort_torrents(&mut list, &p.sort_column, p.sort_reverse);
         if let Some(rows) = p.rows {
@@ -277,7 +377,13 @@ fn DownloadsPage() -> impl IntoView {
         action_error.set(None);
         busy.set(true);
         leptos::task::spawn_local(async move {
-            if api::post_form(format!("/api/qbit/{endpoint}"), vec![("hashes", hashes.join("|"))]).await.is_err() {
+            if api::post_form(
+                format!("/api/qbit/{endpoint}"),
+                vec![("hashes", hashes.join("|"))],
+            )
+            .await
+            .is_err()
+            {
                 action_error.set(Some(failure.into()));
             }
             busy.set(false);
@@ -287,7 +393,16 @@ fn DownloadsPage() -> impl IntoView {
         action_error.set(None);
         busy.set(true);
         leptos::task::spawn_local(async move {
-            if api::post_form("/api/qbit/torrents/delete", vec![("hashes", hashes.join("|")), ("deleteFiles", files.to_string())]).await.is_err() {
+            if api::post_form(
+                "/api/qbit/torrents/delete",
+                vec![
+                    ("hashes", hashes.join("|")),
+                    ("deleteFiles", files.to_string()),
+                ],
+            )
+            .await
+            .is_err()
+            {
                 action_error.set(Some(failure.into()));
             }
             busy.set(false);
@@ -317,16 +432,18 @@ fn DownloadsPage() -> impl IntoView {
             save_sort(&p.sort_column, p.sort_reverse);
         });
     };
-    let sort_header = move |label: &'static str, column: &'static str, extra: &'static str| view! {
-        <th
-            class=format!("px-3 py-2.5 {extra}")
-            aria-sort=move || { let p = prefs.get(); if p.sort_column == column { if p.sort_reverse { "descending" } else { "ascending" } } else { "none" } }
-        >
-            <button type="button" on:click=move |_| cycle_sort(column) class="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
-                {label}
-                <span class="w-2 text-[10px] leading-none">{move || { let p = prefs.get(); if p.sort_column == column { if p.sort_reverse { "▼" } else { "▲" } } else { "" } }}</span>
-            </button>
-        </th>
+    let sort_header = move |label: &'static str, column: &'static str, extra: &'static str| {
+        view! {
+            <th
+                class=format!("px-3 py-2.5 {extra}")
+                aria-sort=move || { let p = prefs.get(); if p.sort_column == column { if p.sort_reverse { "descending" } else { "ascending" } } else { "none" } }
+            >
+                <button type="button" on:click=move |_| cycle_sort(column) class="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
+                    {label}
+                    <span class="w-2 text-[10px] leading-none">{move || { let p = prefs.get(); if p.sort_column == column { if p.sort_reverse { "▼" } else { "▲" } } else { "" } }}</span>
+                </button>
+            </th>
+        }
     };
 
     view! {
@@ -604,7 +721,9 @@ fn DownloadsPage() -> impl IntoView {
 fn document_hidden() -> bool {
     #[cfg(feature = "hydrate")]
     {
-        web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden())
+        web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|d| d.hidden())
     }
     #[cfg(not(feature = "hydrate"))]
     {
@@ -615,7 +734,15 @@ fn document_hidden() -> bool {
 /// `(show pause, show resume)` for a state.
 fn actions_for(state: &str) -> (bool, bool) {
     let paused = PAUSED.contains(&state);
-    let downloading = ["downloading", "forcedDL", "metaDL", "forcedMetaDL", "stalledDL", "queuedDL"].contains(&state);
+    let downloading = [
+        "downloading",
+        "forcedDL",
+        "metaDL",
+        "forcedMetaDL",
+        "stalledDL",
+        "queuedDL",
+    ]
+    .contains(&state);
     let seeding = ["uploading", "forcedUP", "stalledUP", "queuedUP"].contains(&state);
     (downloading || seeding, paused)
 }
@@ -631,7 +758,14 @@ fn torrent_row(
     request_delete: impl Fn(String, String) + Copy + 'static,
 ) -> impl IntoView {
     let (pause, resume) = actions_for(&t.state);
-    let (h1, h2, h3, h4, h5, name) = (t.hash.clone(), t.hash.clone(), t.hash.clone(), t.hash.clone(), t.hash.clone(), t.name.clone());
+    let (h1, h2, h3, h4, h5, name) = (
+        t.hash.clone(),
+        t.hash.clone(),
+        t.hash.clone(),
+        t.hash.clone(),
+        t.hash.clone(),
+        t.name.clone(),
+    );
     view! {
         <tr class=move || format!("border-b border-gray-100 transition-colors hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/50 {} {}", if is_sel.get() { "bg-blue-50 dark:bg-blue-900/10" } else { "" }, if is_exp.get() { "border-b-0 bg-gray-50/80 dark:bg-gray-800/30" } else { "" })>
             <td class="w-8 px-3 py-2.5">
@@ -705,7 +839,11 @@ fn speed_graph(history: Vec<(f64, f64)>) -> impl IntoView {
             .enumerate()
             .map(|(i, p)| {
                 let x = (i as f64 / (WIDTH - 1.0)) * 100.0;
-                let y = if max == 0.0 { HEIGHT } else { HEIGHT - (pick(p) / max) * (HEIGHT - 4.0) };
+                let y = if max == 0.0 {
+                    HEIGHT
+                } else {
+                    HEIGHT - (pick(p) / max) * (HEIGHT - 4.0)
+                };
                 format!("{x:.1},{y:.1}")
             })
             .collect::<Vec<_>>()
@@ -728,7 +866,14 @@ fn speed_graph(history: Vec<(f64, f64)>) -> impl IntoView {
     }
 }
 
-const PRESETS: [(&str, f64); 6] = [("∞ Unlimited", 0.0), ("1 MB/s", 1_048_576.0), ("5 MB/s", 5_242_880.0), ("10 MB/s", 10_485_760.0), ("25 MB/s", 26_214_400.0), ("50 MB/s", 52_428_800.0)];
+const PRESETS: [(&str, f64); 6] = [
+    ("∞ Unlimited", 0.0),
+    ("1 MB/s", 1_048_576.0),
+    ("5 MB/s", 5_242_880.0),
+    ("10 MB/s", 10_485_760.0),
+    ("25 MB/s", 26_214_400.0),
+    ("50 MB/s", 52_428_800.0),
+];
 
 #[component]
 fn SpeedLimit() -> impl IntoView {
@@ -748,7 +893,13 @@ fn SpeedLimit() -> impl IntoView {
     let choose = move |b: f64| {
         open.set(false);
         leptos::task::spawn_local(async move {
-            if api::post_form("/api/qbit/app/setPreferences", vec![("json", json!({ "dl_rate_limit": b }).to_string())]).await.is_ok() {
+            if api::post_form(
+                "/api/qbit/app/setPreferences",
+                vec![("json", json!({ "dl_rate_limit": b }).to_string())],
+            )
+            .await
+            .is_ok()
+            {
                 limit.set(b);
             }
         });
@@ -787,16 +938,26 @@ fn AddTorrent() -> impl IntoView {
     let pending = RwSignal::new(false);
     let submit = move || {
         let u = url.get_untracked().trim().to_owned();
-        if u.is_empty() { return; }
+        if u.is_empty() {
+            return;
+        }
         error.set(None);
         pending.set(true);
         let mut form = vec![("urls", u)];
         let c = category.get_untracked().trim().to_owned();
-        if !c.is_empty() { form.push(("category", c)); }
+        if !c.is_empty() {
+            form.push(("category", c));
+        }
         leptos::task::spawn_local(async move {
             match api::post_form("/api/qbit/torrents/add", form).await {
-                Ok(_) => { url.set(String::new()); category.set(String::new()); open.set(false); }
-                Err(_) => error.set(Some("Could not add torrent. Check the link and try again.".into())),
+                Ok(_) => {
+                    url.set(String::new());
+                    category.set(String::new());
+                    open.set(false);
+                }
+                Err(_) => error.set(Some(
+                    "Could not add torrent. Check the link and try again.".into(),
+                )),
             }
             pending.set(false);
         });
@@ -830,7 +991,13 @@ fn AddTorrent() -> impl IntoView {
     }
 }
 
-const TRACKER_STATUS: [&str; 5] = ["Disabled", "Not contacted", "Working", "Updating", "Not working"];
+const TRACKER_STATUS: [&str; 5] = [
+    "Disabled",
+    "Not contacted",
+    "Working",
+    "Updating",
+    "Not working",
+];
 
 #[component]
 fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoView {
@@ -852,20 +1019,49 @@ fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoV
         match files_r {
             Ok(f) => {
                 let _ = files.try_set(f);
-                if let Ok(p) = api::get::<Value>(format!("/api/qbit/torrents/properties?hash={h}")).await { let _ = props.try_set(Some(p)); }
-                if let Ok(t) = api::get::<Vec<Value>>(format!("/api/qbit/torrents/trackers?hash={h}")).await { let _ = trackers.try_set(t); }
+                if let Ok(p) =
+                    api::get::<Value>(format!("/api/qbit/torrents/properties?hash={h}")).await
+                {
+                    let _ = props.try_set(Some(p));
+                }
+                if let Ok(t) =
+                    api::get::<Vec<Value>>(format!("/api/qbit/torrents/trackers?hash={h}")).await
+                {
+                    let _ = trackers.try_set(t);
+                }
                 let _ = error.try_set(None);
             }
-            Err(e) => { let _ = error.try_set(Some(if e.status > 0 { format!("files HTTP {}", e.status) } else { e.to_string() })); }
+            Err(e) => {
+                let _ = error.try_set(Some(if e.status > 0 {
+                    format!("files HTTP {}", e.status)
+                } else {
+                    e.to_string()
+                }));
+            }
         }
     };
     let fetch_peers = move || async move {
-        if let Ok(d) = api::get::<Value>(format!("/api/qbit/sync/torrentPeers?hash={}", hash.get_value())).await {
-            let _ = peers.try_set(d["peers"].as_object().map(|m| m.values().cloned().collect()).unwrap_or_default());
+        if let Ok(d) = api::get::<Value>(format!(
+            "/api/qbit/sync/torrentPeers?hash={}",
+            hash.get_value()
+        ))
+        .await
+        {
+            let _ = peers.try_set(
+                d["peers"]
+                    .as_object()
+                    .map(|m| m.values().cloned().collect())
+                    .unwrap_or_default(),
+            );
         }
     };
     let fetch_pieces = move || async move {
-        if let Ok(d) = api::get::<Vec<i64>>(format!("/api/qbit/torrents/pieceStates?hash={}", hash.get_value())).await {
+        if let Ok(d) = api::get::<Vec<i64>>(format!(
+            "/api/qbit/torrents/pieceStates?hash={}",
+            hash.get_value()
+        ))
+        .await
+        {
             let _ = pieces.try_set(d);
         }
     };
@@ -877,42 +1073,74 @@ fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoV
                 fetch_overview().await;
                 let _ = loading.try_set(false);
                 if !n2.is_empty() {
-                    if let Ok(d) = api::get::<Value>(format!("/api/media/match-torrent?name={}", enc(&n2))).await {
-                        if let Some(id) = d["id"].as_str() { let _ = matched.try_set(Some(id.to_owned())); }
+                    if let Ok(d) =
+                        api::get::<Value>(format!("/api/media/match-torrent?name={}", enc(&n2)))
+                            .await
+                    {
+                        if let Some(id) = d["id"].as_str() {
+                            let _ = matched.try_set(Some(id.to_owned()));
+                        }
                     }
                 }
             });
             fn every(alive: StoredValue<bool>, f: impl Fn() + Copy + 'static) {
                 crate::browser::after(2000, move || {
-                    if alive.try_get_value().unwrap_or(false) { f(); every(alive, f); }
+                    if alive.try_get_value().unwrap_or(false) {
+                        f();
+                        every(alive, f);
+                    }
                 });
             }
             every(alive, move || {
                 let t = tab.get_untracked();
                 leptos::task::spawn_local(async move {
-                    if t == "overview" || t == "files" { fetch_overview().await; }
-                    if t == "files" { fetch_pieces().await; } else if t == "peers" { fetch_peers().await; }
+                    if t == "overview" || t == "files" {
+                        fetch_overview().await;
+                    }
+                    if t == "files" {
+                        fetch_pieces().await;
+                    } else if t == "peers" {
+                        fetch_peers().await;
+                    }
                 });
             });
         }
     });
-    Effect::new(move |_| {
-        match tab.get() {
-            "peers" => leptos::task::spawn_local(fetch_peers()),
-            "files" => leptos::task::spawn_local(fetch_pieces()),
-            _ => {}
-        }
+    Effect::new(move |_| match tab.get() {
+        "peers" => leptos::task::spawn_local(fetch_peers()),
+        "files" => leptos::task::spawn_local(fetch_pieces()),
+        _ => {}
     });
     let set_priority = move |index: i64, priority: i64| {
         let h = hash.get_value();
         leptos::task::spawn_local(async move {
-            let _ = api::post_form("/api/qbit/torrents/filePrio", vec![("hash", h), ("id", index.to_string()), ("priority", priority.to_string())]).await;
-            files.update(|l| for f in l.iter_mut() { if f["index"].as_i64() == Some(index) { f["priority"] = json!(priority); } });
+            let _ = api::post_form(
+                "/api/qbit/torrents/filePrio",
+                vec![
+                    ("hash", h),
+                    ("id", index.to_string()),
+                    ("priority", priority.to_string()),
+                ],
+            )
+            .await;
+            files.update(|l| {
+                for f in l.iter_mut() {
+                    if f["index"].as_i64() == Some(index) {
+                        f["priority"] = json!(priority);
+                    }
+                }
+            });
         });
     };
     let th = "pb-1.5 pr-4 text-[10px] uppercase tracking-wide text-gray-500 font-medium";
     let th3 = "pb-1.5 pr-3 text-[10px] uppercase tracking-wide text-gray-500 font-medium";
-    let speed0 = |b: f64| if b > 0.0 { format!("{}/s", bytes(b)) } else { "0 B/s".into() };
+    let speed0 = |b: f64| {
+        if b > 0.0 {
+            format!("{}/s", bytes(b))
+        } else {
+            "0 B/s".into()
+        }
+    };
     view! {
         <tr>
             <td colspan="8" class="p-0">
@@ -1077,7 +1305,11 @@ fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoV
 /// The reference's `PieceMap`, as SVG columns: downloaded, downloading or missing, a partly
 /// downloaded column a blend of the two, and a line at each file's first piece.
 fn piece_map(states: Vec<i64>, pieces_num: i64, files: &[Value]) -> Option<impl IntoView> {
-    let total = if pieces_num > 0 { pieces_num } else { states.len() as i64 };
+    let total = if pieces_num > 0 {
+        pieces_num
+    } else {
+        states.len() as i64
+    };
     if total <= 0 {
         return None;
     }
@@ -1089,7 +1321,11 @@ fn piece_map(states: Vec<i64>, pieces_num: i64, files: &[Value]) -> Option<impl 
         let end = ((col + 1) * total / columns).max(start + 1);
         let count = end - start;
         let (mut have, mut downloading) = (0, 0);
-        for st in states.iter().skip(start as usize).take((end - start) as usize) {
+        for st in states
+            .iter()
+            .skip(start as usize)
+            .take((end - start) as usize)
+        {
             match st {
                 2 => have += 1,
                 1 => downloading += 1,
@@ -1153,17 +1389,40 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
     let submit_error = RwSignal::new(None::<String>);
     let alive = StoredValue::new(true);
     on_cleanup(move || alive.set_value(false));
-    let lines = |v: String| v.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
-    fn watch(id: String, task: RwSignal<Option<Value>>, status: RwSignal<&'static str>, err: RwSignal<Option<String>>, alive: StoredValue<bool>, delay: u32) {
+    let lines = |v: String| {
+        v.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    fn watch(
+        id: String,
+        task: RwSignal<Option<Value>>,
+        status: RwSignal<&'static str>,
+        err: RwSignal<Option<String>>,
+        alive: StoredValue<bool>,
+        delay: u32,
+    ) {
         crate::browser::after(delay, move || {
-            if !alive.try_get_value().unwrap_or(false) { return; }
+            if !alive.try_get_value().unwrap_or(false) {
+                return;
+            }
             leptos::task::spawn_local(async move {
-                match api::get::<Value>(format!("/api/qbit/torrentcreator/status?taskID={}", enc(&id))).await {
+                match api::get::<Value>(format!(
+                    "/api/qbit/torrentcreator/status?taskID={}",
+                    enc(&id)
+                ))
+                .await
+                {
                     Ok(d) => {
                         let t = if d.is_array() { d[0].clone() } else { d };
                         if t.is_null() {
                             status.set("error");
-                            err.set(Some("Task not found — it may have expired on the download client side.".into()));
+                            err.set(Some(
+                                "Task not found — it may have expired on the download client side."
+                                    .into(),
+                            ));
                             return;
                         }
                         let st = s(&t, "status");
@@ -1171,47 +1430,98 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
                         match st.as_str() {
                             "Finished" => status.set("finished"),
                             "Failed" => status.set("failed"),
-                            _ => { status.set("polling"); watch(id, task, status, err, alive, 1500); }
+                            _ => {
+                                status.set("polling");
+                                watch(id, task, status, err, alive, 1500);
+                            }
                         }
                     }
-                    Err(e) => { status.set("error"); err.set(Some(if e.status > 0 { format!("Status check failed (HTTP {})", e.status) } else { e.to_string() })); }
+                    Err(e) => {
+                        status.set("error");
+                        err.set(Some(if e.status > 0 {
+                            format!("Status check failed (HTTP {})", e.status)
+                        } else {
+                            e.to_string()
+                        }));
+                    }
                 }
             });
         });
     }
     let submit = move || {
         let path = source_path.get_untracked().trim().to_owned();
-        if path.is_empty() { validation.set(Some("Source path is required.".into())); return; }
+        if path.is_empty() {
+            validation.set(Some("Source path is required.".into()));
+            return;
+        }
         validation.set(None);
         status.set("submitting");
         submit_error.set(None);
         task.set(None);
         let mut form = vec![("sourcePath", path)];
         let tr = lines(trackers.get_untracked());
-        if !tr.is_empty() { form.push(("trackers", tr)); }
+        if !tr.is_empty() {
+            form.push(("trackers", tr));
+        }
         let us = lines(url_seeds.get_untracked());
-        if !us.is_empty() { form.push(("urlSeeds", us)); }
+        if !us.is_empty() {
+            form.push(("urlSeeds", us));
+        }
         form.push(("private", private.get_untracked().to_string()));
         let c = comment.get_untracked().trim().to_owned();
-        if !c.is_empty() { form.push(("comment", c)); }
+        if !c.is_empty() {
+            form.push(("comment", c));
+        }
         let so = source.get_untracked().trim().to_owned();
-        if !so.is_empty() { form.push(("source", so)); }
+        if !so.is_empty() {
+            form.push(("source", so));
+        }
         form.push(("startSeeding", start_seeding.get_untracked().to_string()));
-        if piece_size.get_untracked() > 0 { form.push(("pieceSize", piece_size.get_untracked().to_string())); }
+        if piece_size.get_untracked() > 0 {
+            form.push(("pieceSize", piece_size.get_untracked().to_string()));
+        }
         leptos::task::spawn_local(async move {
             match api::post_form("/api/qbit/torrentcreator/addTask", form).await {
-                Ok(text) => match serde_json::from_str::<Value>(&text).ok().and_then(|d| d["taskID"].as_str().map(str::to_owned)) {
+                Ok(text) => match serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|d| d["taskID"].as_str().map(str::to_owned))
+                {
                     Some(id) => watch(id, task, status, submit_error, alive, 0),
-                    None => { status.set("error"); submit_error.set(Some("The download client did not return a task ID.".into())); }
+                    None => {
+                        status.set("error");
+                        submit_error
+                            .set(Some("The download client did not return a task ID.".into()));
+                    }
                 },
-                Err(e) => { status.set("error"); submit_error.set(Some(if e.message.is_empty() { format!("Create failed (HTTP {})", e.status) } else { e.message })); }
+                Err(e) => {
+                    status.set("error");
+                    submit_error.set(Some(if e.message.is_empty() {
+                        format!("Create failed (HTTP {})", e.status)
+                    } else {
+                        e.message
+                    }));
+                }
             }
         });
     };
-    let sizes: Vec<(String, i64)> = std::iter::once(("Auto".to_owned(), 0)).chain([16384i64, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216].into_iter().map(|b| (bytes(b as f64), b))).collect();
-    let progress_view = move || task.get().is_some() || status.get() == "submitting" || status.get() == "polling";
+    let sizes: Vec<(String, i64)> = std::iter::once(("Auto".to_owned(), 0))
+        .chain(
+            [
+                16384i64, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608,
+                16777216,
+            ]
+            .into_iter()
+            .map(|b| (bytes(b as f64), b)),
+        )
+        .collect();
+    let progress_view =
+        move || task.get().is_some() || status.get() == "submitting" || status.get() == "polling";
     let pill = |text: String, tone: &str| {
-        let c = match tone { "green" => "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400", "red" => "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400", _ => "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400" };
+        let c = match tone {
+            "green" => "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+            "red" => "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400",
+            _ => "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400",
+        };
         view! { <span class=format!("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {c}")>{text}</span> }
     };
     let checkbox = "h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500";

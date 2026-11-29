@@ -111,18 +111,26 @@ impl Playback {
     /// "Series · S01 E02 · Episode" for an episode, the title otherwise.
     pub fn display_title(&self) -> String {
         match &self.series_title {
-            Some(series) => [Some(series.as_str()), self.season_episode.as_deref(), Some(self.item_title.as_str())]
-                .into_iter()
-                .flatten()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · "),
+            Some(series) => [
+                Some(series.as_str()),
+                self.season_episode.as_deref(),
+                Some(self.item_title.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
             None => self.item_title.clone(),
         }
     }
 
     fn server_default_audio_rel(&self) -> i64 {
-        self.audio_streams.iter().find(|a| a.index == self.default_audio_index).map(|a| a.rel_index).unwrap_or(0)
+        self.audio_streams
+            .iter()
+            .find(|a| a.index == self.default_audio_index)
+            .map(|a| a.rel_index)
+            .unwrap_or(0)
     }
 }
 
@@ -151,16 +159,28 @@ pub struct Track {
 
 /// `mm:ss`, or `h:mm:ss` from an hour.
 pub fn fmt_time(seconds: f64) -> String {
-    let total = if seconds.is_finite() && seconds > 0.0 { seconds.floor() as i64 } else { 0 };
+    let total = if seconds.is_finite() && seconds > 0.0 {
+        seconds.floor() as i64
+    } else {
+        0
+    };
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
 }
 
 /// The resume prompt's "You were at": `hh:mm:ss`, without a leading `00:` hour.
 fn resume_label(seconds: f64) -> String {
     let total = seconds.max(0.0).floor() as i64;
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    if h == 0 { format!("{m:02}:{s:02}") } else { format!("{h:02}:{m:02}:{s:02}") }
+    if h == 0 {
+        format!("{m:02}:{s:02}")
+    } else {
+        format!("{h:02}:{m:02}:{s:02}")
+    }
 }
 
 /// The nearest named ratio within 0.15, else `auto`.
@@ -170,14 +190,25 @@ pub fn detect_aspect(w: i64, h: i64) -> &'static str {
     }
     let ar = w as f64 / h as f64;
     let (mut best, mut diff) = ("auto", f64::INFINITY);
-    for (ratio, mode) in [(16.0 / 9.0, "16:9"), (4.0 / 3.0, "4:3"), (21.0 / 9.0, "21:9"), (2.35, "2.35:1"), (1.0, "1:1"), (9.0 / 16.0, "9:16")] {
+    for (ratio, mode) in [
+        (16.0 / 9.0, "16:9"),
+        (4.0 / 3.0, "4:3"),
+        (21.0 / 9.0, "21:9"),
+        (2.35, "2.35:1"),
+        (1.0, "1:1"),
+        (9.0 / 16.0, "9:16"),
+    ] {
         let d = (ar - ratio).abs();
         if d < diff {
             diff = d;
             best = mode;
         }
     }
-    if diff <= 0.15 { best } else { "auto" }
+    if diff <= 0.15 {
+        best
+    } else {
+        "auto"
+    }
 }
 
 #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
@@ -185,17 +216,27 @@ fn with_hw_accel(url: &str, hw: &str) -> String {
     if hw != "software" || !url.contains("/api/media/hls/") {
         return url.to_owned();
     }
-    format!("{url}{}hw=software", if url.contains('?') { '&' } else { '?' })
+    format!(
+        "{url}{}hw=software",
+        if url.contains('?') { '&' } else { '?' }
+    )
 }
 
 /// The `h<N>` height cap in an HLS URL (`…/a0h720/master.m3u8` → `h720`), kept when the audio
 /// track changes.
 fn height_cap(url: &str) -> String {
-    let Some(end) = url.find("/master.m3u8") else { return String::new() };
+    let Some(end) = url.find("/master.m3u8") else {
+        return String::new();
+    };
     let seg = &url[..end];
     let seg = &seg[seg.rfind('/').map(|i| i + 1).unwrap_or(0)..];
-    match seg.strip_prefix('a').and_then(|rest| rest.find('h').map(|i| &rest[i..])) {
-        Some(cap) if cap.len() > 1 && cap[1..].bytes().all(|b| b.is_ascii_digit()) => cap.to_owned(),
+    match seg
+        .strip_prefix('a')
+        .and_then(|rest| rest.find('h').map(|i| &rest[i..]))
+    {
+        Some(cap) if cap.len() > 1 && cap[1..].bytes().all(|b| b.is_ascii_digit()) => {
+            cap.to_owned()
+        }
         _ => String::new(),
     }
 }
@@ -203,15 +244,46 @@ fn height_cap(url: &str) -> String {
 // Language matching: the same table and rules as um-media's `codecs` (the web crate shares no
 // crate with it), plus the reference player's preference for a default-flagged full track.
 const ISO_639_TO_1: [(&str, &str); 31] = [
-    ("eng", "en"), ("en", "en"), ("jpn", "ja"), ("jpn_jp", "ja"), ("ja", "ja"), ("fre", "fr"), ("fra", "fr"), ("fr", "fr"),
-    ("spa", "es"), ("es", "es"), ("ger", "de"), ("deu", "de"), ("de", "de"), ("chi", "zh"), ("zho", "zh"), ("zh", "zh"),
-    ("por", "pt"), ("pt", "pt"), ("ita", "it"), ("it", "it"), ("rus", "ru"), ("ru", "ru"), ("kor", "ko"), ("ko", "ko"),
-    ("ara", "ar"), ("ar", "ar"), ("hin", "hi"), ("hi", "hi"), ("dut", "nl"), ("nld", "nl"), ("nl", "nl"),
+    ("eng", "en"),
+    ("en", "en"),
+    ("jpn", "ja"),
+    ("jpn_jp", "ja"),
+    ("ja", "ja"),
+    ("fre", "fr"),
+    ("fra", "fr"),
+    ("fr", "fr"),
+    ("spa", "es"),
+    ("es", "es"),
+    ("ger", "de"),
+    ("deu", "de"),
+    ("de", "de"),
+    ("chi", "zh"),
+    ("zho", "zh"),
+    ("zh", "zh"),
+    ("por", "pt"),
+    ("pt", "pt"),
+    ("ita", "it"),
+    ("it", "it"),
+    ("rus", "ru"),
+    ("ru", "ru"),
+    ("kor", "ko"),
+    ("ko", "ko"),
+    ("ara", "ar"),
+    ("ar", "ar"),
+    ("hin", "hi"),
+    ("hi", "hi"),
+    ("dut", "nl"),
+    ("nld", "nl"),
+    ("nl", "nl"),
 ];
 
 fn normalize_lang(lang: &str) -> String {
     let k = lang.trim().to_ascii_lowercase();
-    ISO_639_TO_1.iter().find(|(from, _)| *from == k).map(|(_, to)| (*to).to_owned()).unwrap_or_else(|| k.chars().take(2).collect())
+    ISO_639_TO_1
+        .iter()
+        .find(|(from, _)| *from == k)
+        .map(|(_, to)| (*to).to_owned())
+        .unwrap_or_else(|| k.chars().take(2).collect())
 }
 
 fn language_matches(stream: &str, pref: &str) -> bool {
@@ -222,7 +294,11 @@ fn preferred_audio_rel(streams: &[AudioStream], pref: &str, fallback: i64) -> i6
     if pref.is_empty() {
         return fallback;
     }
-    streams.iter().find(|a| language_matches(&a.language, pref)).map(|a| a.rel_index).unwrap_or(fallback)
+    streams
+        .iter()
+        .find(|a| language_matches(&a.language, pref))
+        .map(|a| a.rel_index)
+        .unwrap_or(fallback)
 }
 
 /// `(language, title, forced, extractable, is_default)` per track, in menu order.
@@ -230,8 +306,12 @@ fn preferred_sub_index(tracks: &[(String, String, bool, bool, bool)], pref: &str
     if pref.is_empty() {
         return -1;
     }
-    let matches: Vec<usize> = (0..tracks.len()).filter(|&i| tracks[i].3 && language_matches(&tracks[i].0, pref)).collect();
-    let Some(&first) = matches.first() else { return -1 };
+    let matches: Vec<usize> = (0..tracks.len())
+        .filter(|&i| tracks[i].3 && language_matches(&tracks[i].0, pref))
+        .collect();
+    let Some(&first) = matches.first() else {
+        return -1;
+    };
     let full: Vec<usize> = matches
         .iter()
         .copied()
@@ -240,7 +320,11 @@ fn preferred_sub_index(tracks: &[(String, String, bool, bool, bool)], pref: &str
             !tracks[i].2 && !t.contains("sign") && !t.contains("song") && !t.contains("forced")
         })
         .collect();
-    full.iter().copied().find(|&i| tracks[i].4).or_else(|| full.first().copied()).unwrap_or(first) as i64
+    full.iter()
+        .copied()
+        .find(|&i| tracks[i].4)
+        .or_else(|| full.first().copied())
+        .unwrap_or(first) as i64
 }
 
 // ---------------------------------------------------------------------------
@@ -375,7 +459,11 @@ impl V {
             let Some(list) = v.text_tracks() else { return };
             for n in 0..list.length() {
                 if let Some(t) = list.get(n) {
-                    t.set_mode(if n as i64 == i { web_sys::TextTrackMode::Showing } else { web_sys::TextTrackMode::Hidden });
+                    t.set_mode(if n as i64 == i {
+                        web_sys::TextTrackMode::Showing
+                    } else {
+                        web_sys::TextTrackMode::Hidden
+                    });
                 }
             }
         }
@@ -401,7 +489,9 @@ pub(crate) mod js {
     use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
     pub fn get(obj: &JsValue, key: &str) -> Option<JsValue> {
-        Reflect::get(obj, &key.into()).ok().filter(|v| !v.is_undefined() && !v.is_null())
+        Reflect::get(obj, &key.into())
+            .ok()
+            .filter(|v| !v.is_undefined() && !v.is_null())
     }
 
     pub fn call(obj: &JsValue, name: &str, args: &[JsValue]) -> Option<JsValue> {
@@ -419,7 +509,9 @@ pub(crate) mod js {
     }
 
     pub fn window() -> JsValue {
-        web_sys::window().map(JsValue::from).unwrap_or(JsValue::UNDEFINED)
+        web_sys::window()
+            .map(JsValue::from)
+            .unwrap_or(JsValue::UNDEFINED)
     }
     pub fn document() -> JsValue {
         get(&window(), "document").unwrap_or(JsValue::UNDEFINED)
@@ -473,7 +565,9 @@ mod hls {
     }
 
     pub fn supported(ctor: &Function) -> bool {
-        call(ctor, "isSupported", &[]).and_then(|v| v.as_bool()).unwrap_or(false)
+        call(ctor, "isSupported", &[])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     }
 
     pub fn destroy() {
@@ -517,7 +611,9 @@ mod hls {
         ] {
             let _ = Reflect::set(&cfg, &k.into(), &v);
         }
-        let Ok(hls) = Reflect::construct(ctor, &js_sys::Array::of1(&cfg)) else { return };
+        let Ok(hls) = Reflect::construct(ctor, &js_sys::Array::of1(&cfg)) else {
+            return;
+        };
         let parsed: Cb = Closure::new(move |_e, _d| on_parsed());
         let error: Cb = Closure::new(move |_e, d: JsValue| {
             let text = |k: &str| get(&d, k).and_then(|v| v.as_string()).unwrap_or_default();
@@ -525,10 +621,17 @@ mod hls {
                 fatal: get(&d, "fatal").and_then(|v| v.as_bool()).unwrap_or(false),
                 details: text("details"),
                 kind: text("type"),
-                code: get(&d, "response").and_then(|r| get(&r, "code")).and_then(|c| c.as_f64()).map(|c| c as i64),
+                code: get(&d, "response")
+                    .and_then(|r| get(&r, "code"))
+                    .and_then(|c| c.as_f64())
+                    .map(|c| c as i64),
             });
         });
-        call(&hls, "on", &["hlsManifestParsed".into(), parsed.as_ref().clone()]);
+        call(
+            &hls,
+            "on",
+            &["hlsManifestParsed".into(), parsed.as_ref().clone()],
+        );
         call(&hls, "on", &["hlsError".into(), error.as_ref().clone()]);
         call(&hls, "loadSource", &[url.into()]);
         call(&hls, "attachMedia", &[JsValue::from(video.clone())]);
@@ -541,7 +644,8 @@ fn is_fullscreen() -> bool {
     #[cfg(feature = "hydrate")]
     {
         let doc = js::document();
-        js::get(&doc, "fullscreenElement").is_some() || js::get(&doc, "webkitFullscreenElement").is_some()
+        js::get(&doc, "fullscreenElement").is_some()
+            || js::get(&doc, "webkitFullscreenElement").is_some()
     }
     #[cfg(not(feature = "hydrate"))]
     false
@@ -553,7 +657,9 @@ fn toggle_fullscreen(container: NodeRef<leptos::html::Div>, video: V) {
     {
         let orientation = js::get(&js::window(), "screen").and_then(|s| js::get(&s, "orientation"));
         if !is_fullscreen() {
-            let Some(el) = container.get_untracked() else { return };
+            let Some(el) = container.get_untracked() else {
+                return;
+            };
             let el: wasm_bindgen::JsValue = el.into();
             let entered = js::call(&el, "requestFullscreen", &[]);
             match entered {
@@ -600,8 +706,14 @@ fn screen_height() -> f64 {
     #[cfg(feature = "hydrate")]
     {
         let w = js::window();
-        let h = js::get(&w, "screen").and_then(|s| js::get(&s, "height")).and_then(|h| h.as_f64()).unwrap_or(0.0);
-        let dpr = js::get(&w, "devicePixelRatio").and_then(|d| d.as_f64()).filter(|d| *d > 0.0).unwrap_or(1.0);
+        let h = js::get(&w, "screen")
+            .and_then(|s| js::get(&s, "height"))
+            .and_then(|h| h.as_f64())
+            .unwrap_or(0.0);
+        let dpr = js::get(&w, "devicePixelRatio")
+            .and_then(|d| d.as_f64())
+            .filter(|d| *d > 0.0)
+            .unwrap_or(1.0);
         h * dpr
     }
     #[cfg(not(feature = "hydrate"))]
@@ -642,15 +754,25 @@ fn PlayerPage(party: bool) -> impl IntoView {
         data.set(None);
         missing.set(false);
         leptos::task::spawn_local(async move {
-            match api::get::<Playback>(&format!("/api/media/items/{}/playback", crate::ui::enc(&id))).await {
+            match api::get::<Playback>(&format!(
+                "/api/media/items/{}/playback",
+                crate::ui::enc(&id)
+            ))
+            .await
+            {
                 Ok(d) => {
                     let _ = data.try_set(Some(d));
                 }
                 Err(_) => {
                     // /play/{series} goes to the series page, as the reference's did.
                     if party {
-                        if let Ok(item) = api::get::<Value>(&format!("/api/media/items/{}", crate::ui::enc(&id))).await {
-                            if item["type"].as_str() == Some("series") || item["item"]["type"].as_str() == Some("series") {
+                        if let Ok(item) =
+                            api::get::<Value>(&format!("/api/media/items/{}", crate::ui::enc(&id)))
+                                .await
+                        {
+                            if item["type"].as_str() == Some("series")
+                                || item["item"]["type"].as_str() == Some("series")
+                            {
                                 let _ = goto.try_set(Some(format!("/browse/{id}")));
                                 return;
                             }
@@ -661,7 +783,13 @@ fn PlayerPage(party: bool) -> impl IntoView {
             }
         });
     });
-    let title = move || data.with(|d| d.as_ref().map(|d| format!("{} — minime", d.display_title())).unwrap_or_else(|| "Watch — minime".into()));
+    let title = move || {
+        data.with(|d| {
+            d.as_ref()
+                .map(|d| format!("{} — minime", d.display_title()))
+                .unwrap_or_else(|| "Watch — minime".into())
+        })
+    };
     view! {
         <Title text=title />
         <div class="fixed inset-0 bg-black">
@@ -713,7 +841,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         let navigate = use_navigate();
         Effect::new(move |_| {
             if let Some((url, replace)) = goto_to.get() {
-                navigate(&url, leptos_router::NavigateOptions { replace, ..Default::default() });
+                navigate(
+                    &url,
+                    leptos_router::NavigateOptions {
+                        replace,
+                        ..Default::default()
+                    },
+                );
             }
         });
     }
@@ -731,7 +865,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         item_id.clone(),
         Callback::new(move |(media, code): (String, String)| {
             if !media.is_empty() {
-                let suffix = if code.is_empty() { String::new() } else { format!("?party={code}") };
+                let suffix = if code.is_empty() {
+                    String::new()
+                } else {
+                    format!("?party={code}")
+                };
                 goto.set(Some(format!("/play/{media}{suffix}")));
             }
         }),
@@ -755,10 +893,17 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
             if done.is_some() {
                 return;
             }
-            let Some(code) = join_code.clone() else { return };
+            let Some(code) = join_code.clone() else {
+                return;
+            };
             let this_item = this_item.clone();
             leptos::task::spawn_local(async move {
-                let joined = match api::post::<Value>("/api/party/join", json!({ "joinCode": code })).await {
+                let joined = match api::post::<Value>(
+                    "/api/party/join",
+                    json!({ "joinCode": code }),
+                )
+                .await
+                {
                     Ok(j) => j,
                     Err(e) => {
                         leptos::logging::warn!("[VideoPlayer] party auto-join failed {e}");
@@ -768,7 +913,8 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 let media = joined["mediaId"].as_str().unwrap_or_default().to_owned();
                 let joined_code = joined["joinCode"].as_str().unwrap_or_default().to_owned();
                 if media != this_item {
-                    let _ = goto_to.try_set(Some((format!("/play/{media}?party={joined_code}"), true)));
+                    let _ =
+                        goto_to.try_set(Some((format!("/play/{media}?party={joined_code}"), true)));
                     return;
                 }
                 let pid = joined["partyId"].as_str().unwrap_or_default().to_owned();
@@ -777,11 +923,14 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 for attempt in 0..3u32 {
                     match api::get::<Value>(&format!("/api/party/{}", crate::ui::enc(&pid))).await {
                         Ok(info) => {
-                            let _ = party_host.try_set(info["hostUserId"].as_str().map(str::to_owned));
+                            let _ =
+                                party_host.try_set(info["hostUserId"].as_str().map(str::to_owned));
                             break;
                         }
                         Err(_) if attempt < 2 => crate::browser::sleep(500 * (attempt + 1)).await,
-                        Err(e) => leptos::logging::warn!("[VideoPlayer] getPartyInfo failed after retries {e}"),
+                        Err(e) => leptos::logging::warn!(
+                            "[VideoPlayer] getPartyInfo failed after retries {e}"
+                        ),
                     }
                 }
             });
@@ -792,7 +941,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         teardown_party();
         if let Some(id) = id {
             leptos::task::spawn_local(async move {
-                let _ = api::post::<Value>(&format!("/api/party/{}/leave", crate::ui::enc(&id)), json!({})).await;
+                let _ = api::post::<Value>(
+                    &format!("/api/party/{}/leave", crate::ui::enc(&id)),
+                    json!({}),
+                )
+                .await;
             });
         }
     };
@@ -801,7 +954,12 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         teardown_party();
         if let Some(id) = id {
             leptos::task::spawn_local(async move {
-                let _ = api::write::<Value>(api::Method::Delete, format!("/api/party/{}", crate::ui::enc(&id)), None).await;
+                let _ = api::write::<Value>(
+                    api::Method::Delete,
+                    format!("/api/party/{}", crate::ui::enc(&id)),
+                    None,
+                )
+                .await;
             });
         }
     };
@@ -856,7 +1014,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     // The last position and length the element reported. Leaving the page reports where the viewer
     // stopped after the element is already gone, so it reads these instead.
     let last_pos = StoredValue::new((0.0f64, 0.0f64));
-    let now = move || if v.present() { (v.time(), v.duration()) } else { last_pos.try_get_value().unwrap_or_default() };
+    let now = move || {
+        if v.present() {
+            (v.time(), v.duration())
+        } else {
+            last_pos.try_get_value().unwrap_or_default()
+        }
+    };
     let ticks = move || (now().0 * 10_000_000.0).round() as i64;
     let post_progress = move |body: Value| {
         leptos::task::spawn_local(async move {
@@ -868,7 +1032,9 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     let report_start = move || {
         let t = ticks();
         last_ticks.set_value(t);
-        post_progress(json!({ "mediaId": id_progress.get_value(), "positionTicks": t, "played": false }));
+        post_progress(
+            json!({ "mediaId": id_progress.get_value(), "positionTicks": t, "played": false }),
+        );
     };
     let report_progress = move |paused: bool| {
         let t = ticks();
@@ -943,7 +1109,8 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                         }
                         loading.set(false);
                         let mode = prefs.playback.get_untracked().resume_mode;
-                        if resume_seconds > 30.0 && !resume_applied.get_value() && mode == "resume" {
+                        if resume_seconds > 30.0 && !resume_applied.get_value() && mode == "resume"
+                        {
                             resume_applied.set_value(true);
                             v.set_time(resume_seconds);
                         }
@@ -967,7 +1134,9 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                             if e.details == "fragLoadError" {
                                 if e.code == Some(503) {
                                     // The transcoder is behind: step back inside what is buffered and keep going.
-                                    v.set_time(v.buffered_end().map(|b| (b - 1.0).max(0.0)).unwrap_or(0.0));
+                                    v.set_time(
+                                        v.buffered_end().map(|b| (b - 1.0).max(0.0)).unwrap_or(0.0),
+                                    );
                                     hls::with(|h| {
                                         js::call(h, "startLoad", &[]);
                                     });
@@ -976,7 +1145,14 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                                 }
                                 format!("Network error loading segment: {}", e.details)
                             } else {
-                                format!("Network error: {}", if e.details.is_empty() { "connection failed" } else { &e.details })
+                                format!(
+                                    "Network error: {}",
+                                    if e.details.is_empty() {
+                                        "connection failed"
+                                    } else {
+                                        &e.details
+                                    }
+                                )
                             }
                         } else if e.kind == "mediaError" {
                             hls::with(|h| {
@@ -984,7 +1160,14 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                             });
                             return;
                         } else {
-                            format!("Playback error: {}", if e.details.is_empty() { "unknown error" } else { &e.details })
+                            format!(
+                                "Playback error: {}",
+                                if e.details.is_empty() {
+                                    "unknown error"
+                                } else {
+                                    &e.details
+                                }
+                            )
                         };
                         error.set(Some(msg));
                     };
@@ -1023,11 +1206,18 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
             let screen_h = screen_height();
             let mut selected = None;
             if screen_h > 0.0 && screen_h < native_h as f64 * 0.75 {
-                selected = qualities.iter().find(|q| !q.is_direct && (q.max_height as f64) <= screen_h).cloned();
+                selected = qualities
+                    .iter()
+                    .find(|q| !q.is_direct && (q.max_height as f64) <= screen_h)
+                    .cloned();
             }
             let ceiling = prefs.playback.get_untracked().quality;
             if selected.is_none() && ceiling != 0 {
-                selected = qualities.iter().find(|q| !q.is_direct && q.bitrate <= ceiling).or_else(|| qualities.iter().find(|q| !q.is_direct)).cloned();
+                selected = qualities
+                    .iter()
+                    .find(|q| !q.is_direct && q.bitrate <= ceiling)
+                    .or_else(|| qualities.iter().find(|q| !q.is_direct))
+                    .cloned();
             }
             if let Some(q) = selected {
                 active_hls.set(q.is_hls);
@@ -1057,7 +1247,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 active_url.set(d.stream_url.clone());
             });
         } else {
-            let cap = quality.with_untracked(|q| q.as_ref().map(|q| height_cap(&q.stream_url)).unwrap_or_default());
+            let cap = quality.with_untracked(|q| {
+                q.as_ref()
+                    .map(|q| height_cap(&q.stream_url))
+                    .unwrap_or_default()
+            });
             let id = d.with_value(|d| d.item_id.clone());
             active_hls.set(true);
             active_url.set(format!("/api/media/hls/{id}/a{rel}{cap}/master.m3u8"));
@@ -1072,7 +1266,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         .iter()
         .map(|s| Track {
             src: format!("/api/media/subtitles/embedded/{}/{}", data.item_id, s.index),
-            label: if !s.title.is_empty() { s.title.clone() } else if !s.language.is_empty() { s.language.clone() } else { "Track".into() },
+            label: if !s.title.is_empty() {
+                s.title.clone()
+            } else if !s.language.is_empty() {
+                s.language.clone()
+            } else {
+                "Track".into()
+            },
             lang: s.language.clone(),
             extractable: s.extractable,
             downloaded: false,
@@ -1082,7 +1282,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         .downloaded_subtitles
         .iter()
         .flatten()
-        .map(|s| Track { src: format!("/api/media/subtitles/{}/{}", data.item_id, s.index), label: s.label.clone(), lang: s.language.clone(), extractable: true, downloaded: true })
+        .map(|s| Track {
+            src: format!("/api/media/subtitles/{}/{}", data.item_id, s.index),
+            label: s.label.clone(),
+            lang: s.language.clone(),
+            extractable: true,
+            downloaded: true,
+        })
         .collect();
     let n_embedded = embedded.len() as i64;
     let n_downloaded = downloaded.len() as i64;
@@ -1090,7 +1296,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     let tracks = Memo::new(move |_| {
         let mut all = base_tracks.get_value();
         extra.with(|x| {
-            all.extend(x.iter().map(|(want, label, lang)| Track { src: format!("/api/media/subtitles/want/{want}"), label: label.clone(), lang: lang.clone(), extractable: true, downloaded: true }));
+            all.extend(x.iter().map(|(want, label, lang)| Track {
+                src: format!("/api/media/subtitles/want/{want}"),
+                label: label.clone(),
+                lang: lang.clone(),
+                extractable: true,
+                downloaded: true,
+            }));
         });
         all
     });
@@ -1101,18 +1313,36 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
             return;
         }
         let p = prefs.playback.get_untracked();
-        let preferred = d.with_value(|d| preferred_audio_rel(&d.audio_streams, &p.audio_lang, server_audio_rel));
+        let preferred = d
+            .with_value(|d| preferred_audio_rel(&d.audio_streams, &p.audio_lang, server_audio_rel));
         if preferred != server_audio_rel {
             change_audio(preferred);
         }
         let info: Vec<(String, String, bool, bool, bool)> = d.with_value(|d| {
             d.subtitle_streams
                 .iter()
-                .map(|s| (s.language.clone(), s.title.clone(), s.forced, s.extractable, s.is_default))
-                .chain(d.downloaded_subtitles.iter().flatten().map(|s| (s.language.clone(), s.label.clone(), s.forced, true, false)))
+                .map(|s| {
+                    (
+                        s.language.clone(),
+                        s.title.clone(),
+                        s.forced,
+                        s.extractable,
+                        s.is_default,
+                    )
+                })
+                .chain(
+                    d.downloaded_subtitles
+                        .iter()
+                        .flatten()
+                        .map(|s| (s.language.clone(), s.label.clone(), s.forced, true, false)),
+                )
                 .collect()
         });
-        let lang = if !p.subtitle_lang.is_empty() { p.subtitle_lang.clone() } else { d.with_value(|d| d.default_subtitle_lang.clone().unwrap_or_default()) };
+        let lang = if !p.subtitle_lang.is_empty() {
+            p.subtitle_lang.clone()
+        } else {
+            d.with_value(|d| d.default_subtitle_lang.clone().unwrap_or_default())
+        };
         active_sub.set(preferred_sub_index(&info, &lang));
     });
     Effect::new(move |_| {
@@ -1130,7 +1360,10 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     let ticks_of = |t: f64| (t * 10_000_000.0).round() as i64;
     let toggle_play = move || {
         if party.active() {
-            party.send_intent(if v.paused() { "play" } else { "pause" }, ticks_of(v.time()));
+            party.send_intent(
+                if v.paused() { "play" } else { "pause" },
+                ticks_of(v.time()),
+            );
             return;
         }
         if v.paused() {
@@ -1177,7 +1410,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     {
         let handle = window_event_listener(leptos::ev::keydown, move |e| {
             use wasm_bindgen::JsCast;
-            let tag = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).map(|el| el.tag_name()).unwrap_or_default();
+            let tag = e
+                .target()
+                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                .map(|el| el.tag_name())
+                .unwrap_or_default();
             if matches!(tag.as_str(), "INPUT" | "TEXTAREA" | "SELECT") {
                 return;
             }
@@ -1259,7 +1496,8 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 "s" | "S" => {
                     let count = tracks.with_untracked(|t| t.len() as i64);
                     if count > 0 {
-                        active_sub.update(|cur| *cur = if *cur >= count - 1 { -1 } else { *cur + 1 });
+                        active_sub
+                            .update(|cur| *cur = if *cur >= count - 1 { -1 } else { *cur + 1 });
                     }
                     true
                 }
@@ -1345,7 +1583,9 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 if !is_alive() || progress_gen.try_get_value() != gen {
                     return;
                 }
-                if !v.paused() && !(party.active() && party.applying.try_get_value().unwrap_or(false)) {
+                if !v.paused()
+                    && !(party.active() && party.applying.try_get_value().unwrap_or(false))
+                {
                     report_progress(false);
                 }
             }
@@ -1369,7 +1609,14 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         }
         let Some(sid) = series_id.clone() else { return };
         leptos::task::spawn_local(async move {
-            let Ok(Some(ep)) = api::get::<Option<NextEpisode>>(&format!("/api/media/series/{}/next-episode", crate::ui::enc(&sid))).await else { return };
+            let Ok(Some(ep)) = api::get::<Option<NextEpisode>>(&format!(
+                "/api/media/series/{}/next-episode",
+                crate::ui::enc(&sid)
+            ))
+            .await
+            else {
+                return;
+            };
             if !is_alive() {
                 return;
             }
@@ -1397,12 +1644,30 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
 
     let cue_style = move || {
         let p = prefs.playback.get();
-        let size = match p.subtitle_size.as_str() { "small" => "0.85em", "large" => "1.35em", _ => "1.05em" };
-        let bg = match p.subtitle_bg.as_str() { "none" => "rgba(0,0,0,0)", "opaque" => "rgba(0,0,0,0.85)", _ => "rgba(0,0,0,0.5)" };
-        let colour = if p.subtitle_color == "yellow" { "#ffe566" } else { "#ffffff" };
+        let size = match p.subtitle_size.as_str() {
+            "small" => "0.85em",
+            "large" => "1.35em",
+            _ => "1.05em",
+        };
+        let bg = match p.subtitle_bg.as_str() {
+            "none" => "rgba(0,0,0,0)",
+            "opaque" => "rgba(0,0,0,0.85)",
+            _ => "rgba(0,0,0,0.5)",
+        };
+        let colour = if p.subtitle_color == "yellow" {
+            "#ffe566"
+        } else {
+            "#ffffff"
+        };
         format!("::cue {{ font-size: {size}; color: {colour}; background-color: {bg}; }}")
     };
-    let video_class = move || if aspect.get() == "auto" { "w-full h-full object-contain" } else { "object-cover" };
+    let video_class = move || {
+        if aspect.get() == "auto" {
+            "w-full h-full object-contain"
+        } else {
+            "object-cover"
+        }
+    };
     let video_style = move || {
         let mut s = String::new();
         let f = filter.get();
@@ -1416,7 +1681,10 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         s.push_str(&format!("object-position: {};", alignment.get()));
         let a = aspect.get();
         if a != "auto" {
-            s.push_str(&format!("aspect-ratio: {}; object-fit: cover; width: 100%; height: 100%;", a.replace(':', "/")));
+            s.push_str(&format!(
+                "aspect-ratio: {}; object-fit: cover; width: 100%; height: 100%;",
+                a.replace(':', "/")
+            ));
         }
         s
     };
@@ -1426,7 +1694,14 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         } else {
             "absolute bottom-0 left-0 right-0 px-2 sm:px-4 pb-4 pt-12 bg-gradient-to-t from-black/80 to-transparent z-20 transition-opacity duration-300"
         };
-        format!("{base} {}", if controls.get() { "opacity-100" } else { "opacity-0 pointer-events-none" })
+        format!(
+            "{base} {}",
+            if controls.get() {
+                "opacity-100"
+            } else {
+                "opacity-0 pointer-events-none"
+            }
+        )
     };
     let display_title = data.display_title();
     let has_many_audio = data.audio_streams.len() > 1;
@@ -1440,7 +1715,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     let tools_title = StoredValue::new(data.item_title.clone());
     let tools_chapters = StoredValue::new(data.chapters.clone());
     let check = |on: bool| on.then(|| icons::check("h-3.5 w-3.5 text-white shrink-0"));
-    let menu_text = |on: bool| if on { "text-white font-medium" } else { "text-zinc-300 ml-5" };
+    let menu_text = |on: bool| {
+        if on {
+            "text-white font-medium"
+        } else {
+            "text-zinc-300 ml-5"
+        }
+    };
 
     view! {
         <div node_ref=container class="fixed inset-0 bg-black" on:mousemove=move |_| show_controls() on:touchstart=move |_| show_controls()>
@@ -1822,7 +2103,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
 }
 
 #[component]
-fn QualityMenu(qualities: Vec<Quality>, current: RwSignal<Option<Quality>>, on_change: Callback<Quality>) -> impl IntoView {
+fn QualityMenu(
+    qualities: Vec<Quality>,
+    current: RwSignal<Option<Quality>>,
+    on_change: Callback<Quality>,
+) -> impl IntoView {
     let open = RwSignal::new(false);
     let root = NodeRef::<leptos::html::Div>::new();
     #[cfg(feature = "hydrate")]
@@ -1841,8 +2126,15 @@ fn QualityMenu(qualities: Vec<Quality>, current: RwSignal<Option<Quality>>, on_c
         });
         on_cleanup(move || handle.remove());
     }
-    let first = qualities.first().map(|q| q.label.clone()).unwrap_or_else(|| "—".into());
-    let label = move || current.with(|c| c.as_ref().map(|q| q.label.clone())).unwrap_or_else(|| first.clone());
+    let first = qualities
+        .first()
+        .map(|q| q.label.clone())
+        .unwrap_or_else(|| "—".into());
+    let label = move || {
+        current
+            .with(|c| c.as_ref().map(|q| q.label.clone()))
+            .unwrap_or_else(|| first.clone())
+    };
     let list = StoredValue::new(qualities);
     view! {
         <div node_ref=root class="relative">
@@ -1880,14 +2172,33 @@ fn QualityMenu(qualities: Vec<Quality>, current: RwSignal<Option<Quality>>, on_c
 }
 
 const SUB_LANGUAGES: [(&str, &str); 12] = [
-    ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("it", "Italian"), ("pt", "Portuguese"),
-    ("nl", "Dutch"), ("ru", "Russian"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"), ("ar", "Arabic"),
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("ru", "Russian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh", "Chinese"),
+    ("ar", "Arabic"),
 ];
 
 /// "Search online…": OpenSubtitles candidates for this title, and adding one as a track.
 #[component]
-fn SubtitleSearch(item_id: String, default_language: String, on_close: Callback<()>, on_added: Callback<(i64, String, String)>) -> impl IntoView {
-    let initial = if default_language.is_empty() { "en".to_owned() } else { default_language.to_lowercase() };
+fn SubtitleSearch(
+    item_id: String,
+    default_language: String,
+    on_close: Callback<()>,
+    on_added: Callback<(i64, String, String)>,
+) -> impl IntoView {
+    let initial = if default_language.is_empty() {
+        "en".to_owned()
+    } else {
+        default_language.to_lowercase()
+    };
     let language = RwSignal::new(initial.clone());
     let hi = RwSignal::new(false);
     let loading = RwSignal::new(false);
@@ -1897,7 +2208,10 @@ fn SubtitleSearch(item_id: String, default_language: String, on_close: Callback<
     let grabbing = RwSignal::new(None::<i64>);
     let added = RwSignal::new(Vec::<i64>::new());
     let notice = RwSignal::new(None::<String>);
-    let mut languages: Vec<(String, String)> = SUB_LANGUAGES.iter().map(|(c, n)| ((*c).to_owned(), (*n).to_owned())).collect();
+    let mut languages: Vec<(String, String)> = SUB_LANGUAGES
+        .iter()
+        .map(|(c, n)| ((*c).to_owned(), (*n).to_owned()))
+        .collect();
     if !SUB_LANGUAGES.iter().any(|(c, _)| *c == initial) {
         languages.insert(0, (initial.clone(), initial.to_uppercase()));
     }
@@ -1919,11 +2233,19 @@ fn SubtitleSearch(item_id: String, default_language: String, on_close: Callback<
                     let none = list.is_empty();
                     let _ = candidates.try_set(list);
                     let _ = notice.try_set(none.then(|| {
-                        if d["hasImdb"].as_bool() == Some(true) { "No subtitles found for this language.".into() } else { "No IMDB id for this title — searched by name, no matches.".into() }
+                        if d["hasImdb"].as_bool() == Some(true) {
+                            "No subtitles found for this language.".into()
+                        } else {
+                            "No IMDB id for this title — searched by name, no matches.".into()
+                        }
                     }));
                 }
                 Err(e) => {
-                    let _ = error.try_set(Some(if e.message.is_empty() { format!("Search failed ({})", e.status) } else { e.message }));
+                    let _ = error.try_set(Some(if e.message.is_empty() {
+                        format!("Search failed ({})", e.status)
+                    } else {
+                        e.message
+                    }));
                     let _ = candidates.try_set(Vec::new());
                 }
             }
@@ -1939,23 +2261,38 @@ fn SubtitleSearch(item_id: String, default_language: String, on_close: Callback<
         let file = c["fileId"].as_i64().unwrap_or(0);
         grabbing.set(Some(file));
         error.set(None);
-        let lang = c["language"].as_str().filter(|l| !l.is_empty()).map(str::to_owned).unwrap_or_else(|| language.get_untracked());
+        let lang = c["language"]
+            .as_str()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| language.get_untracked());
         let body = json!({ "mediaId": id.get_value(), "fileId": file, "language": lang, "hi": c["hi"].as_bool().unwrap_or(false), "forced": false });
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/media/subtitles/grab", body).await {
                 Ok(d) => {
                     added.update(|a| a.push(file));
                     if let Some(left) = d["remaining"].as_i64().filter(|n| *n >= 0) {
-                        notice.set(Some(format!("Added. {left} OpenSubtitles download(s) left today.")));
+                        notice.set(Some(format!(
+                            "Added. {left} OpenSubtitles download(s) left today."
+                        )));
                     }
-                    on_added.run((d["wantId"].as_i64().unwrap_or(0), d["label"].as_str().unwrap_or_default().to_owned(), d["language"].as_str().unwrap_or_default().to_owned()));
+                    on_added.run((
+                        d["wantId"].as_i64().unwrap_or(0),
+                        d["label"].as_str().unwrap_or_default().to_owned(),
+                        d["language"].as_str().unwrap_or_default().to_owned(),
+                    ));
                 }
-                Err(e) => error.set(Some(if e.message.is_empty() { format!("Download failed ({})", e.status) } else { e.message })),
+                Err(e) => error.set(Some(if e.message.is_empty() {
+                    format!("Download failed ({})", e.status)
+                } else {
+                    e.message
+                })),
             }
             let _ = grabbing.try_set(None);
         });
     };
-    let select_class = "rounded bg-zinc-800 border border-zinc-700 px-2 py-1.5 text-sm text-zinc-100";
+    let select_class =
+        "rounded bg-zinc-800 border border-zinc-700 px-2 py-1.5 text-sm text-zinc-100";
     view! {
         <div class="absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-4" on:click=move |_| on_close.run(())>
             <div class="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl" on:click=|e| e.stop_propagation()>
@@ -2050,21 +2387,42 @@ mod tests {
         assert_eq!(height_cap("/api/media/hls/x/a0h720/master.m3u8"), "h720");
         assert_eq!(height_cap("/api/media/hls/x/a2/master.m3u8"), "");
         assert_eq!(height_cap("/api/media/stream/x"), "");
-        assert_eq!(with_hw_accel("/api/media/hls/x/a0/master.m3u8", "software"), "/api/media/hls/x/a0/master.m3u8?hw=software");
-        assert_eq!(with_hw_accel("/api/media/stream/x", "software"), "/api/media/stream/x");
+        assert_eq!(
+            with_hw_accel("/api/media/hls/x/a0/master.m3u8", "software"),
+            "/api/media/hls/x/a0/master.m3u8?hw=software"
+        );
+        assert_eq!(
+            with_hw_accel("/api/media/stream/x", "software"),
+            "/api/media/stream/x"
+        );
     }
 
     #[test]
     fn track_preferences() {
         let audio = vec![
-            AudioStream { rel_index: 0, language: "jpn".into(), ..Default::default() },
-            AudioStream { rel_index: 1, language: "eng".into(), ..Default::default() },
+            AudioStream {
+                rel_index: 0,
+                language: "jpn".into(),
+                ..Default::default()
+            },
+            AudioStream {
+                rel_index: 1,
+                language: "eng".into(),
+                ..Default::default()
+            },
         ];
         assert_eq!(preferred_audio_rel(&audio, "en", 0), 1);
         assert_eq!(preferred_audio_rel(&audio, "", 0), 0);
         assert_eq!(preferred_audio_rel(&audio, "fr", 0), 0);
-        let t = |l: &str, title: &str, forced: bool, ok: bool, def: bool| (l.to_owned(), title.to_owned(), forced, ok, def);
-        let subs = vec![t("eng", "Signs & Songs", false, true, false), t("eng", "Full", false, false, false), t("eng", "Dialogue", false, true, false), t("eng", "Dialogue 2", false, true, true)];
+        let t = |l: &str, title: &str, forced: bool, ok: bool, def: bool| {
+            (l.to_owned(), title.to_owned(), forced, ok, def)
+        };
+        let subs = vec![
+            t("eng", "Signs & Songs", false, true, false),
+            t("eng", "Full", false, false, false),
+            t("eng", "Dialogue", false, true, false),
+            t("eng", "Dialogue 2", false, true, true),
+        ];
         assert_eq!(preferred_sub_index(&subs, "en"), 3);
         assert_eq!(preferred_sub_index(&subs[..3], "en"), 2);
         assert_eq!(preferred_sub_index(&subs[..1], "en"), 0);
@@ -2074,7 +2432,10 @@ mod tests {
 
     #[test]
     fn titles() {
-        let mut p = Playback { item_title: "Ep".into(), ..Default::default() };
+        let mut p = Playback {
+            item_title: "Ep".into(),
+            ..Default::default()
+        };
         assert_eq!(p.display_title(), "Ep");
         p.series_title = Some("Show".into());
         p.season_episode = Some("S01 E02".into());

@@ -39,17 +39,24 @@ pub async fn annotate(results: Vec<TmdbResult>) -> Vec<DiscoverItem> {
     let library: HashMap<String, String> = if ids.is_empty() {
         HashMap::new()
     } else {
-        api::get(format!("/api/media/by-tmdb?ids={}", ids.join(","))).await.unwrap_or_default()
+        api::get(format!("/api/media/by-tmdb?ids={}", ids.join(",")))
+            .await
+            .unwrap_or_default()
     };
     let requests: Vec<Request> = api::get("/api/requests").await.unwrap_or_default();
     let mut by_key: HashMap<String, (String, Option<String>)> = HashMap::new();
     for r in requests.into_iter().filter(|r| r.status != "expired") {
-        by_key.insert(format!("{}-{}", r.media_type, r.tmdb_id), (r.status, r.request_type));
+        by_key.insert(
+            format!("{}-{}", r.media_type, r.tmdb_id),
+            (r.status, r.request_type),
+        );
     }
     results
         .into_iter()
         .map(|result| {
-            let req = by_key.get(&format!("{}-{}", result.media_type, result.tmdb_id)).cloned();
+            let req = by_key
+                .get(&format!("{}-{}", result.media_type, result.tmdb_id))
+                .cloned();
             DiscoverItem {
                 library_id: library.get(&result.tmdb_id.to_string()).cloned(),
                 request_status: req.as_ref().map(|r| r.0.clone()),
@@ -61,9 +68,16 @@ pub async fn annotate(results: Vec<TmdbResult>) -> Vec<DiscoverItem> {
 }
 
 #[component]
-pub fn DiscoverResults(items: Vec<DiscoverItem>, #[prop(optional, into)] query: String) -> impl IntoView {
+pub fn DiscoverResults(
+    items: Vec<DiscoverItem>,
+    #[prop(optional, into)] query: String,
+) -> impl IntoView {
     if items.is_empty() {
-        let text = if query.is_empty() { "No results.".to_owned() } else { format!("No results for \"{query}\"") };
+        let text = if query.is_empty() {
+            "No results.".to_owned()
+        } else {
+            format!("No results for \"{query}\"")
+        };
         return view! { <div class="flex h-40 items-center justify-center text-zinc-500">{text}</div> }.into_any();
     }
     view! {

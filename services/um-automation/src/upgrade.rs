@@ -478,6 +478,8 @@ async fn scan_one(
             ..SearchParams::default()
         })
         .await?;
+    let results =
+        um_grab::search::keep_named(results, &item.title, item.alternative_titles.as_deref());
     if results.is_empty() {
         return Ok(false);
     }

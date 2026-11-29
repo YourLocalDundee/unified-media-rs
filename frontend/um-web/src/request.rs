@@ -9,7 +9,11 @@ use serde_json::{json, Value};
 use crate::api;
 use crate::grab::{n, s, GrabConfirm, GrabTarget, TorrentPick, LANGUAGE_OPTIONS};
 
-const AUDIO_LONG: [(&str, &str); 3] = [("any", "Any audio"), ("dub", "Dub (dubbed audio)"), ("sub", "Sub (subtitled, original audio)")];
+const AUDIO_LONG: [(&str, &str); 3] = [
+    ("any", "Any audio"),
+    ("dub", "Dub (dubbed audio)"),
+    ("sub", "Sub (subtitled, original audio)"),
+];
 
 /// What part of a show to request.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +25,11 @@ pub struct Scope {
 }
 
 fn this_year() -> i64 {
-    crate::ui::date(crate::ui::now_ms()).rsplit(' ').next().and_then(|y| y.parse().ok()).unwrap_or(0)
+    crate::ui::date(crate::ui::now_ms())
+        .rsplit(' ')
+        .next()
+        .and_then(|y| y.parse().ok())
+        .unwrap_or(0)
 }
 
 fn spinner() -> impl IntoView {
@@ -99,18 +107,27 @@ pub fn RequestOptions(
                 body["scopeSeasons"] = json!(scope.seasons);
             }
             if scope.kind == "episodes" {
-                body["scopeEpisodes"] = json!(scope.episodes.iter().map(|(s, e)| json!({ "s": s, "e": e })).collect::<Vec<_>>());
+                body["scopeEpisodes"] = json!(scope
+                    .episodes
+                    .iter()
+                    .map(|(s, e)| json!({ "s": s, "e": e }))
+                    .collect::<Vec<_>>());
             }
             body["monitorFuture"] = json!(scope.monitor_future);
         }
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/requests", body).await {
                 Ok(answer) => {
-                    status.set(Some(answer["status"].as_str().unwrap_or("pending").to_owned()));
+                    status.set(Some(
+                        answer["status"].as_str().unwrap_or("pending").to_owned(),
+                    ));
                     kind.set(Some(ret.to_owned()));
                     ui.set("idle");
                     if let Some(item_id) = answer["itemId"].as_i64() {
-                        grab_target.set(Some(GrabTarget { item_id: Some(item_id), ..target.get_value() }));
+                        grab_target.set(Some(GrabTarget {
+                            item_id: Some(item_id),
+                            ..target.get_value()
+                        }));
                     }
                 }
                 Err(err) if err.status == 409 => {
@@ -119,21 +136,42 @@ pub fn RequestOptions(
                     ui.set("idle");
                 }
                 Err(err) if err.status == 429 => {
-                    error.set(if err.message.is_empty() { "48hr limit reached. Try Long-term.".into() } else { err.message });
+                    error.set(if err.message.is_empty() {
+                        "48hr limit reached. Try Long-term.".into()
+                    } else {
+                        err.message
+                    });
                     ui.set("error");
                 }
                 Err(err) => {
-                    error.set(if err.message.is_empty() { format!("HTTP {}", err.status) } else { err.message });
+                    error.set(if err.message.is_empty() {
+                        format!("HTTP {}", err.status)
+                    } else {
+                        err.message
+                    });
                     ui.set("error");
                 }
             }
         });
     };
 
-    let sz = if compact { "px-2 py-1 text-xs" } else { "px-3 py-2 text-sm" };
+    let sz = if compact {
+        "px-2 py-1 text-xs"
+    } else {
+        "px-3 py-2 text-sm"
+    };
     let rnd = if compact { "rounded" } else { "rounded-lg" };
     let loading = move || ui.get() == "loading";
-    let toggle = move |active: bool, on: &'static str| format!("{rnd} {sz} font-medium transition-colors {}", if active { on } else { "bg-zinc-800 text-zinc-400 hover:bg-zinc-700" });
+    let toggle = move |active: bool, on: &'static str| {
+        format!(
+            "{rnd} {sz} font-medium transition-colors {}",
+            if active {
+                on
+            } else {
+                "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+            }
+        )
+    };
 
     move || {
         if let Some(st) = status.get().filter(|s| s != "declined" && s != "expired") {
@@ -142,7 +180,11 @@ pub fn RequestOptions(
                 "available" => ("Available", "bg-green-900/60 text-green-300"),
                 _ => ("Requested", "bg-zinc-700 text-zinc-400"),
             };
-            let shape = if compact { "rounded px-2 py-0.5 text-xs" } else { "rounded-lg px-3 py-2 text-sm" };
+            let shape = if compact {
+                "rounded px-2 py-0.5 text-xs"
+            } else {
+                "rounded-lg px-3 py-2 text-sm"
+            };
             return view! {
                 <div class="flex flex-col gap-0.5">
                     <span class=format!("inline-flex items-center {shape} font-medium {colour} cursor-default select-none")>{label}</span>
@@ -270,7 +312,13 @@ pub fn RequestOptions(
     }
 }
 
-fn checkbox(checked: Signal<bool>, mixed: Signal<bool>, on_change: Callback<()>, label: String, sublabel: Option<String>) -> impl IntoView {
+fn checkbox(
+    checked: Signal<bool>,
+    mixed: Signal<bool>,
+    on_change: Callback<()>,
+    label: String,
+    sublabel: Option<String>,
+) -> impl IntoView {
     view! {
         <label class="flex items-center gap-2 cursor-pointer group">
             <span
@@ -300,7 +348,12 @@ fn checkbox(checked: Signal<bool>, mixed: Signal<bool>, on_change: Callback<()>,
 
 /// The reference's `SeriesScopeModal`: the whole show, some seasons, or some episodes.
 #[component]
-pub fn SeriesScope(tmdb_id: i64, title: String, on_confirm: Callback<Scope>, on_close: Callback<()>) -> impl IntoView {
+pub fn SeriesScope(
+    tmdb_id: i64,
+    title: String,
+    on_confirm: Callback<Scope>,
+    on_close: Callback<()>,
+) -> impl IntoView {
     let kind = RwSignal::new("full");
     let monitor = RwSignal::new(false);
     let seasons = RwSignal::new(Vec::<Value>::new());
@@ -316,8 +369,19 @@ pub fn SeriesScope(tmdb_id: i64, title: String, on_confirm: Callback<Scope>, on_
             leptos::task::spawn_local(async move {
                 match api::get::<Value>(format!("/api/tmdb/tv/{tmdb_id}")).await {
                     Ok(d) => {
-                        let regular: Vec<Value> = d["seasons"].as_array().cloned().unwrap_or_default().into_iter().filter(|s| n(s, "seasonNumber") > 0.0).collect();
-                        chosen.set(regular.iter().map(|s| n(s, "seasonNumber") as i64).collect());
+                        let regular: Vec<Value> = d["seasons"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|s| n(s, "seasonNumber") > 0.0)
+                            .collect();
+                        chosen.set(
+                            regular
+                                .iter()
+                                .map(|s| n(s, "seasonNumber") as i64)
+                                .collect(),
+                        );
                         seasons.set(regular);
                     }
                     Err(e) => seasons_error.set(format!("Error: TMDB {}", e.status)),
@@ -332,43 +396,95 @@ pub fn SeriesScope(tmdb_id: i64, title: String, on_confirm: Callback<Scope>, on_
         }
         episodes_loading.set(true);
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::get::<Value>(format!("/api/tmdb/tv/{tmdb_id}/season/{season}")).await {
-                episode_cache.update(|c| { c.insert(season, d["episodes"].as_array().cloned().unwrap_or_default()); });
+            if let Ok(d) =
+                api::get::<Value>(format!("/api/tmdb/tv/{tmdb_id}/season/{season}")).await
+            {
+                episode_cache.update(|c| {
+                    c.insert(
+                        season,
+                        d["episodes"].as_array().cloned().unwrap_or_default(),
+                    );
+                });
             }
             episodes_loading.set(false);
         });
     };
-    let numbers = move || seasons.with(|l| l.iter().map(|s| n(s, "seasonNumber") as i64).collect::<Vec<_>>());
-    let all_seasons = Signal::derive(move || { let ns = numbers(); chosen.with(|c| ns.iter().all(|x| c.contains(x))) });
-    let some_seasons = Signal::derive(move || { let ns = numbers(); chosen.with(|c| ns.iter().any(|x| c.contains(x))) });
-    let eps_of = move |season: i64| episode_cache.with(|c| c.get(&season).map(|e| e.iter().map(|x| n(x, "episodeNumber") as i64).collect::<Vec<_>>()).unwrap_or_default());
-    let all_in = move |season: i64| { let eps = eps_of(season); !eps.is_empty() && chosen_eps.with(|c| eps.iter().all(|e| c.contains(&(season, *e)))) };
-    let some_in = move |season: i64| { let eps = eps_of(season); chosen_eps.with(|c| eps.iter().any(|e| c.contains(&(season, *e)))) };
+    let numbers = move || {
+        seasons.with(|l| {
+            l.iter()
+                .map(|s| n(s, "seasonNumber") as i64)
+                .collect::<Vec<_>>()
+        })
+    };
+    let all_seasons = Signal::derive(move || {
+        let ns = numbers();
+        chosen.with(|c| ns.iter().all(|x| c.contains(x)))
+    });
+    let some_seasons = Signal::derive(move || {
+        let ns = numbers();
+        chosen.with(|c| ns.iter().any(|x| c.contains(x)))
+    });
+    let eps_of = move |season: i64| {
+        episode_cache.with(|c| {
+            c.get(&season)
+                .map(|e| {
+                    e.iter()
+                        .map(|x| n(x, "episodeNumber") as i64)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    let all_in = move |season: i64| {
+        let eps = eps_of(season);
+        !eps.is_empty() && chosen_eps.with(|c| eps.iter().all(|e| c.contains(&(season, *e))))
+    };
+    let some_in = move |season: i64| {
+        let eps = eps_of(season);
+        chosen_eps.with(|c| eps.iter().any(|e| c.contains(&(season, *e))))
+    };
     let can_confirm = move || match kind.get() {
         "full" => true,
         "seasons" => !chosen.get().is_empty(),
         _ => !chosen_eps.get().is_empty(),
     };
     let confirm = move || match kind.get_untracked() {
-        "full" => on_confirm.run(Scope { kind: "full", seasons: vec![], episodes: vec![], monitor_future: monitor.get_untracked() }),
+        "full" => on_confirm.run(Scope {
+            kind: "full",
+            seasons: vec![],
+            episodes: vec![],
+            monitor_future: monitor.get_untracked(),
+        }),
         "seasons" => {
             let list: Vec<i64> = chosen.get_untracked().into_iter().collect();
             if !list.is_empty() {
-                on_confirm.run(Scope { kind: "seasons", seasons: list, episodes: vec![], monitor_future: monitor.get_untracked() });
+                on_confirm.run(Scope {
+                    kind: "seasons",
+                    seasons: list,
+                    episodes: vec![],
+                    monitor_future: monitor.get_untracked(),
+                });
             }
         }
         _ => {
             let list: Vec<(i64, i64)> = chosen_eps.get_untracked().into_iter().collect();
             if !list.is_empty() {
-                on_confirm.run(Scope { kind: "episodes", seasons: vec![], episodes: list, monitor_future: false });
+                on_confirm.run(Scope {
+                    kind: "episodes",
+                    seasons: vec![],
+                    episodes: list,
+                    monitor_future: false,
+                });
             }
         }
     };
-    let small_spinner = || view! {
-        <svg class="animate-spin h-3 w-3 text-zinc-400" viewBox="0 0 24 24" fill="none">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-        </svg>
+    let small_spinner = || {
+        view! {
+            <svg class="animate-spin h-3 w-3 text-zinc-400" viewBox="0 0 24 24" fill="none">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+            </svg>
+        }
     };
     view! {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>

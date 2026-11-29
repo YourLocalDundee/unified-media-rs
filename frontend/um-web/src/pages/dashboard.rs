@@ -5,13 +5,18 @@ use leptos::prelude::*;
 use crate::api;
 use crate::auth::use_auth;
 use crate::media::{card_image, MediaCard};
-use crate::models::{request_status, torrent_state_class, torrent_state_label, MediaItem, Request, Torrent};
+use crate::models::{
+    request_status, torrent_state_class, torrent_state_label, MediaItem, Request, Torrent,
+};
 use crate::pages::party::JoinPartyButton;
 use crate::prefs::use_prefs;
 use crate::ui::{badge, bytes, date_long};
 
 #[component]
-fn SectionHeading(title: &'static str, #[prop(optional)] view_all: Option<&'static str>) -> impl IntoView {
+fn SectionHeading(
+    title: &'static str,
+    #[prop(optional)] view_all: Option<&'static str>,
+) -> impl IntoView {
     view! {
         <div class="mb-4 flex items-center justify-between">
             <h2 class="text-xl font-semibold">{title}</h2>
@@ -60,7 +65,10 @@ pub fn Dashboard() -> impl IntoView {
 #[component]
 fn ContinueWatching() -> impl IntoView {
     let prefs = use_prefs();
-    let items = Resource::new(|| (), |_| api::get::<Vec<MediaItem>>("/api/media/resume?limit=10"));
+    let items = Resource::new(
+        || (),
+        |_| api::get::<Vec<MediaItem>>("/api/media/resume?limit=10"),
+    );
     view! {
         <Show when=move || prefs.display.get().show_continue_watching>
             <Suspense fallback=|| skeleton("Continue Watching")>
@@ -105,11 +113,22 @@ fn continue_card(item: MediaItem) -> impl IntoView {
         _ => 0.0,
     };
     let series = item.series.clone();
-    let image = card_image(&item, series.as_ref().map(|s| (&s.poster_path, &s.backdrop_path)));
+    let image = card_image(
+        &item,
+        series.as_ref().map(|s| (&s.poster_path, &s.backdrop_path)),
+    );
     let (title, subtitle, kind) = if item.kind == "episode" {
-        let title = series.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| item.title.clone());
+        let title = series
+            .as_ref()
+            .map(|s| s.title.clone())
+            .unwrap_or_else(|| item.title.clone());
         let subtitle = item.episode_code().map(|code| {
-            format!("{code} · {}", item.episode_title.clone().unwrap_or_else(|| item.title.clone()))
+            format!(
+                "{code} · {}",
+                item.episode_title
+                    .clone()
+                    .unwrap_or_else(|| item.title.clone())
+            )
         });
         (title, subtitle, "Episode")
     } else {
@@ -135,7 +154,10 @@ fn continue_card(item: MediaItem) -> impl IntoView {
 #[component]
 fn RecentlyAdded() -> impl IntoView {
     let prefs = use_prefs();
-    let items = Resource::new(|| (), |_| api::get::<Vec<MediaItem>>("/api/media/items?limit=12"));
+    let items = Resource::new(
+        || (),
+        |_| api::get::<Vec<MediaItem>>("/api/media/items?limit=12"),
+    );
     view! {
         <Show when=move || prefs.display.get().show_recently_added>
             <Suspense fallback=|| skeleton("Recently Added")>
@@ -188,7 +210,10 @@ fn RecentlyAdded() -> impl IntoView {
 
 #[component]
 fn PendingRequests() -> impl IntoView {
-    let requests = Resource::new(|| (), |_| api::get::<Vec<Request>>("/api/requests?status=pending"));
+    let requests = Resource::new(
+        || (),
+        |_| api::get::<Vec<Request>>("/api/requests?status=pending"),
+    );
     view! {
         <Suspense fallback=|| skeleton("Pending Requests")>
             {move || requests.get().map(|result| view! {
@@ -215,7 +240,11 @@ fn PendingRequests() -> impl IntoView {
 
 fn request_row(req: Request) -> impl IntoView {
     let (variant, label) = request_status(&req.status);
-    let requested = if req.created_at > 0 { date_long(req.created_at) } else { "—".into() };
+    let requested = if req.created_at > 0 {
+        date_long(req.created_at)
+    } else {
+        "—".into()
+    };
     view! {
         <li class="hover:bg-accent/30 transition-colors">
             <a href="/requests" class="flex items-center gap-4 px-4 py-3">
@@ -241,7 +270,10 @@ fn request_row(req: Request) -> impl IntoView {
 
 #[component]
 fn ActiveDownloads() -> impl IntoView {
-    let torrents = Resource::new(|| (), |_| api::get::<Vec<Torrent>>("/api/qbit/torrents/info?filter=downloading"));
+    let torrents = Resource::new(
+        || (),
+        |_| api::get::<Vec<Torrent>>("/api/qbit/torrents/info?filter=downloading"),
+    );
     view! {
         <Suspense fallback=|| skeleton("Active Downloads")>
             {move || torrents.get().map(|result| view! {
@@ -266,7 +298,11 @@ fn ActiveDownloads() -> impl IntoView {
 }
 
 fn torrent_row(t: Torrent) -> impl IntoView {
-    let name = if t.name.chars().count() > 60 { format!("{}...", t.name.chars().take(57).collect::<String>()) } else { t.name.clone() };
+    let name = if t.name.chars().count() > 60 {
+        format!("{}...", t.name.chars().take(57).collect::<String>())
+    } else {
+        t.name.clone()
+    };
     let pct = (t.progress * 100.0).round();
     let speed = (t.dlspeed > 0.0).then(|| format!("{}/s", bytes(t.dlspeed)));
     view! {

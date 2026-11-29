@@ -49,7 +49,10 @@ pub struct CustomTheme {
 }
 
 fn is_hex(value: &str) -> bool {
-    value.len() >= 4 && value.len() <= 9 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+    value.len() >= 4
+        && value.len() <= 9
+        && value.starts_with('#')
+        && value[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 impl ThemeColors {
@@ -69,7 +72,9 @@ impl ThemeColors {
 }
 
 fn rgb(hex: &str) -> (f64, f64, f64) {
-    let at = |i: usize| f64::from(u8::from_str_radix(hex.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0));
+    let at = |i: usize| {
+        f64::from(u8::from_str_radix(hex.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0))
+    };
     (at(1), at(3), at(5))
 }
 
@@ -81,7 +86,11 @@ fn hsl(hex: &str) -> String {
     let (mut h, mut s) = (0.0, 0.0);
     if max != min {
         let d = max - min;
-        s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+        s = if l > 0.5 {
+            d / (2.0 - max - min)
+        } else {
+            d / (max + min)
+        };
         h = if max == r {
             (g - b) / d + if g < b { 6.0 } else { 0.0 }
         } else if max == g {
@@ -90,7 +99,12 @@ fn hsl(hex: &str) -> String {
             (r - g) / d + 4.0
         } / 6.0;
     }
-    format!("{} {}% {}%", (h * 360.0).round(), (s * 100.0).round(), (l * 100.0).round())
+    format!(
+        "{} {}% {}%",
+        (h * 360.0).round(),
+        (s * 100.0).round(),
+        (l * 100.0).round()
+    )
 }
 
 fn lighten(hex: &str, amount: f64) -> String {
@@ -189,7 +203,9 @@ pub fn initial() -> String {
         return stored;
     }
     #[cfg(feature = "hydrate")]
-    if let Some(Ok(Some(query))) = web_sys::window().map(|w| w.match_media("(prefers-color-scheme: light)")) {
+    if let Some(Ok(Some(query))) =
+        web_sys::window().map(|w| w.match_media("(prefers-color-scheme: light)"))
+    {
         if query.matches() {
             return "light".into();
         }
@@ -358,7 +374,11 @@ pub fn CreateTheme(on_close: Callback<()>, on_save: Callback<CustomTheme>) -> im
         if slug.is_empty() {
             return;
         }
-        let theme = CustomTheme { id: slug.clone(), name: trimmed, colors: colors.get_untracked() };
+        let theme = CustomTheme {
+            id: slug.clone(),
+            name: trimmed,
+            colors: colors.get_untracked(),
+        };
         inject(&slug, &custom_css(&slug, &theme.colors));
         apply(&slug);
         on_save.run(theme);
@@ -440,7 +460,10 @@ mod tests {
         assert_eq!(hsl("#2f81f7"), "215 93% 58%");
         assert_eq!(lighten("#000000", 0.1), "#1a1a1a");
         assert_eq!(slugify("My  Theme!"), "my-theme");
-        let bad = ThemeColors { bg: "red;}body{".into(), ..ThemeColors::default() };
+        let bad = ThemeColors {
+            bg: "red;}body{".into(),
+            ..ThemeColors::default()
+        };
         assert_eq!(bad.sanitized().bg, "#0f1117");
     }
 }

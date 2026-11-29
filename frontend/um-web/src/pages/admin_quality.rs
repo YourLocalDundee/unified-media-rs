@@ -13,8 +13,24 @@ use crate::pages::settings::condition_editor;
 /// The custom-format flag keys, in `um_rank::flags::FLAG_KEYS` order (the reference derived its
 /// dropdown from the same list).
 const FLAGS: [&str; 18] = [
-    "proper", "repack", "internal", "real", "extended", "uncut", "remux", "hybrid", "hdr10plus", "hdr", "dv", "atmos", "imax",
-    "directors_cut", "theatrical", "remastered", "unrated", "hc",
+    "proper",
+    "repack",
+    "internal",
+    "real",
+    "extended",
+    "uncut",
+    "remux",
+    "hybrid",
+    "hdr10plus",
+    "hdr",
+    "dv",
+    "atmos",
+    "imax",
+    "directors_cut",
+    "theatrical",
+    "remastered",
+    "unrated",
+    "hc",
 ];
 const SPEC_TYPES: [(&str, &str); 8] = [
     ("title_regex", "regex pattern…"),
@@ -27,8 +43,18 @@ const SPEC_TYPES: [(&str, &str); 8] = [
     ("flag", ""),
 ];
 const LANGS: [(&str, &str); 12] = [
-    ("any", "Any language (no constraint)"), ("en", "English"), ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"),
-    ("pt", "Portuguese"), ("nl", "Dutch"), ("ja", "Japanese"), ("zh", "Chinese"), ("ko", "Korean"), ("ru", "Russian"),
+    ("any", "Any language (no constraint)"),
+    ("en", "English"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("ja", "Japanese"),
+    ("zh", "Chinese"),
+    ("ko", "Korean"),
+    ("ru", "Russian"),
 ];
 
 const FIELD: &str = "w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20";
@@ -37,8 +63,16 @@ const LABEL: &str = "block text-xs text-zinc-400 mb-1";
 #[component]
 fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> impl IntoView {
     let name = RwSignal::new(String::new());
-    let specs = RwSignal::new(vec![json!({ "type": "title_regex", "value": "", "required": true, "negate": false })]);
-    let set = move |i: usize, k: &'static str, v: Value| specs.update(|l| if let Some(x) = l.get_mut(i) { x[k] = v });
+    let specs = RwSignal::new(vec![
+        json!({ "type": "title_regex", "value": "", "required": true, "negate": false }),
+    ]);
+    let set = move |i: usize, k: &'static str, v: Value| {
+        specs.update(|l| {
+            if let Some(x) = l.get_mut(i) {
+                x[k] = v
+            }
+        })
+    };
     view! {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70" on:keydown=move |ev| if ev.key() == "Escape" { on_close.run(()) }>
             <div role="dialog" aria-modal="true" class="bg-zinc-900 rounded-xl border border-zinc-700 p-6 w-full max-w-lg mx-4">
@@ -96,10 +130,18 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
 }
 
 #[component]
-fn Editor(profile: Value, tiers: Vec<Value>, all_formats: Vec<Value>, on_saved: Callback<Value>, on_deleted: Callback<i64>) -> impl IntoView {
+fn Editor(
+    profile: Value,
+    tiers: Vec<Value>,
+    all_formats: Vec<Value>,
+    on_saved: Callback<Value>,
+    on_deleted: Callback<i64>,
+) -> impl IntoView {
     let id = n(&profile, "id") as i64;
     let name = RwSignal::new(s(&profile, "name"));
-    let upgrade = RwSignal::new(n(&profile, "upgrade_allowed") != 0.0 || profile["upgrade_allowed"].as_bool() == Some(true));
+    let upgrade = RwSignal::new(
+        n(&profile, "upgrade_allowed") != 0.0 || profile["upgrade_allowed"].as_bool() == Some(true),
+    );
     let cutoff = RwSignal::new(profile["cutoff_quality_id"].as_i64());
     let min_score = RwSignal::new(n(&profile, "min_format_score") as i64);
     let cutoff_score = RwSignal::new(n(&profile, "cutoff_format_score") as i64);
@@ -107,7 +149,12 @@ fn Editor(profile: Value, tiers: Vec<Value>, all_formats: Vec<Value>, on_saved: 
     let audio = RwSignal::new(profile["audio_mode"].as_str().unwrap_or("any").to_owned());
     let delay = RwSignal::new(n(&profile, "delay_minutes") as i64);
     let formats = RwSignal::new(profile["formats"].as_array().cloned().unwrap_or_default());
-    let conditions = RwSignal::new(profile["conditions"].as_array().cloned().unwrap_or_default());
+    let conditions = RwSignal::new(
+        profile["conditions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+    );
     let busy = RwSignal::new(false);
     let show_add = RwSignal::new(false);
     let message = RwSignal::new(None::<String>);
@@ -129,7 +176,13 @@ fn Editor(profile: Value, tiers: Vec<Value>, all_formats: Vec<Value>, on_saved: 
             "formats": formats.get_untracked().iter().map(|f| json!({ "format_id": f["format_id"], "score": f["score"] })).collect::<Vec<_>>(),
         });
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Patch, format!("/api/quality-profiles/{id}"), Some(body)).await {
+            match api::write::<Value>(
+                Method::Patch,
+                format!("/api/quality-profiles/{id}"),
+                Some(body),
+            )
+            .await
+            {
                 Ok(updated) => {
                     on_saved.run(updated);
                     let _ = message.try_set(Some("Saved.".into()));
@@ -144,7 +197,13 @@ fn Editor(profile: Value, tiers: Vec<Value>, all_formats: Vec<Value>, on_saved: 
     let new_format = move |(fmt_name, specs): (String, Vec<Value>)| {
         busy.set(true);
         leptos::task::spawn_local(async move {
-            if let Ok(updated) = api::write::<Value>(Method::Patch, format!("/api/quality-profiles/{id}"), Some(json!({ "new_format": { "name": fmt_name, "specs": specs } }))).await {
+            if let Ok(updated) = api::write::<Value>(
+                Method::Patch,
+                format!("/api/quality-profiles/{id}"),
+                Some(json!({ "new_format": { "name": fmt_name, "specs": specs } })),
+            )
+            .await
+            {
                 formats.set(updated["formats"].as_array().cloned().unwrap_or_default());
                 on_saved.run(updated);
             }
@@ -152,20 +211,33 @@ fn Editor(profile: Value, tiers: Vec<Value>, all_formats: Vec<Value>, on_saved: 
         });
     };
     let delete = move || {
-        if !crate::browser::confirm(&format!("Delete profile \"{}\"? This cannot be undone.", name.get_untracked())) {
+        if !crate::browser::confirm(&format!(
+            "Delete profile \"{}\"? This cannot be undone.",
+            name.get_untracked()
+        )) {
             return;
         }
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None).await;
+            let _ =
+                api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None)
+                    .await;
             on_deleted.run(id);
         });
     };
-    let attached = move || formats.with(|l| l.iter().map(|f| f["format_id"].as_i64().unwrap_or(-1)).collect::<Vec<_>>());
-    let num = |sig: RwSignal<i64>, floor: Option<i64>| view! {
-        <input type="number" min=floor.map(|f| f.to_string()) prop:value=move || sig.get().to_string()
-            on:input=move |ev| { let v = event_target_value(&ev).trim().parse::<i64>().unwrap_or(0); sig.set(floor.map_or(v, |f| v.max(f))); }
-            class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20" />
+    let attached = move || {
+        formats.with(|l| {
+            l.iter()
+                .map(|f| f["format_id"].as_i64().unwrap_or(-1))
+                .collect::<Vec<_>>()
+        })
+    };
+    let num = |sig: RwSignal<i64>, floor: Option<i64>| {
+        view! {
+            <input type="number" min=floor.map(|f| f.to_string()) prop:value=move || sig.get().to_string()
+                on:input=move |ev| { let v = event_target_value(&ev).trim().parse::<i64>().unwrap_or(0); sig.set(floor.map_or(v, |f| v.max(f))); }
+                class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20" />
+        }
     };
     view! {
         <div class="bg-zinc-900 rounded-xl border border-zinc-800 p-5">
@@ -302,7 +374,8 @@ pub fn QualityProfiles() -> impl IntoView {
             return;
         }
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::post::<Value>("/api/quality-profiles", json!({ "name": nm })).await {
+            if let Ok(d) = api::post::<Value>("/api/quality-profiles", json!({ "name": nm })).await
+            {
                 new_name.set(String::new());
                 creating.set(false);
                 load(d["id"].as_i64());

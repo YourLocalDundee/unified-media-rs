@@ -43,12 +43,18 @@ pub struct SeriesBrief {
 impl MediaItem {
     /// The genre list, from the JSON text column.
     pub fn genre_list(&self) -> Vec<String> {
-        self.genres.as_deref().and_then(|g| serde_json::from_str(g).ok()).unwrap_or_default()
+        self.genres
+            .as_deref()
+            .and_then(|g| serde_json::from_str(g).ok())
+            .unwrap_or_default()
     }
 
     /// `S01E05`, when both numbers are known.
     pub fn episode_code(&self) -> Option<String> {
-        Some(format!("S{:02}E{:02}", self.season_number?, self.episode_number?))
+        Some(format!(
+            "S{:02}E{:02}",
+            self.season_number?, self.episode_number?
+        ))
     }
 }
 
@@ -136,7 +142,8 @@ pub fn torrent_state_class(state: &str) -> &'static str {
         "downloading" | "forcedDL" | "metaDL" | "forcedMetaDL" => "text-blue-400",
         "uploading" | "forcedUP" | "stalledUP" => "text-green-400",
         "error" | "missingFiles" => "text-red-400",
-        "checkingDL" | "checkingUP" | "checkingResumeData" | "allocating" | "moving" | "stalledDL" => "text-yellow-400",
+        "checkingDL" | "checkingUP" | "checkingResumeData" | "allocating" | "moving"
+        | "stalledDL" => "text-yellow-400",
         _ => "text-muted-foreground",
     }
 }

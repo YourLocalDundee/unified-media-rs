@@ -14,7 +14,9 @@ async fn main() {
     use um_web::app::{shell, App};
 
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let conf = get_configuration(None).expect("leptos configuration");
@@ -31,14 +33,21 @@ async fn main() {
         .with_state(options);
 
     if std::env::var("UM_WEB_PROXY_API").as_deref() == Ok("1") {
-        app = Router::new().nest_service("/api", proxy::service()).merge(app);
+        app = Router::new()
+            .nest_service("/api", proxy::service())
+            .merge(app);
     }
 
-    let listener = tokio::net::TcpListener::bind(&addr).await.expect("binding the address");
-    tracing::info!(%addr, "um-web listening");
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+    let listener = tokio::net::TcpListener::bind(&addr)
         .await
-        .expect("serving");
+        .expect("binding the address");
+    tracing::info!(%addr, "um-web listening");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .expect("serving");
 }
 
 #[cfg(feature = "ssr")]
@@ -58,7 +67,11 @@ mod proxy {
 
     async fn forward(request: Request) -> Response {
         let base = std::env::var("UM_API_URL").unwrap_or_else(|_| "http://um-api:8084".to_owned());
-        let path = request.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
+        let path = request
+            .uri()
+            .path_and_query()
+            .map(|p| p.as_str())
+            .unwrap_or("/");
         let url = format!("{}/api{path}", base.trim_end_matches('/'));
         let wants_socket = request
             .headers()
@@ -66,7 +79,9 @@ mod proxy {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
         if wants_socket {
-            let ws_url = url.replacen("http://", "ws://", 1).replacen("https://", "wss://", 1);
+            let ws_url = url
+                .replacen("http://", "ws://", 1)
+                .replacen("https://", "wss://", 1);
             return websocket(request, ws_url).await;
         }
         let method = request.method().clone();
@@ -124,7 +139,9 @@ mod proxy {
         let upstream = match tokio_tungstenite::connect_async(upstream_request).await {
             Ok((socket, _)) => socket,
             Err(UpError::Http(answer)) => {
-                return StatusCode::from_u16(answer.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY).into_response();
+                return StatusCode::from_u16(answer.status().as_u16())
+                    .unwrap_or(StatusCode::BAD_GATEWAY)
+                    .into_response();
             }
             Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
         };
@@ -138,7 +155,10 @@ mod proxy {
                         Up::Binary(b) => Down::Binary(b),
                         Up::Ping(p) => Down::Ping(p),
                         Up::Pong(p) => Down::Pong(p),
-                        Up::Close(frame) => Down::Close(frame.map(|f| CloseFrame { code: u16::from(f.code), reason: f.reason.as_str().into() })),
+                        Up::Close(frame) => Down::Close(frame.map(|f| CloseFrame {
+                            code: u16::from(f.code),
+                            reason: f.reason.as_str().into(),
+                        })),
                         Up::Frame(_) => continue,
                     };
                     if client_tx.send(message).await.is_err() {
@@ -153,7 +173,10 @@ mod proxy {
                         Down::Binary(b) => Up::Binary(b),
                         Down::Ping(p) => Up::Ping(p),
                         Down::Pong(p) => Up::Pong(p),
-                        Down::Close(frame) => Up::Close(frame.map(|f| UpClose { code: f.code.into(), reason: f.reason.as_str().into() })),
+                        Down::Close(frame) => Up::Close(frame.map(|f| UpClose {
+                            code: f.code.into(),
+                            reason: f.reason.as_str().into(),
+                        })),
                     };
                     if api_tx.send(message).await.is_err() {
                         break;

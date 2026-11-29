@@ -66,7 +66,11 @@ fn row(label: &'static str, control: AnyView) -> impl IntoView {
 
 const SELECT: &str = "rounded-md border border-border bg-card px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary";
 
-fn select(options: &'static [(&'static str, &'static str)], now: String, set: impl Fn(String) + 'static) -> AnyView {
+fn select(
+    options: &'static [(&'static str, &'static str)],
+    now: String,
+    set: impl Fn(String) + 'static,
+) -> AnyView {
     view! {
         <select on:change=move |ev| set(event_target_value(&ev)) class=SELECT>
             {options.iter().map(|(v, l)| { let sel = *v == now; view! { <option value=*v selected=sel>{*l}</option> } }).collect_view()}
@@ -99,7 +103,11 @@ fn username_hue(username: &str) -> u32 {
 }
 
 fn initials(display: &str, username: &str) -> String {
-    let name = if display.trim().is_empty() { username } else { display.trim() };
+    let name = if display.trim().is_empty() {
+        username
+    } else {
+        display.trim()
+    };
     let parts: Vec<&str> = name.split_whitespace().collect();
     if parts.len() >= 2 {
         let first = parts[0].chars().next().unwrap_or(' ');
@@ -136,12 +144,23 @@ fn password_rules(pw: &str, username: &str) -> [(bool, &'static str); 6] {
     let len = chars.len();
     [
         ((8..=64).contains(&len), "At least 8 characters"),
-        (pw.chars().any(|c| c.is_ascii_uppercase()), "At least one uppercase letter"),
-        (pw.chars().any(|c| c.is_ascii_lowercase()), "At least one lowercase letter"),
-        (pw.chars().any(|c| SPECIAL.contains(c)), "At least one special character"),
+        (
+            pw.chars().any(|c| c.is_ascii_uppercase()),
+            "At least one uppercase letter",
+        ),
+        (
+            pw.chars().any(|c| c.is_ascii_lowercase()),
+            "At least one lowercase letter",
+        ),
+        (
+            pw.chars().any(|c| SPECIAL.contains(c)),
+            "At least one special character",
+        ),
         (!repeat, "No 3+ identical characters in a row"),
         (
-            !lower.contains("password") && !lower.contains("unified") && !(!username.is_empty() && lower.contains(&username.to_lowercase())),
+            !lower.contains("password")
+                && !lower.contains("unified")
+                && !(!username.is_empty() && lower.contains(&username.to_lowercase())),
             "Does not contain \"password\", \"unified\", or your username",
         ),
     ]
@@ -150,7 +169,12 @@ fn password_rules(pw: &str, username: &str) -> [(bool, &'static str); 6] {
 const FIELD: &str = "rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary";
 const PRIMARY: &str = "rounded-md bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors";
 
-fn password_input(id: &'static str, label: &'static str, value: RwSignal<String>, autocomplete: &'static str) -> impl IntoView {
+fn password_input(
+    id: &'static str,
+    label: &'static str,
+    value: RwSignal<String>,
+    autocomplete: &'static str,
+) -> impl IntoView {
     let show = RwSignal::new(false);
     view! {
         <div class="flex flex-col gap-1">
@@ -172,7 +196,10 @@ struct SaveState {
 
 impl SaveState {
     fn new() -> Self {
-        Self { status: RwSignal::new("idle"), error: RwSignal::new(String::new()) }
+        Self {
+            status: RwSignal::new("idle"),
+            error: RwSignal::new(String::new()),
+        }
     }
     fn run(self, method: Method, path: &'static str, body: Value, hold_ms: u32) {
         self.status.set("saving");
@@ -186,7 +213,13 @@ impl SaveState {
                     });
                 }
                 Err(e) => {
-                    self.error.set(if e.status == 0 { "Network error".into() } else if e.message.is_empty() { "Save failed".into() } else { e.message });
+                    self.error.set(if e.status == 0 {
+                        "Network error".into()
+                    } else if e.message.is_empty() {
+                        "Save failed".into()
+                    } else {
+                        e.message
+                    });
                     self.status.set("error");
                 }
             }
@@ -253,14 +286,24 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     if lines.len() > 1 {
                         pw_errors.set(lines);
                     } else {
-                        pw_error.set(if e.message.is_empty() { "Save failed".into() } else { e.message });
+                        pw_error.set(if e.message.is_empty() {
+                            "Save failed".into()
+                        } else {
+                            e.message
+                        });
                     }
                     pw_status.set("error");
                 }
             }
         });
     };
-    let save_label = |st: SaveState| move || match st.status.get() { "saving" => "Saving…", "saved" => "Saved", _ => "Save" };
+    let save_label = |st: SaveState| {
+        move || match st.status.get() {
+            "saving" => "Saving…",
+            "saved" => "Saved",
+            _ => "Save",
+        }
+    };
     view! {
         <div class="space-y-6">
             <section class="rounded-lg border border-border bg-card p-6 space-y-6">
@@ -383,10 +426,20 @@ fn Sessions(current: String) -> impl IntoView {
         revoking.set(Some(id.clone()));
         error.set(String::new());
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Delete, format!("/api/auth/profile/sessions/{}", crate::ui::enc(&id)), None).await {
+            match api::write::<Value>(
+                Method::Delete,
+                format!("/api/auth/profile/sessions/{}", crate::ui::enc(&id)),
+                None,
+            )
+            .await
+            {
                 Ok(_) => sessions.update(|l| l.retain(|s| s["id"].as_str() != Some(id.as_str()))),
                 Err(e) if e.status == 0 => error.set("Network error".into()),
-                Err(e) => error.set(if e.message.is_empty() { "Failed to revoke session".into() } else { e.message }),
+                Err(e) => error.set(if e.message.is_empty() {
+                    "Failed to revoke session".into()
+                } else {
+                    e.message
+                }),
             }
             revoking.set(None);
         });
@@ -406,7 +459,13 @@ fn Sessions(current: String) -> impl IntoView {
             revoking_all.set(false);
         });
     };
-    let others = move || sessions.with(|l| l.iter().filter(|s| s["id"].as_str() != Some(current.get_value().as_str())).count());
+    let others = move || {
+        sessions.with(|l| {
+            l.iter()
+                .filter(|s| s["id"].as_str() != Some(current.get_value().as_str()))
+                .count()
+        })
+    };
     view! {
         <section class="rounded-lg border border-border bg-card p-6 space-y-4">
             <div class="flex items-center justify-between">
@@ -501,7 +560,9 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 fn b64_encode(bytes: &[u8], url: bool) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
@@ -510,11 +571,23 @@ fn b64_encode(bytes: &[u8], url: bool) -> String {
             }
         }
     }
-    if url { out.replace('+', "-").replace('/', "_") } else { out }
+    if url {
+        out.replace('+', "-").replace('/', "_")
+    } else {
+        out
+    }
 }
 
 fn b64_decode(text: &str) -> Option<Vec<u8>> {
-    let clean: Vec<u8> = text.trim_end_matches('=').bytes().map(|b| match b { b'-' => b'+', b'_' => b'/', b => b }).collect();
+    let clean: Vec<u8> = text
+        .trim_end_matches('=')
+        .bytes()
+        .map(|b| match b {
+            b'-' => b'+',
+            b'_' => b'/',
+            b => b,
+        })
+        .collect();
     let mut out = Vec::new();
     for chunk in clean.chunks(4) {
         let mut n = 0u32;
@@ -522,7 +595,12 @@ fn b64_decode(text: &str) -> Option<Vec<u8>> {
             let v = B64.iter().position(|x| x == c)? as u32;
             n |= v << (18 - 6 * i);
         }
-        let take = match chunk.len() { 4 => 3, 3 => 2, 2 => 1, _ => return None };
+        let take = match chunk.len() {
+            4 => 3,
+            3 => 2,
+            2 => 1,
+            _ => return None,
+        };
         for i in 0..take {
             out.push(((n >> (16 - 8 * i)) & 255) as u8);
         }
@@ -532,7 +610,10 @@ fn b64_decode(text: &str) -> Option<Vec<u8>> {
 
 fn encode_share(t: &CustomTheme) -> String {
     let payload = json!({ "n": t.name, "c": t.colors.sanitized() });
-    format!("{SHARE_PREFIX}{}", b64_encode(payload.to_string().as_bytes(), true))
+    format!(
+        "{SHARE_PREFIX}{}",
+        b64_encode(payload.to_string().as_bytes(), true)
+    )
 }
 
 /// A share string (or the old bare base64 JSON) as a fresh theme, or `None` when malformed.
@@ -549,13 +630,25 @@ fn decode_share(raw: &str) -> Option<CustomTheme> {
     }
     let name = v["n"].as_str().or_else(|| v["name"].as_str()).unwrap_or("");
     let name: String = name.trim().chars().take(48).collect();
-    let colours = if v["c"].is_object() { &v["c"] } else { &v["colors"] };
+    let colours = if v["c"].is_object() {
+        &v["c"]
+    } else {
+        &v["colors"]
+    };
     if !colours.is_object() {
         return None;
     }
     let colors: ThemeColors = serde_json::from_value(colours.clone()).unwrap_or_default();
     let stamp = crate::ui::now_ms();
-    Some(CustomTheme { id: format!("custom-{stamp}-{:05x}", stamp % 0xfffff), name: if name.is_empty() { "Imported theme".into() } else { name }, colors: colors.sanitized() })
+    Some(CustomTheme {
+        id: format!("custom-{stamp}-{:05x}", stamp % 0xfffff),
+        name: if name.is_empty() {
+            "Imported theme".into()
+        } else {
+            name
+        },
+        colors: colors.sanitized(),
+    })
 }
 
 #[component]
@@ -702,8 +795,23 @@ fn ThemeSection() -> impl IntoView {
 // Playback
 // ----------------------------------------------------------------------------------------------
 
-const LANGS: &[(&str, &str)] = &[("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ja", "Japanese"), ("zh", "Chinese")];
-const SUB_LANGS: &[(&str, &str)] = &[("", "Off"), ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ja", "Japanese"), ("zh", "Chinese")];
+const LANGS: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("ja", "Japanese"),
+    ("zh", "Chinese"),
+];
+const SUB_LANGS: &[(&str, &str)] = &[
+    ("", "Off"),
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("ja", "Japanese"),
+    ("zh", "Chinese"),
+];
 
 #[component]
 pub fn Playback() -> impl IntoView {
@@ -740,7 +848,16 @@ pub fn Playback() -> impl IntoView {
 
 fn cond_values(kind: &str) -> &'static [&'static str] {
     match kind {
-        "source" => &["BluRay", "BluRay REMUX", "WEB-DL", "WEBRip", "HDTV", "DVDRip", "CAM", "TS"],
+        "source" => &[
+            "BluRay",
+            "BluRay REMUX",
+            "WEB-DL",
+            "WEBRip",
+            "HDTV",
+            "DVDRip",
+            "CAM",
+            "TS",
+        ],
         "codec" => &["x264", "x265", "xvid", "divx"],
         _ => &["480p", "576p", "720p", "1080p", "2160p"],
     }
@@ -795,7 +912,19 @@ fn condition_summary(conditions: &[Value]) -> String {
         .map(|c| {
             let required = c["required"].as_bool().unwrap_or(false);
             let negate = c["negate"].as_bool().unwrap_or(false);
-            format!("{}{}", if required { if negate { "✕ " } else { "✓ " } } else { "~ " }, s(c, "value"))
+            format!(
+                "{}{}",
+                if required {
+                    if negate {
+                        "✕ "
+                    } else {
+                        "✓ "
+                    }
+                } else {
+                    "~ "
+                },
+                s(c, "value")
+            )
         })
         .collect::<Vec<_>>()
         .join(" · ")
@@ -804,7 +933,12 @@ fn condition_summary(conditions: &[Value]) -> String {
 /// What a profile editor hands back on save: name, conditions, and its error and busy signals.
 type SaveArgs = (String, Vec<Value>, RwSignal<String>, RwSignal<bool>);
 #[component]
-fn ProfileEditor(name: String, conditions: Vec<Value>, on_save: Callback<SaveArgs>, on_cancel: Callback<()>) -> impl IntoView {
+fn ProfileEditor(
+    name: String,
+    conditions: Vec<Value>,
+    on_save: Callback<SaveArgs>,
+    on_cancel: Callback<()>,
+) -> impl IntoView {
     let name = RwSignal::new(name);
     let conditions = RwSignal::new(conditions);
     let busy = RwSignal::new(false);
@@ -865,7 +999,13 @@ pub fn Quality() -> impl IntoView {
         saving_default.set(true);
         msg.set(String::new());
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Patch, "/api/auth/profile/default-quality-profile", Some(json!({ "profileId": id }))).await {
+            match api::write::<Value>(
+                Method::Patch,
+                "/api/auth/profile/default-quality-profile",
+                Some(json!({ "profileId": id })),
+            )
+            .await
+            {
                 Ok(_) => {
                     default_id.set(id);
                     msg.set("Default saved.".into());
@@ -882,16 +1022,36 @@ pub fn Quality() -> impl IntoView {
         leptos::task::spawn_local(async move {
             let body = json!({ "name": name, "conditions": conditions });
             let result = match id {
-                None => api::post::<Value>("/api/automation/profiles", body).await.map_err(|e| if e.message.is_empty() { "Failed to create profile".to_owned() } else { e.message }),
-                Some(id) => api::write::<Value>(Method::Patch, format!("/api/quality-profiles/{id}"), Some(body)).await.map_err(|_| "Save failed".to_owned()),
+                None => api::post::<Value>("/api/automation/profiles", body)
+                    .await
+                    .map_err(|e| {
+                        if e.message.is_empty() {
+                            "Failed to create profile".to_owned()
+                        } else {
+                            e.message
+                        }
+                    }),
+                Some(id) => api::write::<Value>(
+                    Method::Patch,
+                    format!("/api/quality-profiles/{id}"),
+                    Some(body),
+                )
+                .await
+                .map_err(|_| "Save failed".to_owned()),
             };
             let _ = busy.try_set(false);
             match result {
                 Ok(_) => {
-                    if id.is_none() { creating.set(false) } else { editing.set(None) }
+                    if id.is_none() {
+                        creating.set(false)
+                    } else {
+                        editing.set(None)
+                    }
                     load();
                 }
-                Err(e) => { let _ = err.try_set(e); }
+                Err(e) => {
+                    let _ = err.try_set(e);
+                }
             }
         });
     };
@@ -900,7 +1060,9 @@ pub fn Quality() -> impl IntoView {
             return;
         }
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None).await;
+            let _ =
+                api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None)
+                    .await;
             if default_id.get_untracked() == Some(id) {
                 set_default(None);
             }
@@ -990,7 +1152,11 @@ pub fn Quality() -> impl IntoView {
 pub fn Advanced() -> impl IntoView {
     let clear = move |_| {
         if crate::browser::confirm("Clear all saved preferences? This cannot be undone.") {
-            for key in ["unified-playback-prefs", "unified-display-prefs", "unified-theme"] {
+            for key in [
+                "unified-playback-prefs",
+                "unified-display-prefs",
+                "unified-theme",
+            ] {
                 crate::browser::remove(key);
             }
             crate::browser::reload();
@@ -1043,7 +1209,10 @@ fn changelog() -> Vec<Release> {
         .map(|chunk| {
             let first = chunk.lines().next().unwrap_or("");
             let version = first.split(']').next().unwrap_or("?").trim().to_owned();
-            let date = first.split_once('—').map(|(_, d)| d.trim().to_owned()).unwrap_or_default();
+            let date = first
+                .split_once('—')
+                .map(|(_, d)| d.trim().to_owned())
+                .unwrap_or_default();
             let mut sections = Vec::new();
             let mut current: Option<(String, Vec<String>)> = None;
             for line in chunk.lines().skip(1) {
@@ -1051,12 +1220,16 @@ fn changelog() -> Vec<Release> {
                     if let Some(done) = current.take() {
                         sections.push(done);
                     }
-                    current = ["Added", "Changed", "Fixed", "Security", "Removed"].contains(&h.trim()).then(|| (h.trim().to_owned(), Vec::new()));
+                    current = ["Added", "Changed", "Fixed", "Security", "Removed"]
+                        .contains(&h.trim())
+                        .then(|| (h.trim().to_owned(), Vec::new()));
                 } else if line.starts_with("---") || line.starts_with("## ") {
                     if let Some(done) = current.take() {
                         sections.push(done);
                     }
-                } else if let (Some((_, bullets)), Some(b)) = (current.as_mut(), line.strip_prefix("- ")) {
+                } else if let (Some((_, bullets)), Some(b)) =
+                    (current.as_mut(), line.strip_prefix("- "))
+                {
                     bullets.push(b.replace("**", ""));
                 }
             }
@@ -1064,7 +1237,11 @@ fn changelog() -> Vec<Release> {
                 sections.push(done);
             }
             sections.retain(|(_, b)| !b.is_empty());
-            Release { version, date, sections }
+            Release {
+                version,
+                date,
+                sections,
+            }
         })
         .collect()
 }
@@ -1078,7 +1255,6 @@ const TIPS: [(&str, &str); 4] = [
 
 #[component]
 pub fn About() -> impl IntoView {
-
     view! {
         <Layout title="About">
             <div class="space-y-6">
@@ -1133,10 +1309,32 @@ pub fn About() -> impl IntoView {
 
 /// The player's shortcuts, shared with the player's own help overlay.
 pub const SHORTCUTS: [(&str, &[(&str, &str)]); 4] = [
-    ("Playback", &[("Space / K", "Play / Pause"), ("M", "Toggle mute"), ("F", "Toggle fullscreen"), (", .", "Step one frame backward / forward (while paused)")]),
-    ("Seeking", &[("← → / J L", "Seek ±10 seconds"), ("Shift + ← →", "Seek ±30 seconds"), ("0 – 9", "Seek to 0% – 90% of duration")]),
+    (
+        "Playback",
+        &[
+            ("Space / K", "Play / Pause"),
+            ("M", "Toggle mute"),
+            ("F", "Toggle fullscreen"),
+            (", .", "Step one frame backward / forward (while paused)"),
+        ],
+    ),
+    (
+        "Seeking",
+        &[
+            ("← → / J L", "Seek ±10 seconds"),
+            ("Shift + ← →", "Seek ±30 seconds"),
+            ("0 – 9", "Seek to 0% – 90% of duration"),
+        ],
+    ),
     ("Volume", &[("↑ ↓", "Volume ±10%")]),
-    ("Tracks & navigation", &[("S", "Cycle subtitle tracks (off → first → … → off)"), ("N", "Skip to next episode"), ("I", "Toggle stats overlay")]),
+    (
+        "Tracks & navigation",
+        &[
+            ("S", "Cycle subtitle tracks (off → first → … → off)"),
+            ("N", "Skip to next episode"),
+            ("I", "Toggle stats overlay"),
+        ],
+    ),
 ];
 
 #[component]
@@ -1185,7 +1383,11 @@ mod tests {
 
     #[test]
     fn share_strings_round_trip() {
-        let t = CustomTheme { id: "custom-1".into(), name: "Night ✨".into(), colors: ThemeColors::default() };
+        let t = CustomTheme {
+            id: "custom-1".into(),
+            name: "Night ✨".into(),
+            colors: ThemeColors::default(),
+        };
         let back = decode_share(&encode_share(&t)).expect("decodes");
         assert_eq!(back.name, "Night ✨");
         assert_eq!(back.colors, t.colors.sanitized());

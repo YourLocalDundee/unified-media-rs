@@ -26,7 +26,8 @@ fn joined(ms: Option<i64>) -> String {
 
 /// The one-time temporary-password dialog.
 fn temp_password_dialog(temp: RwSignal<Option<String>>) -> impl IntoView {
-    move || temp.get().map(|pw| view! {
+    move || {
+        temp.get().map(|pw| view! {
         <div class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" on:keydown=move |ev| if ev.key() == "Escape" { temp.set(None) }>
             <div role="dialog" aria-modal="true" class="rounded-xl border border-border bg-card p-6 max-w-sm w-full">
                 <h2 class="text-lg font-semibold mb-2">"Temporary Password"</h2>
@@ -36,6 +37,7 @@ fn temp_password_dialog(temp: RwSignal<Option<String>>) -> impl IntoView {
             </div>
         </div>
     })
+    }
 }
 
 #[component]
@@ -51,7 +53,13 @@ pub fn Users() -> impl IntoView {
     let temp = RwSignal::new(None::<String>);
     let fetch = move || {
         loading.set(true);
-        let qs = format!("page={}&search={}&role={}&status={}", page.get_untracked(), enc(&search.get_untracked()), enc(&role.get_untracked()), enc(&status.get_untracked()));
+        let qs = format!(
+            "page={}&search={}&role={}&status={}",
+            page.get_untracked(),
+            enc(&search.get_untracked()),
+            enc(&role.get_untracked()),
+            enc(&status.get_untracked())
+        );
         leptos::task::spawn_local(async move {
             if let Ok(d) = api::get::<Value>(format!("/api/admin/users?{qs}")).await {
                 let _ = data.try_set(Some(d));
@@ -67,7 +75,9 @@ pub fn Users() -> impl IntoView {
         fetch();
     });
     async fn action(id: String, act: &'static str, temp: RwSignal<Option<String>>) {
-        if let Ok(d) = api::post::<Value>(format!("/api/admin/users/{}/{act}", enc(&id)), json!({})).await {
+        if let Ok(d) =
+            api::post::<Value>(format!("/api/admin/users/{}/{act}", enc(&id)), json!({})).await
+        {
             if act == "reset-password" {
                 temp.set(d["tempPassword"].as_str().map(str::to_owned));
             }
@@ -99,12 +109,18 @@ pub fn Users() -> impl IntoView {
         }
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Delete, format!("/api/admin/users/{}", enc(&id)), None).await;
+            let _ = api::write::<Value>(
+                Method::Delete,
+                format!("/api/admin/users/{}", enc(&id)),
+                None,
+            )
+            .await;
             busy.set(false);
             fetch();
         });
     };
-    let filter_select = "rounded-lg border border-border bg-card px-3 py-2 text-sm focus:outline-none";
+    let filter_select =
+        "rounded-lg border border-border bg-card px-3 py-2 text-sm focus:outline-none";
     view! {
         <AdminLayout title="Users">
             <div class="space-y-6">
@@ -196,13 +212,21 @@ fn duration(sec: Option<f64>) -> String {
     match sec.filter(|s| *s != 0.0) {
         None => "—".into(),
         Some(sec) => {
-            let (h, m) = ((sec / 3600.0).floor() as i64, ((sec % 3600.0) / 60.0).floor() as i64);
-            if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") }
+            let (h, m) = (
+                (sec / 3600.0).floor() as i64,
+                ((sec % 3600.0) / 60.0).floor() as i64,
+            );
+            if h > 0 {
+                format!("{h}h {m}m")
+            } else {
+                format!("{m}m")
+            }
         }
     }
 }
 
-const TH: &str = "px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider";
+const TH: &str =
+    "px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider";
 
 fn head(cols: &'static [&'static str]) -> impl IntoView {
     view! { <thead><tr class="border-b border-border">{cols.iter().map(|h| view! { <th class=TH>{*h}</th> }).collect_view()}</tr></thead> }
@@ -226,7 +250,10 @@ pub fn UserDetail() -> impl IntoView {
     let reload = move || {
         let uid = id();
         leptos::task::spawn_local(async move {
-            let d = api::get::<Value>(format!("/api/admin/users/{}/monitoring", enc(&uid))).await.ok().filter(|d| d["user"].is_object());
+            let d = api::get::<Value>(format!("/api/admin/users/{}/monitoring", enc(&uid)))
+                .await
+                .ok()
+                .filter(|d| d["user"].is_object());
             let _ = data.try_set(d);
             let _ = loading.try_set(false);
         });
@@ -241,11 +268,32 @@ pub fn UserDetail() -> impl IntoView {
         let uid = enc(&id());
         leptos::task::spawn_local(async move {
             let result = match which {
-                "reset-password" => api::post::<Value>(format!("/api/admin/users/{uid}/reset-password"), json!({})).await.map(|d| temp.set(d["tempPassword"].as_str().map(str::to_owned))).map_err(|e| format!("Reset failed (HTTP {})", e.status)),
-                "suspend" | "activate" => api::post::<Value>(format!("/api/admin/users/{uid}/{which}"), json!({})).await.map(|_| ()).map_err(|e| format!("Action failed (HTTP {})", e.status)),
+                "reset-password" => {
+                    api::post::<Value>(format!("/api/admin/users/{uid}/reset-password"), json!({}))
+                        .await
+                        .map(|d| temp.set(d["tempPassword"].as_str().map(str::to_owned)))
+                        .map_err(|e| format!("Reset failed (HTTP {})", e.status))
+                }
+                "suspend" | "activate" => {
+                    api::post::<Value>(format!("/api/admin/users/{uid}/{which}"), json!({}))
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| format!("Action failed (HTTP {})", e.status))
+                }
                 other => {
-                    let body = match other { "force-pw-change" => json!({ "force_pw_change": 1 }), "promote" => json!({ "role": "admin" }), _ => json!({ "role": "user" }) };
-                    api::write::<Value>(Method::Patch, format!("/api/admin/users/{uid}"), Some(body)).await.map(|_| ()).map_err(|e| format!("Action failed (HTTP {})", e.status))
+                    let body = match other {
+                        "force-pw-change" => json!({ "force_pw_change": 1 }),
+                        "promote" => json!({ "role": "admin" }),
+                        _ => json!({ "role": "user" }),
+                    };
+                    api::write::<Value>(
+                        Method::Patch,
+                        format!("/api/admin/users/{uid}"),
+                        Some(body),
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("Action failed (HTTP {})", e.status))
                 }
             };
             match result {
@@ -256,17 +304,27 @@ pub fn UserDetail() -> impl IntoView {
         });
     };
     let delete = move || {
-        let name = data.get_untracked().map(|d| s(&d["user"], "username")).unwrap_or_default();
-        if !crate::browser::confirm(&format!("Delete user \"{name}\" permanently? This cannot be undone.")) {
+        let name = data
+            .get_untracked()
+            .map(|d| s(&d["user"], "username"))
+            .unwrap_or_default();
+        if !crate::browser::confirm(&format!(
+            "Delete user \"{name}\" permanently? This cannot be undone."
+        )) {
             return;
         }
         busy.set(true);
         error.set(None);
         let uid = enc(&id());
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Delete, format!("/api/admin/users/{uid}"), None).await {
+            match api::write::<Value>(Method::Delete, format!("/api/admin/users/{uid}"), None).await
+            {
                 Ok(_) => crate::browser::reload_to("/admin/users"),
-                Err(e) => error.set(Some(if e.status > 0 { format!("Delete failed (HTTP {})", e.status) } else { "Delete failed.".into() })),
+                Err(e) => error.set(Some(if e.status > 0 {
+                    format!("Delete failed (HTTP {})", e.status)
+                } else {
+                    "Delete failed.".into()
+                })),
             }
             busy.set(false);
         });

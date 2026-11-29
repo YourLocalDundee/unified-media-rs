@@ -55,7 +55,9 @@ pub fn AdminLayout(title: &'static str, children: ChildrenFn) -> impl IntoView {
 }
 
 /// Load a JSON page once in the browser, as the reference's admin pages did.
-fn load_once(path: impl Fn() -> String + Send + Sync + 'static) -> LocalResource<Result<Value, api::ApiError>> {
+fn load_once(
+    path: impl Fn() -> String + Send + Sync + 'static,
+) -> LocalResource<Result<Value, api::ApiError>> {
     LocalResource::new(move || api::get::<Value>(path()))
 }
 
@@ -440,14 +442,24 @@ pub fn AdminSettings() -> impl IntoView {
         saved.set(false);
         error.set(None);
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Put, "/api/admin/settings", Some(json!({ "auto_approve": if auto.get_untracked() { "1" } else { "0" } }))).await {
+            match api::write::<Value>(
+                Method::Put,
+                "/api/admin/settings",
+                Some(json!({ "auto_approve": if auto.get_untracked() { "1" } else { "0" } })),
+            )
+            .await
+            {
                 Ok(_) => {
                     saved.set(true);
                     crate::browser::after(2500, move || {
                         let _ = saved.try_set(false);
                     });
                 }
-                Err(e) => error.set(Some(if e.status > 0 { format!("Save failed (HTTP {})", e.status) } else { "Save failed.".into() })),
+                Err(e) => error.set(Some(if e.status > 0 {
+                    format!("Save failed (HTTP {})", e.status)
+                } else {
+                    "Save failed.".into()
+                })),
             }
             saving.set(false);
         });
@@ -532,17 +544,25 @@ pub fn Monitoring() -> impl IntoView {
     let filtered = Memo::new(move |_| {
         let q = search.get().to_lowercase();
         let f = filter.get();
-        users.get().into_iter().filter(|u| {
-            let active = n(u, "is_active") != 0.0;
-            if (f == "active" && !active) || (f == "suspended" && active) {
-                return false;
-            }
-            if q.is_empty() {
-                return true;
-            }
-            let field = |k: &str| s(u, k).to_lowercase();
-            field("username").contains(&q) || field("email").contains(&q) || s(u, "last_ip").contains(&q) || field("first_name").contains(&q) || field("last_name").contains(&q)
-        }).collect::<Vec<_>>()
+        users
+            .get()
+            .into_iter()
+            .filter(|u| {
+                let active = n(u, "is_active") != 0.0;
+                if (f == "active" && !active) || (f == "suspended" && active) {
+                    return false;
+                }
+                if q.is_empty() {
+                    return true;
+                }
+                let field = |k: &str| s(u, k).to_lowercase();
+                field("username").contains(&q)
+                    || field("email").contains(&q)
+                    || s(u, "last_ip").contains(&q)
+                    || field("first_name").contains(&q)
+                    || field("last_name").contains(&q)
+            })
+            .collect::<Vec<_>>()
     });
     let revoke_all = move || {
         if !crate::browser::confirm("Revoke ALL sessions for every user (except your own)? Everyone else will be logged out.") {
@@ -561,7 +581,9 @@ pub fn Monitoring() -> impl IntoView {
             revoking.set(false);
         });
     };
-    let total = move |k: &'static str| move || users.with(|l| l.iter().map(|u| n(u, k) as i64).sum::<i64>());
+    let total = move |k: &'static str| {
+        move || users.with(|l| l.iter().map(|u| n(u, k) as i64).sum::<i64>())
+    };
     view! {
         <AdminLayout title="User Monitoring">
             <div class="space-y-6">
@@ -674,9 +696,21 @@ pub fn Monitoring() -> impl IntoView {
 // ----------------------------------------------------------------------------------------------
 
 const ENV_VARS: [(&str, &str, bool); 3] = [
-    ("MEDIA_ROOTS", "Comma-separated absolute paths to media directories (e.g. /media/movies,/media/tv)", true),
-    ("TMDB_ACCESS_TOKEN", "TMDB API read access token — used for metadata enrichment (poster, overview, IDs)", true),
-    ("TRANSCODE_CACHE", "Directory for HLS transcode segments (default: /tmp/transcode)", false),
+    (
+        "MEDIA_ROOTS",
+        "Comma-separated absolute paths to media directories (e.g. /media/movies,/media/tv)",
+        true,
+    ),
+    (
+        "TMDB_ACCESS_TOKEN",
+        "TMDB API read access token — used for metadata enrichment (poster, overview, IDs)",
+        true,
+    ),
+    (
+        "TRANSCODE_CACHE",
+        "Directory for HLS transcode segments (default: /tmp/transcode)",
+        false,
+    ),
 ];
 
 #[component]
@@ -708,14 +742,21 @@ pub fn MediaServer() -> impl IntoView {
             let job = match api::post::<Value>("/api/media/scan", json!({})).await {
                 Ok(d) => s(&d, "jobId"),
                 Err(e) => {
-                    error.set(if e.status == 0 { "Network error while triggering scan.".into() } else { "Scan failed — check server logs for details.".into() });
+                    error.set(if e.status == 0 {
+                        "Network error while triggering scan.".into()
+                    } else {
+                        "Scan failed — check server logs for details.".into()
+                    });
                     scanning.set(false);
                     return;
                 }
             };
             for _ in 0..300 {
                 crate::browser::sleep(1000).await;
-                let Ok(j) = api::get::<Value>(format!("/api/jobs/{}", crate::ui::enc(&job))).await else { break };
+                let Ok(j) = api::get::<Value>(format!("/api/jobs/{}", crate::ui::enc(&job))).await
+                else {
+                    break;
+                };
                 match j["status"].as_str() {
                     Some("done") => {
                         if j["result"].is_object() {
@@ -726,7 +767,12 @@ pub fn MediaServer() -> impl IntoView {
                         return;
                     }
                     Some("failed") => {
-                        let _ = error.try_set(j["error"].as_str().unwrap_or("Scan failed — check server logs for details.").to_owned());
+                        let _ = error.try_set(
+                            j["error"]
+                                .as_str()
+                                .unwrap_or("Scan failed — check server logs for details.")
+                                .to_owned(),
+                        );
                         let _ = scanning.try_set(false);
                         return;
                     }
@@ -737,19 +783,21 @@ pub fn MediaServer() -> impl IntoView {
             let _ = scanning.try_set(false);
         });
     };
-    let stat = move |icon: AnyView, label: &'static str, key: &'static str| view! {
-        <div class="rounded-xl border border-border bg-card p-5 flex items-center gap-4">
-            <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">{icon}</div>
-            <div>
-                <p class="text-xs text-muted-foreground font-medium uppercase tracking-wider">{label}</p>
-                {move || if stats_loading.get() {
-                    icons::loader2("mt-1 h-5 w-5 animate-spin text-muted-foreground").into_any()
-                } else {
-                    let v = stats.get().map(|d| n(&d, key) as i64).unwrap_or(0);
-                    view! { <p class="text-2xl font-bold text-foreground tabular-nums">{crate::pages::library::thousands(v)}</p> }.into_any()
-                }}
+    let stat = move |icon: AnyView, label: &'static str, key: &'static str| {
+        view! {
+            <div class="rounded-xl border border-border bg-card p-5 flex items-center gap-4">
+                <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">{icon}</div>
+                <div>
+                    <p class="text-xs text-muted-foreground font-medium uppercase tracking-wider">{label}</p>
+                    {move || if stats_loading.get() {
+                        icons::loader2("mt-1 h-5 w-5 animate-spin text-muted-foreground").into_any()
+                    } else {
+                        let v = stats.get().map(|d| n(&d, key) as i64).unwrap_or(0);
+                        view! { <p class="text-2xl font-bold text-foreground tabular-nums">{crate::pages::library::thousands(v)}</p> }.into_any()
+                    }}
+                </div>
             </div>
-        </div>
+        }
     };
     view! {
         <AdminLayout title="Media Server">

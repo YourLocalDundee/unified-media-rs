@@ -36,16 +36,35 @@ fn status_badge(status: &str) -> &'static str {
 }
 
 fn type_badge(kind: &str) -> &'static str {
-    if kind == "movie" { "bg-purple-500/20 text-purple-400 border border-purple-500/30" } else { "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30" }
+    if kind == "movie" {
+        "bg-purple-500/20 text-purple-400 border border-purple-500/30"
+    } else {
+        "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
+    }
 }
 
 fn skip_reason(reason: &str) -> (&'static str, &'static str) {
     match reason {
-        "no_results" => ("No indexer hits", "bg-zinc-500/20 text-zinc-400 border border-zinc-500/30"),
-        "scope_mismatch" => ("Scope filter: no match", "bg-orange-500/20 text-orange-400 border border-orange-500/30"),
-        "language_mismatch" => ("Wrong language", "bg-violet-500/20 text-violet-400 border border-violet-500/30"),
-        "quality_reject" => ("Quality profile: rejected", "bg-amber-500/20 text-amber-400 border border-amber-500/30"),
-        "degenerate_scope" => ("Empty scope", "bg-red-500/20 text-red-400 border border-red-500/30"),
+        "no_results" => (
+            "No indexer hits",
+            "bg-zinc-500/20 text-zinc-400 border border-zinc-500/30",
+        ),
+        "scope_mismatch" => (
+            "Scope filter: no match",
+            "bg-orange-500/20 text-orange-400 border border-orange-500/30",
+        ),
+        "language_mismatch" => (
+            "Wrong language",
+            "bg-violet-500/20 text-violet-400 border border-violet-500/30",
+        ),
+        "quality_reject" => (
+            "Quality profile: rejected",
+            "bg-amber-500/20 text-amber-400 border border-amber-500/30",
+        ),
+        "degenerate_scope" => (
+            "Empty scope",
+            "bg-red-500/20 text-red-400 border border-red-500/30",
+        ),
         _ => ("", "bg-muted text-muted-foreground border border-border"),
     }
 }
@@ -140,7 +159,8 @@ pub fn Automation() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::get::<Value>("/api/automation/blocklist").await {
                 Ok(d) => {
-                    let _ = blocklist.try_set(d["blocklist"].as_array().cloned().unwrap_or_default());
+                    let _ =
+                        blocklist.try_set(d["blocklist"].as_array().cloned().unwrap_or_default());
                 }
                 Err(e) => {
                     let _ = block_error.try_set(format!("Failed to load blocklist ({})", e.status));
@@ -170,7 +190,11 @@ pub fn Automation() -> impl IntoView {
             }
             if let Ok(d) = api::get::<Value>("/api/admin/settings").await {
                 let get = |k: &str, def: &str| d[k].as_str().unwrap_or(def).to_owned();
-                gate.set((get("gate_min_seeders", "1"), get("gate_max_size_movie_gb", "100"), get("gate_max_size_tv_gb", "200")));
+                gate.set((
+                    get("gate_min_seeders", "1"),
+                    get("gate_max_size_movie_gb", "100"),
+                    get("gate_max_size_tv_gb", "200"),
+                ));
                 notify_on.set(get("notify_on_available", "1") == "1");
                 discord.set(get("notify_discord_webhook", ""));
                 ntfy.set(get("notify_ntfy_url", ""));
@@ -182,7 +206,10 @@ pub fn Automation() -> impl IntoView {
         gate_saving.set(true);
         gate_saved.set(false);
         gate_error.set(String::new());
-        let clean = |v: &str, def: &str| match v.trim().parse::<i64>() { Ok(n) if n >= 0 => n.to_string(), _ => def.to_owned() };
+        let clean = |v: &str, def: &str| match v.trim().parse::<i64>() {
+            Ok(n) if n >= 0 => n.to_string(),
+            _ => def.to_owned(),
+        };
         let (a, b, c) = gate.get_untracked();
         let payload = (clean(&a, "1"), clean(&b, "100"), clean(&c, "200"));
         leptos::task::spawn_local(async move {
@@ -202,7 +229,10 @@ pub fn Automation() -> impl IntoView {
         notify_saved.set(false);
         notify_error.set(String::new());
         notify_msg.set(String::new());
-        let (d, nt) = (discord.get_untracked().trim().to_owned(), ntfy.get_untracked().trim().to_owned());
+        let (d, nt) = (
+            discord.get_untracked().trim().to_owned(),
+            ntfy.get_untracked().trim().to_owned(),
+        );
         let on = notify_on.get_untracked();
         leptos::task::spawn_local(async move {
             let body = json!({ "notify_on_available": if on { "1" } else { "0" }, "notify_discord_webhook": d, "notify_ntfy_url": nt });
@@ -224,10 +254,35 @@ pub fn Automation() -> impl IntoView {
         leptos::task::spawn_local(async move {
             let msg = match api::post::<Value>("/api/admin/notify/test", json!({})).await {
                 Err(e) if e.status == 0 => e.to_string(),
-                Err(e) => if e.message.is_empty() { format!("Test failed (HTTP {})", e.status) } else { e.message },
+                Err(e) => {
+                    if e.message.is_empty() {
+                        format!("Test failed (HTTP {})", e.status)
+                    } else {
+                        e.message
+                    }
+                }
                 Ok(d) => {
-                    let parts: Vec<String> = d["results"].as_array().into_iter().flatten().map(|r| format!("{}: {}", s(r, "channel"), if r["ok"].as_bool() == Some(true) { "sent ✓".to_owned() } else { format!("failed ({})", r["error"].as_str().unwrap_or("error")) })).collect();
-                    if parts.is_empty() { "No channels configured.".into() } else { parts.join(" · ") }
+                    let parts: Vec<String> = d["results"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|r| {
+                            format!(
+                                "{}: {}",
+                                s(r, "channel"),
+                                if r["ok"].as_bool() == Some(true) {
+                                    "sent ✓".to_owned()
+                                } else {
+                                    format!("failed ({})", r["error"].as_str().unwrap_or("error"))
+                                }
+                            )
+                        })
+                        .collect();
+                    if parts.is_empty() {
+                        "No channels configured.".into()
+                    } else {
+                        parts.join(" · ")
+                    }
                 }
             };
             notify_msg.set(msg);
@@ -240,10 +295,18 @@ pub fn Automation() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/automation/upgrades", json!({})).await {
                 Ok(d) => {
-                    upgrade_msg.set(format!("Scanned {} movie(s), grabbed {} upgrade(s).", n(&d, "scanned") as i64, n(&d, "upgraded") as i64));
+                    upgrade_msg.set(format!(
+                        "Scanned {} movie(s), grabbed {} upgrade(s).",
+                        n(&d, "scanned") as i64,
+                        n(&d, "upgraded") as i64
+                    ));
                     fetch_upgrades();
                 }
-                Err(e) => upgrade_msg.set(if e.message.is_empty() { format!("Scan failed (HTTP {})", e.status) } else { e.message }),
+                Err(e) => upgrade_msg.set(if e.message.is_empty() {
+                    format!("Scan failed (HTTP {})", e.status)
+                } else {
+                    e.message
+                }),
             }
             upgrade_scanning.set(false);
         });
@@ -268,7 +331,11 @@ pub fn Automation() -> impl IntoView {
                     block_title.set(String::new());
                     fetch_block();
                 }
-                Err(e) => block_error.set(if e.message.is_empty() { format!("Block failed (HTTP {})", e.status) } else { e.message }),
+                Err(e) => block_error.set(if e.message.is_empty() {
+                    format!("Block failed (HTTP {})", e.status)
+                } else {
+                    e.message
+                }),
             }
             block_busy.set(false);
         });
@@ -276,18 +343,28 @@ pub fn Automation() -> impl IntoView {
     let block_remove = move |hash: String| {
         block_error.set(String::new());
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Delete, "/api/automation/blocklist", Some(json!({ "infoHash": hash }))).await {
+            match api::write::<Value>(
+                Method::Delete,
+                "/api/automation/blocklist",
+                Some(json!({ "infoHash": hash })),
+            )
+            .await
+            {
                 Ok(_) => fetch_block(),
                 Err(e) => block_error.set(format!("Unblock failed (HTTP {})", e.status)),
             }
         });
     };
     let delete_item = move |id: i64, title: String| {
-        if !crate::browser::confirm(&format!("Delete \"{title}\" from monitoring? This cannot be undone.")) {
+        if !crate::browser::confirm(&format!(
+            "Delete \"{title}\" from monitoring? This cannot be undone."
+        )) {
             return;
         }
         leptos::task::spawn_local(async move {
-            match api::write::<Value>(Method::Delete, format!("/api/automation/items/{id}"), None).await {
+            match api::write::<Value>(Method::Delete, format!("/api/automation/items/{id}"), None)
+                .await
+            {
                 Ok(_) => fetch_items(),
                 Err(_) => error.set("Failed to delete item".into()),
             }
@@ -313,29 +390,54 @@ pub fn Automation() -> impl IntoView {
         creating.set(true);
         let int = |v: String| v.trim().parse::<i64>().ok();
         let mut body = json!({ "title": title, "type": f_type.get_untracked() });
-        if let Some(y) = int(f_year.get_untracked()) { body["year"] = json!(y); }
-        if let Some(p) = int(f_profile.get_untracked()) { body["quality_profile_id"] = json!(p); }
-        if let Some(t) = int(f_tmdb.get_untracked()) { body["tmdb_id"] = json!(t); }
+        if let Some(y) = int(f_year.get_untracked()) {
+            body["year"] = json!(y);
+        }
+        if let Some(p) = int(f_profile.get_untracked()) {
+            body["quality_profile_id"] = json!(p);
+        }
+        if let Some(t) = int(f_tmdb.get_untracked()) {
+            body["tmdb_id"] = json!(t);
+        }
         let root = f_root.get_untracked();
-        if !root.is_empty() { body["root_path"] = json!(root); }
+        if !root.is_empty() {
+            body["root_path"] = json!(root);
+        }
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/automation/items", body).await {
                 Ok(_) => {
                     close_modal();
                     fetch_items();
                 }
-                Err(e) => f_error.set(if e.message.is_empty() { "Failed to add item".into() } else { e.message }),
+                Err(e) => f_error.set(if e.message.is_empty() {
+                    "Failed to add item".into()
+                } else {
+                    e.message
+                }),
             }
             creating.set(false);
         });
     };
-    let profile_name = move |id: i64| profiles.with(|l| l.iter().find(|p| n(p, "id") as i64 == id).map(|p| s(p, "name"))).unwrap_or_else(|| format!("#{id}"));
-    let gate_input = move |label: &'static str, hint: &'static str, get: fn(&(String, String, String)) -> String, set: fn(&mut (String, String, String), String)| view! {
-        <label class="flex flex-col gap-1">
-            <span class="text-xs text-muted-foreground">{label}</span>
-            <input type="number" min="0" prop:value=move || gate.with(get) on:input=move |ev| { let v = event_target_value(&ev); gate.update(|g| set(g, v)); } class=INPUT />
-            <span class="text-[11px] text-muted-foreground">{hint}</span>
-        </label>
+    let profile_name = move |id: i64| {
+        profiles
+            .with(|l| {
+                l.iter()
+                    .find(|p| n(p, "id") as i64 == id)
+                    .map(|p| s(p, "name"))
+            })
+            .unwrap_or_else(|| format!("#{id}"))
+    };
+    let gate_input = move |label: &'static str,
+                           hint: &'static str,
+                           get: fn(&(String, String, String)) -> String,
+                           set: fn(&mut (String, String, String), String)| {
+        view! {
+            <label class="flex flex-col gap-1">
+                <span class="text-xs text-muted-foreground">{label}</span>
+                <input type="number" min="0" prop:value=move || gate.with(get) on:input=move |ev| { let v = event_target_value(&ev); gate.update(|g| set(g, v)); } class=INPUT />
+                <span class="text-[11px] text-muted-foreground">{hint}</span>
+            </label>
+        }
     };
 
     view! {
@@ -688,7 +790,14 @@ fn ImportLists(profiles: RwSignal<Vec<Value>>) -> impl IntoView {
     });
     let save_trakt = move || {
         leptos::task::spawn_local(async move {
-            if api::write::<Value>(Method::Put, "/api/admin/settings", Some(json!({ "trakt_client_id": trakt.get_untracked().trim() }))).await.is_ok() {
+            if api::write::<Value>(
+                Method::Put,
+                "/api/admin/settings",
+                Some(json!({ "trakt_client_id": trakt.get_untracked().trim() })),
+            )
+            .await
+            .is_ok()
+            {
                 trakt_saved.set(true);
                 crate::browser::after(1800, move || {
                     let _ = trakt_saved.try_set(false);
@@ -711,14 +820,23 @@ fn ImportLists(profiles: RwSignal<Vec<Value>>) -> impl IntoView {
                     url.set(String::new());
                     fetch();
                 }
-                Err(e) => form_error.set(Some(if e.message.is_empty() { "Failed to add list".into() } else { e.message })),
+                Err(e) => form_error.set(Some(if e.message.is_empty() {
+                    "Failed to add list".into()
+                } else {
+                    e.message
+                })),
             }
         });
     };
     let toggle = move |id: i64, enabled: bool| {
         busy.set(Some(id));
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Patch, format!("/api/automation/import-lists/{id}"), Some(json!({ "enabled": !enabled }))).await;
+            let _ = api::write::<Value>(
+                Method::Patch,
+                format!("/api/automation/import-lists/{id}"),
+                Some(json!({ "enabled": !enabled })),
+            )
+            .await;
             busy.set(None);
             fetch();
         });
@@ -727,12 +845,28 @@ fn ImportLists(profiles: RwSignal<Vec<Value>>) -> impl IntoView {
         busy.set(Some(id));
         sync_msg.set(None);
         leptos::task::spawn_local(async move {
-            let msg = match api::post::<Value>(format!("/api/automation/import-lists/{id}/sync"), json!({})).await {
+            let msg = match api::post::<Value>(
+                format!("/api/automation/import-lists/{id}/sync"),
+                json!({}),
+            )
+            .await
+            {
                 Ok(d) => match d["error"].as_str() {
                     Some(e) => format!("{nm}: {e}"),
-                    None => format!("{nm}: added {} of {} seen", d["added"].as_i64().unwrap_or(0), d["seen"].as_i64().unwrap_or(0)),
+                    None => format!(
+                        "{nm}: added {} of {} seen",
+                        d["added"].as_i64().unwrap_or(0),
+                        d["seen"].as_i64().unwrap_or(0)
+                    ),
                 },
-                Err(e) => format!("{nm}: {}", if e.message.is_empty() { "added 0 of 0 seen".to_owned() } else { e.message }),
+                Err(e) => format!(
+                    "{nm}: {}",
+                    if e.message.is_empty() {
+                        "added 0 of 0 seen".to_owned()
+                    } else {
+                        e.message
+                    }
+                ),
             };
             sync_msg.set(Some(msg));
             busy.set(None);
@@ -740,12 +874,19 @@ fn ImportLists(profiles: RwSignal<Vec<Value>>) -> impl IntoView {
         });
     };
     let delete = move |id: i64, nm: String| {
-        if !crate::browser::confirm(&format!("Delete import list \"{nm}\"? Titles already added stay in the library.")) {
+        if !crate::browser::confirm(&format!(
+            "Delete import list \"{nm}\"? Titles already added stay in the library."
+        )) {
             return;
         }
         busy.set(Some(id));
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Delete, format!("/api/automation/import-lists/{id}"), None).await;
+            let _ = api::write::<Value>(
+                Method::Delete,
+                format!("/api/automation/import-lists/{id}"),
+                None,
+            )
+            .await;
             busy.set(None);
             fetch();
         });
@@ -832,7 +973,11 @@ pub fn Bridge() -> impl IntoView {
                     let _ = items.try_set(l);
                 }
                 Err(e) => {
-                    let _ = error.try_set(Some(if e.status == 0 { e.message } else { format!("Error: HTTP {}", e.status) }));
+                    let _ = error.try_set(Some(if e.status == 0 {
+                        e.message
+                    } else {
+                        format!("Error: HTTP {}", e.status)
+                    }));
                 }
             }
             let _ = loading.try_set(false);
@@ -850,16 +995,35 @@ pub fn Bridge() -> impl IntoView {
             let msg = match api::post::<Value>("/api/automation/sync", json!({})).await {
                 Ok(d) => {
                     let c = d["updated"].as_i64().unwrap_or(0);
-                    if c > 0 { format!("{c} item{} updated", if c == 1 { "" } else { "s" }) } else { "Nothing new found".into() }
+                    if c > 0 {
+                        format!("{c} item{} updated", if c == 1 { "" } else { "s" })
+                    } else {
+                        "Nothing new found".into()
+                    }
                 }
-                Err(e) => format!("Error: {}", if e.message.is_empty() { "Unknown error".to_owned() } else { e.message }),
+                Err(e) => format!(
+                    "Error: {}",
+                    if e.message.is_empty() {
+                        "Unknown error".to_owned()
+                    } else {
+                        e.message
+                    }
+                ),
             };
             sync_result.set(Some(msg));
             fetch();
             syncing.set(false);
         });
     };
-    let count = move |st: Option<&'static str>| move || items.with(|l| l.iter().filter(|i| st.is_none_or(|st| s(i, "status") == st)).count());
+    let count = move |st: Option<&'static str>| {
+        move || {
+            items.with(|l| {
+                l.iter()
+                    .filter(|i| st.is_none_or(|st| s(i, "status") == st))
+                    .count()
+            })
+        }
+    };
     view! {
         <AdminLayout title="Request Bridge">
             <div class="space-y-6">

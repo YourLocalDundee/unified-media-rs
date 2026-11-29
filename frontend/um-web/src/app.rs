@@ -111,7 +111,8 @@ fn register_service_worker() {
         // Only on a secure origin: elsewhere (plain http on the LAN) the browser has no
         // serviceWorker at all, and calling into it throws.
         let navigator = window.navigator();
-        let container = js_sys::Reflect::get(&navigator, &"serviceWorker".into()).unwrap_or_default();
+        let container =
+            js_sys::Reflect::get(&navigator, &"serviceWorker".into()).unwrap_or_default();
         if window.is_secure_context() && !container.is_undefined() && !container.is_null() {
             let _ = navigator.service_worker().register("/sw.js");
         }

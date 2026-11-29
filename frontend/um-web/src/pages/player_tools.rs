@@ -17,16 +17,30 @@ use super::player::{Chapter, V};
 use crate::{browser, icons};
 
 const RATES: [f64; 10] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
-const EQ_FREQUENCIES: [f64; 10] = [60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 12000.0, 14000.0, 16000.0];
+const EQ_FREQUENCIES: [f64; 10] = [
+    60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 12000.0, 14000.0, 16000.0,
+];
 const EQ_PRESETS: [(&str, [f64; 10]); 8] = [
     ("Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    ("Rock", [4.5, 3.0, -2.0, -4.0, -2.0, 2.0, 5.0, 6.0, 6.0, 6.0]),
-    ("Pop", [-1.5, 4.5, 7.0, 8.0, 6.5, 3.0, -1.5, -2.5, -2.5, -3.0]),
+    (
+        "Rock",
+        [4.5, 3.0, -2.0, -4.0, -2.0, 2.0, 5.0, 6.0, 6.0, 6.0],
+    ),
+    (
+        "Pop",
+        [-1.5, 4.5, 7.0, 8.0, 6.5, 3.0, -1.5, -2.5, -2.5, -3.0],
+    ),
     ("Jazz", [4.0, 3.0, 1.0, 2.0, -2.0, -2.0, 0.0, 1.0, 3.0, 4.0]),
-    ("Classical", [5.0, 4.0, 3.0, 2.0, -2.0, -2.0, 0.0, 2.0, 3.0, 4.0]),
+    (
+        "Classical",
+        [5.0, 4.0, 3.0, 2.0, -2.0, -2.0, 0.0, 2.0, 3.0, 4.0],
+    ),
     ("Bass", [5.0, 4.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
     ("Treble", [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0]),
-    ("Vocal", [-2.0, 0.0, 3.0, 5.0, 5.0, 5.0, 3.0, 2.0, 0.0, -2.0]),
+    (
+        "Vocal",
+        [-2.0, 0.0, 3.0, 5.0, 5.0, 5.0, 3.0, 2.0, 0.0, -2.0],
+    ),
 ];
 
 const ON: &str = "bg-white text-black font-semibold";
@@ -53,13 +67,23 @@ fn short_time(s: f64) -> String {
 /// `mm:ss`, as bookmarks and chapters show them.
 fn mm_ss(s: f64) -> String {
     let s = s.max(0.0);
-    format!("{:02}:{:02}", (s / 60.0).floor() as i64, (s % 60.0).floor() as i64)
+    format!(
+        "{:02}:{:02}",
+        (s / 60.0).floor() as i64,
+        (s % 60.0).floor() as i64
+    )
 }
 
 /// `hh:mm:ss.mmm`, as frame step shows the position.
 fn detailed_time(s: f64) -> String {
     let s = s.max(0.0);
-    format!("{:02}:{:02}:{:02}.{:03}", (s / 3600.0).floor() as i64, ((s % 3600.0) / 60.0).floor() as i64, (s % 60.0).floor() as i64, ((s % 1.0) * 1000.0).floor() as i64)
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        (s / 3600.0).floor() as i64,
+        ((s % 3600.0) / 60.0).floor() as i64,
+        (s % 60.0).floor() as i64,
+        ((s % 1.0) * 1000.0).floor() as i64
+    )
 }
 
 /// `MM:SS` or `HH:MM:SS` to seconds.
@@ -68,7 +92,10 @@ fn parse_time(input: &str) -> Option<f64> {
     if !(2..=3).contains(&parts.len()) {
         return None;
     }
-    let nums: Vec<f64> = parts.iter().map(|p| p.trim().parse::<f64>().ok()).collect::<Option<_>>()?;
+    let nums: Vec<f64> = parts
+        .iter()
+        .map(|p| p.trim().parse::<f64>().ok())
+        .collect::<Option<_>>()?;
     Some(match nums.as_slice() {
         [m, s] => m * 60.0 + s,
         [h, m, s] => h * 3600.0 + m * 60.0 + s,
@@ -91,17 +118,35 @@ struct Effects {
 
 impl Default for Effects {
     fn default() -> Self {
-        Self { brightness: 100.0, contrast: 100.0, saturation: 100.0, hue: 0.0, blur: 0.0, grayscale: false, invert: false, sepia: false }
+        Self {
+            brightness: 100.0,
+            contrast: 100.0,
+            saturation: 100.0,
+            hue: 0.0,
+            blur: 0.0,
+            grayscale: false,
+            invert: false,
+            sepia: false,
+        }
     }
 }
 
 impl Effects {
     fn css(&self) -> String {
-        let mut parts = vec![format!("brightness({}%)", self.brightness), format!("contrast({}%)", self.contrast), format!("saturate({}%)", self.saturation), format!("hue-rotate({}deg)", self.hue)];
+        let mut parts = vec![
+            format!("brightness({}%)", self.brightness),
+            format!("contrast({}%)", self.contrast),
+            format!("saturate({}%)", self.saturation),
+            format!("hue-rotate({}deg)", self.hue),
+        ];
         if self.blur > 0.0 {
             parts.push(format!("blur({}px)", self.blur));
         }
-        for (on, f) in [(self.grayscale, "grayscale(100%)"), (self.invert, "invert(100%)"), (self.sepia, "sepia(100%)")] {
+        for (on, f) in [
+            (self.grayscale, "grayscale(100%)"),
+            (self.invert, "invert(100%)"),
+            (self.sepia, "sepia(100%)"),
+        ] {
             if on {
                 parts.push(f.into());
             }
@@ -122,7 +167,13 @@ struct Transform {
 
 impl Default for Transform {
     fn default() -> Self {
-        Self { rotate: 0, flip_h: false, flip_v: false, zoom: 1.0, alignment: "center center".into() }
+        Self {
+            rotate: 0,
+            flip_h: false,
+            flip_v: false,
+            zoom: 1.0,
+            alignment: "center center".into(),
+        }
     }
 }
 
@@ -159,7 +210,15 @@ struct SubStyle {
 
 impl Default for SubStyle {
     fn default() -> Self {
-        Self { delay: 0, font_size: "100%".into(), color: "#ffffff".into(), background: "transparent".into(), align: "center".into(), shadow: "outline".into(), opacity: 100 }
+        Self {
+            delay: 0,
+            font_size: "100%".into(),
+            color: "#ffffff".into(),
+            background: "transparent".into(),
+            align: "center".into(),
+            shadow: "outline".into(),
+            opacity: 100,
+        }
     }
 }
 
@@ -259,10 +318,22 @@ pub mod audio {
         if CHAIN.with(|c| c.borrow().is_some()) {
             return true;
         }
-        let Some(ctor) = get(&window(), "AudioContext").and_then(|f| f.dyn_into::<Function>().ok()) else { return false };
-        let Ok(ctx) = Reflect::construct(&ctor, &js_sys::Array::new()) else { return false };
-        let Some(source) = call(&ctx, "createMediaElementSource", &[JsValue::from(video.clone())]) else { return false };
-        let make = |name: &str, args: &[JsValue]| call(&ctx, name, args).unwrap_or(JsValue::UNDEFINED);
+        let Some(ctor) = get(&window(), "AudioContext").and_then(|f| f.dyn_into::<Function>().ok())
+        else {
+            return false;
+        };
+        let Ok(ctx) = Reflect::construct(&ctor, &js_sys::Array::new()) else {
+            return false;
+        };
+        let Some(source) = call(
+            &ctx,
+            "createMediaElementSource",
+            &[JsValue::from(video.clone())],
+        ) else {
+            return false;
+        };
+        let make =
+            |name: &str, args: &[JsValue]| call(&ctx, name, args).unwrap_or(JsValue::UNDEFINED);
         let eq: Vec<JsValue> = EQ_FREQUENCIES
             .iter()
             .map(|f| {
@@ -275,7 +346,13 @@ pub mod audio {
             })
             .collect();
         let compressor = make("createDynamicsCompressor", &[]);
-        for (p, v) in [("threshold", -24.0), ("knee", 30.0), ("ratio", 12.0), ("attack", 0.003), ("release", 0.25)] {
+        for (p, v) in [
+            ("threshold", -24.0),
+            ("knee", 30.0),
+            ("ratio", 12.0),
+            ("attack", 0.003),
+            ("release", 0.25),
+        ] {
             set_param(&compressor, p, v);
         }
         let gain = make("createGain", &[]);
@@ -301,7 +378,21 @@ pub mod audio {
         set_param(&kl, "gain", 1.0);
         let kr = make("createGain", &[]);
         set_param(&kr, "gain", -1.0);
-        CHAIN.with(|c| *c.borrow_mut() = Some(Chain { ctx, source, eq, compressor, gain, panner, analyser, splitter, merger, kl, kr }));
+        CHAIN.with(|c| {
+            *c.borrow_mut() = Some(Chain {
+                ctx,
+                source,
+                eq,
+                compressor,
+                gain,
+                panner,
+                analyser,
+                splitter,
+                merger,
+                kl,
+                kr,
+            })
+        });
         true
     }
 
@@ -315,14 +406,19 @@ pub mod audio {
 
     /// RMS of the analyser's current time-domain window.
     pub fn rms(c: &Chain) -> f64 {
-        let n = get(&c.analyser, "frequencyBinCount").and_then(|v| v.as_f64()).unwrap_or(128.0) as u32;
+        let n = get(&c.analyser, "frequencyBinCount")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(128.0) as u32;
         let buf = js_sys::Uint8Array::new_with_length(n);
         call(&c.analyser, "getByteTimeDomainData", &[buf.clone().into()]);
         let data = buf.to_vec();
         if data.is_empty() {
             return 0.0;
         }
-        let sum: f64 = data.iter().map(|b| (f64::from(*b) / 128.0 - 1.0).powi(2)).sum();
+        let sum: f64 = data
+            .iter()
+            .map(|b| (f64::from(*b) / 128.0 - 1.0).powi(2))
+            .sum();
         (sum / data.len() as f64).sqrt()
     }
 
@@ -338,7 +434,10 @@ pub mod audio {
         WATCHERS.with(|w| {
             w.borrow_mut().retain(|(n, cb)| {
                 if *n == name {
-                    let _ = video.remove_event_listener_with_callback("timeupdate", cb.as_ref().unchecked_ref());
+                    let _ = video.remove_event_listener_with_callback(
+                        "timeupdate",
+                        cb.as_ref().unchecked_ref(),
+                    );
                     false
                 } else {
                     true
@@ -363,7 +462,20 @@ pub mod audio {
     pub fn close() {
         WATCHERS.with(|w| w.borrow_mut().clear());
         if let Some(c) = CHAIN.with(|c| c.borrow_mut().take()) {
-            for node in [&c.source, &c.compressor, &c.gain, &c.panner, &c.analyser, &c.splitter, &c.merger, &c.kl, &c.kr].into_iter().chain(c.eq.iter()) {
+            for node in [
+                &c.source,
+                &c.compressor,
+                &c.gain,
+                &c.panner,
+                &c.analyser,
+                &c.splitter,
+                &c.merger,
+                &c.kl,
+                &c.kr,
+            ]
+            .into_iter()
+            .chain(c.eq.iter())
+            {
                 disconnect(node, &[]);
             }
             crate::pages::player::js::quiet(call(&c.ctx, "close", &[]));
@@ -410,7 +522,16 @@ pub struct Targets {
 }
 
 #[component]
-pub fn ToolsPanel(v: V, current: RwSignal<f64>, duration: RwSignal<f64>, item_id: String, item_title: String, chapters: Vec<Chapter>, targets: Targets, on_close: Callback<()>) -> impl IntoView {
+pub fn ToolsPanel(
+    v: V,
+    current: RwSignal<f64>,
+    duration: RwSignal<f64>,
+    item_id: String,
+    item_title: String,
+    chapters: Vec<Chapter>,
+    targets: Targets,
+    on_close: Callback<()>,
+) -> impl IntoView {
     let tab = RwSignal::new(Tab::Playback);
     let item_id = StoredValue::new(item_id);
     let item_title = StoredValue::new(item_title);
@@ -458,7 +579,10 @@ fn Speed(v: V) -> impl IntoView {
     let rate = RwSignal::new(v.rate());
     Effect::new(move |done: Option<()>| {
         if done.is_none() {
-            if let Some(r) = browser::load("unified-player-speed").and_then(|s| s.parse::<f64>().ok()).filter(|r| RATES.contains(r)) {
+            if let Some(r) = browser::load("unified-player-speed")
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|r| RATES.contains(r))
+            {
                 v.set_rate(r);
                 rate.set(r);
             } else {
@@ -556,8 +680,12 @@ fn FrameStep(v: V, current: RwSignal<f64>) -> impl IntoView {
             let slot2 = slot.clone();
             let v2 = video.clone();
             *slot.borrow_mut() = Some(Closure::new(move |_now: JsValue, md: JsValue| {
-                let media = get(&md, "mediaTime").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let frames = get(&md, "presentedFrames").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let media = get(&md, "mediaTime")
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(0.0);
+                let frames = get(&md, "presentedFrames")
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(0.0);
                 let start = *first.borrow();
                 match start {
                     None => *first.borrow_mut() = Some((media, frames)),
@@ -573,11 +701,19 @@ fn FrameStep(v: V, current: RwSignal<f64>) -> impl IntoView {
                     }
                 }
                 if let Some(cb) = slot2.borrow().as_ref() {
-                    call(&v2, "requestVideoFrameCallback", &[cb.as_ref().unchecked_ref::<JsValue>().clone()]);
+                    call(
+                        &v2,
+                        "requestVideoFrameCallback",
+                        &[cb.as_ref().unchecked_ref::<JsValue>().clone()],
+                    );
                 }
             }));
             if let Some(cb) = slot.borrow().as_ref() {
-                call(&video, "requestVideoFrameCallback", &[cb.as_ref().unchecked_ref::<JsValue>().clone()]);
+                call(
+                    &video,
+                    "requestVideoFrameCallback",
+                    &[cb.as_ref().unchecked_ref::<JsValue>().clone()],
+                );
             }
             // The callback chain owns itself until it stops asking for frames.
             std::mem::forget(slot);
@@ -664,21 +800,29 @@ fn VideoEffects(filter: RwSignal<String>) -> impl IntoView {
         filter.set(next.css());
         store(EFFECTS_KEY, &next);
     };
-    let range = move |label: &'static str, min: f64, max: f64, step: f64, unit: &'static str, get: fn(&Effects) -> f64, set: fn(&mut Effects, f64)| view! {
-        <div class="flex items-center gap-3">
-            <span class="w-24 text-sm text-zinc-300">{label}</span>
-            <input
-                type="range" min=min max=max step=step
-                prop:value=move || fx.with(get)
-                on:input=move |ev| {
-                    let mut next = fx.get_untracked();
-                    set(&mut next, event_target_value(&ev).parse().unwrap_or(0.0));
-                    apply(next);
-                }
-                class="flex-1 accent-white"
-            />
-            <span class="w-12 text-right text-sm text-zinc-400 tabular-nums">{move || format!("{}{unit}", fx.with(get))}</span>
-        </div>
+    let range = move |label: &'static str,
+                      min: f64,
+                      max: f64,
+                      step: f64,
+                      unit: &'static str,
+                      get: fn(&Effects) -> f64,
+                      set: fn(&mut Effects, f64)| {
+        view! {
+            <div class="flex items-center gap-3">
+                <span class="w-24 text-sm text-zinc-300">{label}</span>
+                <input
+                    type="range" min=min max=max step=step
+                    prop:value=move || fx.with(get)
+                    on:input=move |ev| {
+                        let mut next = fx.get_untracked();
+                        set(&mut next, event_target_value(&ev).parse().unwrap_or(0.0));
+                        apply(next);
+                    }
+                    class="flex-1 accent-white"
+                />
+                <span class="w-12 text-right text-sm text-zinc-400 tabular-nums">{move || format!("{}{unit}", fx.with(get))}</span>
+            </div>
+        }
     };
     view! {
         <div class="flex flex-col gap-2 p-3">
@@ -744,11 +888,24 @@ fn TransformTool(transform: RwSignal<String>, alignment: RwSignal<String>) -> im
         f(&mut next);
         apply(next);
     };
-    let chip = move |on: bool| format!("px-3 py-1 rounded text-sm font-medium transition-colors {}", if on { "bg-white text-black" } else { OFF });
+    let chip = move |on: bool| {
+        format!(
+            "px-3 py-1 rounded text-sm font-medium transition-colors {}",
+            if on { "bg-white text-black" } else { OFF }
+        )
+    };
     let grid = [
         [("↖", "top left"), ("↑", "top center"), ("↗", "top right")],
-        [("←", "center left"), ("·", "center center"), ("→", "center right")],
-        [("↙", "bottom left"), ("↓", "bottom center"), ("↘", "bottom right")],
+        [
+            ("←", "center left"),
+            ("·", "center center"),
+            ("→", "center right"),
+        ],
+        [
+            ("↙", "bottom left"),
+            ("↓", "bottom center"),
+            ("↘", "bottom right"),
+        ],
     ];
     view! {
         <div class="flex flex-col gap-4 p-3">
@@ -819,29 +976,53 @@ fn shift_cues(v: V, ms: i64) {
         let _ = window();
         let tracks = get(&JsValue::from(el), "textTracks");
         let Some(tracks) = tracks else { return };
-        let n = get(&tracks, "length").and_then(|x| x.as_f64()).unwrap_or(0.0) as u32;
+        let n = get(&tracks, "length")
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0) as u32;
         let shift = ms as f64 / 1000.0;
         for i in 0..n {
-            let Some(track) = js_sys::Reflect::get_u32(&tracks, i).ok() else { continue };
-            let Some(cues) = get(&track, "cues") else { continue };
+            let Some(track) = js_sys::Reflect::get_u32(&tracks, i).ok() else {
+                continue;
+            };
+            let Some(cues) = get(&track, "cues") else {
+                continue;
+            };
             let count = get(&cues, "length").and_then(|x| x.as_f64()).unwrap_or(0.0) as u32;
             for c in 0..count {
-                let Ok(cue) = js_sys::Reflect::get_u32(&cues, c) else { continue };
-                let Some(cue_obj) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Object>(&cue) else { continue };
+                let Ok(cue) = js_sys::Reflect::get_u32(&cues, c) else {
+                    continue;
+                };
+                let Some(cue_obj) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Object>(&cue) else {
+                    continue;
+                };
                 let orig = ORIGINAL.with(|m| {
                     let have = m.get(cue_obj);
                     if have.is_undefined() {
-                        let pair = js_sys::Array::of2(&get(&cue, "startTime").unwrap_or(0.into()), &get(&cue, "endTime").unwrap_or(0.into()));
+                        let pair = js_sys::Array::of2(
+                            &get(&cue, "startTime").unwrap_or(0.into()),
+                            &get(&cue, "endTime").unwrap_or(0.into()),
+                        );
                         m.set(cue_obj, &pair);
                         pair.into()
                     } else {
                         have
                     }
                 });
-                let start = js_sys::Reflect::get_u32(&orig, 0).ok().and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let end = js_sys::Reflect::get_u32(&orig, 1).ok().and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let _ = js_sys::Reflect::set(&cue, &"startTime".into(), &(start + shift).max(0.0).into());
-                let _ = js_sys::Reflect::set(&cue, &"endTime".into(), &(end + shift).max(0.0).into());
+                let start = js_sys::Reflect::get_u32(&orig, 0)
+                    .ok()
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(0.0);
+                let end = js_sys::Reflect::get_u32(&orig, 1)
+                    .ok()
+                    .and_then(|x| x.as_f64())
+                    .unwrap_or(0.0);
+                let _ = js_sys::Reflect::set(
+                    &cue,
+                    &"startTime".into(),
+                    &(start + shift).max(0.0).into(),
+                );
+                let _ =
+                    js_sys::Reflect::set(&cue, &"endTime".into(), &(end + shift).max(0.0).into());
             }
         }
         let _ = call;
@@ -856,7 +1037,9 @@ fn inject_cue_style(css: &str) {
         let el = match doc.get_element_by_id("unified-subtitle-cue") {
             Some(el) => el,
             None => {
-                let Ok(el) = doc.create_element("style") else { return };
+                let Ok(el) = doc.create_element("style") else {
+                    return;
+                };
                 el.set_id("unified-subtitle-cue");
                 if let Some(head) = doc.head() {
                     let _ = head.append_child(&el);
@@ -892,13 +1075,18 @@ fn SubtitleTools(v: V) -> impl IntoView {
     let adjust = move |d: i64| style.update(|s| s.delay = (s.delay + d).clamp(-5000, 5000));
     let select_class = "rounded bg-zinc-700 border border-zinc-600 px-2 py-1 text-sm text-zinc-100";
     let btn = "px-2 py-1 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-sm";
-    let select = move |title: &'static str, options: &'static [(&'static str, &'static str)], get: fn(&SubStyle) -> String, set: fn(&mut SubStyle, String)| view! {
-        <div>
-            <p class=HEAD>{title}</p>
-            <select class=select_class on:change=move |ev| { let v = event_target_value(&ev); style.update(|s| set(s, v)); }>
-                {options.iter().map(|(value, label)| view! { <option value=*value selected=move || style.with(get) == *value>{*label}</option> }).collect_view()}
-            </select>
-        </div>
+    let select = move |title: &'static str,
+                       options: &'static [(&'static str, &'static str)],
+                       get: fn(&SubStyle) -> String,
+                       set: fn(&mut SubStyle, String)| {
+        view! {
+            <div>
+                <p class=HEAD>{title}</p>
+                <select class=select_class on:change=move |ev| { let v = event_target_value(&ev); style.update(|s| set(s, v)); }>
+                    {options.iter().map(|(value, label)| view! { <option value=*value selected=move || style.with(get) == *value>{*label}</option> }).collect_view()}
+                </select>
+            </div>
+        }
     };
     view! {
         <div class="flex flex-col gap-5">
@@ -1094,8 +1282,17 @@ fn AudioTools(v: V) -> impl IntoView {
         if chain(v) {
             if let Some(el) = v.el() {
                 audio::watch(&el, "gate", move || {
-                    let (limit, g) = (threshold.try_get_untracked().unwrap_or(0.05), gain.try_get_untracked().unwrap_or(1.0));
-                    audio::with(|c| audio::set_param(&c.gain, "gain", if audio::rms(c) < limit { 0.01 } else { g }));
+                    let (limit, g) = (
+                        threshold.try_get_untracked().unwrap_or(0.05),
+                        gain.try_get_untracked().unwrap_or(1.0),
+                    );
+                    audio::with(|c| {
+                        audio::set_param(
+                            &c.gain,
+                            "gain",
+                            if audio::rms(c) < limit { 0.01 } else { g },
+                        )
+                    });
                 });
             }
         }
@@ -1113,7 +1310,12 @@ fn AudioTools(v: V) -> impl IntoView {
     });
 
     let toggle = move |sig: RwSignal<bool>, active_class: &'static str| {
-        move || format!("rounded px-3 py-1.5 text-sm font-medium transition-colors {}", if sig.get() { active_class } else { OFF })
+        move || {
+            format!(
+                "rounded px-3 py-1.5 text-sm font-medium transition-colors {}",
+                if sig.get() { active_class } else { OFF }
+            )
+        }
     };
     let label = move |sig: RwSignal<bool>| move || if sig.get() { "Active" } else { "Off" };
     let head = "text-zinc-400 text-xs uppercase tracking-wide";
@@ -1304,7 +1506,10 @@ fn new_id() -> String {
     #[cfg(feature = "hydrate")]
     {
         use crate::pages::player::js::{call, get, window};
-        if let Some(id) = get(&window(), "crypto").and_then(|c| call(&c, "randomUUID", &[])).and_then(|v| v.as_string()) {
+        if let Some(id) = get(&window(), "crypto")
+            .and_then(|c| call(&c, "randomUUID", &[]))
+            .and_then(|v| v.as_string())
+        {
             return id;
         }
     }
@@ -1432,14 +1637,28 @@ fn Chapters(v: V, current: RwSignal<f64>, chapters: Vec<Chapter>) -> impl IntoVi
     if chapters.is_empty() {
         return view! { <div><p class=LABEL>"Chapters"</p><p class="text-zinc-500 text-sm">"No chapters available"</p></div> }.into_any();
     }
-    let times: Vec<f64> = chapters.iter().map(|c| c.start_position_ticks as f64 / 10_000_000.0).collect();
+    let times: Vec<f64> = chapters
+        .iter()
+        .map(|c| c.start_position_ticks as f64 / 10_000_000.0)
+        .collect();
     let times = StoredValue::new(times);
     let count = chapters.len() as i64;
     let index = Memo::new(move |_| {
         let t = current.get();
-        times.with_value(|ts| ts.iter().rposition(|s| *s <= t).map(|i| i as i64).unwrap_or(-1))
+        times.with_value(|ts| {
+            ts.iter()
+                .rposition(|s| *s <= t)
+                .map(|i| i as i64)
+                .unwrap_or(-1)
+        })
     });
-    let go = move |i: i64| times.with_value(|ts| if let Some(t) = ts.get(i as usize) { v.set_time(*t) });
+    let go = move |i: i64| {
+        times.with_value(|ts| {
+            if let Some(t) = ts.get(i as usize) {
+                v.set_time(*t)
+            }
+        })
+    };
     let btn = "flex items-center gap-1 bg-zinc-700 hover:bg-zinc-600 text-white text-sm rounded px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed";
     view! {
         <div>
@@ -1478,12 +1697,18 @@ fn snapshot(v: V, title: &str) -> bool {
         if w == 0 || h == 0 {
             return false;
         }
-        let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return false };
-        let Ok(canvas) = doc.create_element("canvas") else { return false };
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+            return false;
+        };
+        let Ok(canvas) = doc.create_element("canvas") else {
+            return false;
+        };
         let canvas: JsValue = canvas.into();
         let _ = js_sys::Reflect::set(&canvas, &"width".into(), &w.into());
         let _ = js_sys::Reflect::set(&canvas, &"height".into(), &h.into());
-        let Some(ctx) = call(&canvas, "getContext", &["2d".into()]) else { return false };
+        let Some(ctx) = call(&canvas, "getContext", &["2d".into()]) else {
+            return false;
+        };
         if js_sys::Reflect::get(&ctx, &"drawImage".into()).is_err() {
             return false;
         }
@@ -1495,8 +1720,12 @@ fn snapshot(v: V, title: &str) -> bool {
             if blob.is_null() || blob.is_undefined() {
                 return;
             }
-            let Some(url_ns) = get(&crate::pages::player::js::window(), "URL") else { return };
-            let Some(url) = call(&url_ns, "createObjectURL", &[blob]) else { return };
+            let Some(url_ns) = get(&crate::pages::player::js::window(), "URL") else {
+                return;
+            };
+            let Some(url) = call(&url_ns, "createObjectURL", &[blob]) else {
+                return;
+            };
             if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
                 if let Ok(a) = doc.create_element("a") {
                     let _ = a.set_attribute("href", &url.as_string().unwrap_or_default());
@@ -1559,11 +1788,23 @@ mod tests {
 
     #[test]
     fn css_builders() {
-        assert_eq!(Effects::default().css(), "brightness(100%) contrast(100%) saturate(100%) hue-rotate(0deg)");
-        let fx = Effects { blur: 1.5, sepia: true, ..Default::default() };
+        assert_eq!(
+            Effects::default().css(),
+            "brightness(100%) contrast(100%) saturate(100%) hue-rotate(0deg)"
+        );
+        let fx = Effects {
+            blur: 1.5,
+            sepia: true,
+            ..Default::default()
+        };
         assert!(fx.css().ends_with("blur(1.5px) sepia(100%)"));
         assert_eq!(Transform::default().css(), "");
-        let t = Transform { rotate: 90, flip_h: true, zoom: 1.5, ..Default::default() };
+        let t = Transform {
+            rotate: 90,
+            flip_h: true,
+            zoom: 1.5,
+            ..Default::default()
+        };
         assert_eq!(t.css(), "rotate(90deg) scaleX(-1) scale(1.5)");
         let s: SubStyle = serde_json::from_str(r#"{"delay":200,"fontSize":"130%"}"#).unwrap();
         assert_eq!(s.delay, 200);
