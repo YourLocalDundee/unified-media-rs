@@ -94,6 +94,9 @@ Check `df -h /` before a long build.
 
 ## What is next
 
+**Making it the live app.** Everything is built and rehearsed; [`CUTOVER.md`](CUTOVER.md) is the
+switch. Until it is done the old app is still what runs on minime.
+
 **The native app** (`frontend/um-native`, step 6 of the plan). The reference's is a Capacitor
 shell that loads the deployed site, plus a Kotlin Android Auto module (`native/android/car`).
 The Android SDK, NDK 30, the Rust Android targets and Java 21 are on the Windows PC (potHole uses

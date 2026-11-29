@@ -54,6 +54,16 @@ async fn main() -> anyhow::Result<()> {
     let pool = um_db::connect(&um_db::DbConfig::from_env())
         .await
         .context("connecting to the database")?;
+
+    // `um-api --migrate`: bring an existing database up to this build's schema and stop. Run once
+    // when taking over from the old app (docs/CUTOVER.md); a normal start only checks.
+    if std::env::args().any(|arg| arg == "--migrate") {
+        um_db::migrate::run(&pool)
+            .await
+            .context("applying migrations")?;
+        println!("migrations applied");
+        return Ok(());
+    }
     um_db::migrate::assert_up_to_date(&pool)
         .await
         .context("checking migrations")?;

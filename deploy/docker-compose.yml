@@ -1,0 +1,108 @@
+# The rewritten unified-media as the live app on minime.
+#
+# It takes over from the old app (`unified-frontend`) rather than running beside it: both write
+# the same database and both run the grab, import and subtitle jobs, so only one may be up.
+# docs/CUTOVER.md has the switch and the way back.
+#
+# Same database volume, same media folders and the same settings file as the old app:
+#   UM_ENV_FILE  the old app's .env (default /home/joe/docker/unified-media/.env)
+#   UM_DB_VOLUME the database volume (default unified-media_unified-db)
+#
+#   docker compose -f deploy/docker-compose.yml -p um up -d
+
+x-service: &service
+  restart: unless-stopped
+  env_file:
+    - ${UM_ENV_FILE:-/home/joe/docker/unified-media/.env}
+  networks:
+    - default
+    - gluetun
+  # 1000 = joe's group, for /srv/media (775 folders).
+  group_add:
+    - "1000"
+
+services:
+  um-api:
+    <<: *service
+    image: um-api:live
+    container_name: um-api
+    environment:
+      - DB_PATH=/data/unified.db
+      - UM_INDEXER_URL=http://um-indexer:8081
+      - UM_MEDIA_URL=http://um-media:8083
+    volumes:
+      - db:/data
+      - /srv/media:/srv/media
+    mem_limit: 512m
+    depends_on:
+      - um-indexer
+      - um-media
+
+  um-web:
+    <<: *service
+    image: um-web:live
+    container_name: um-web
+    environment:
+      - UM_API_URL=http://um-api:8084
+      # Also answer /api/* itself, so the app works when reached without Caddy in front.
+      - UM_WEB_PROXY_API=1
+    mem_limit: 256m
+    depends_on:
+      - um-api
+
+  um-indexer:
+    <<: *service
+    image: um-indexer:live
+    container_name: um-indexer
+    environment:
+      - DB_PATH=/data/unified.db
+    volumes:
+      - db:/data
+    mem_limit: 512m
+
+  um-automation:
+    <<: *service
+    image: um-automation:live
+    container_name: um-automation
+    environment:
+      - DB_PATH=/data/unified.db
+      - UM_INDEXER_URL=http://um-indexer:8081
+    volumes:
+      - db:/data
+      - /srv/media:/srv/media
+    mem_limit: 512m
+    depends_on:
+      - um-indexer
+
+  um-media:
+    <<: *service
+    image: um-media:live
+    container_name: um-media
+    environment:
+      - DB_PATH=/data/unified.db
+      - TRANSCODE_CACHE=/cache/transcode
+    # 990 = the render group, for /dev/dri/renderD128 (VA-API on the N100).
+    group_add:
+      - "1000"
+      - "990"
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - db:/data
+      - transcode:/cache/transcode
+      - /srv/media:/srv/media
+    mem_limit: 1g
+
+volumes:
+  db:
+    external: true
+    name: ${UM_DB_VOLUME:-unified-media_unified-db}
+  transcode:
+
+networks:
+  default:
+    external: true
+    name: unified-media_default
+  gluetun:
+    external: true
+    name: gluetun_default

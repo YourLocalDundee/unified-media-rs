@@ -3,6 +3,9 @@
 //! `/api/*` is not served here. In production the reverse proxy sends it to um-api; for running
 //! this binary alone, `UM_API_URL` set and `UM_WEB_PROXY_API=1` makes it pass `/api/*` through
 //! itself, so a browser pointed straight at um-web still works.
+// Release builds check the whole nested view type of each page; the default limit is too low for
+// the larger pages (the player, downloads, the grab dialogs).
+#![recursion_limit = "1024"]
 
 #[cfg(feature = "ssr")]
 #[tokio::main]

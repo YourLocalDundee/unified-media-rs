@@ -46,7 +46,6 @@ fn unavailable(message: &'static str) -> impl IntoView {
 
 #[component]
 pub fn Dashboard() -> impl IntoView {
-    let auth = use_auth();
     view! {
         <div class="space-y-10">
             <div class="flex items-center justify-end">
@@ -55,9 +54,7 @@ pub fn Dashboard() -> impl IntoView {
             <ContinueWatching />
             <RecentlyAdded />
             <PendingRequests />
-            <Suspense fallback=|| ()>
-                {move || auth.is_admin().then(|| view! { <ActiveDownloads /> })}
-            </Suspense>
+            <ActiveDownloads />
         </div>
     }
 }
@@ -270,30 +267,51 @@ fn request_row(req: Request) -> impl IntoView {
 
 #[component]
 fn ActiveDownloads() -> impl IntoView {
+    // Admins only, but created with the page rather than once the sign-in check has finished: a
+    // resource made late is made at a different point on the server than in the browser, the
+    // two disagree about which saved result is its, and a release build fails to take the page
+    // over. So the resource always exists and asks who the viewer is itself.
+    let auth = use_auth();
     let torrents = Resource::new(
         || (),
-        |_| api::get::<Vec<Torrent>>("/api/qbit/torrents/info?filter=downloading"),
+        move |_| async move {
+            let admin = auth.user.await.is_some_and(|u| u.is_admin());
+            if !admin {
+                return Ok(None);
+            }
+            api::get::<Vec<Torrent>>("/api/qbit/torrents/info?filter=downloading")
+                .await
+                .map(Some)
+        },
     );
     view! {
-        <Suspense fallback=|| skeleton("Active Downloads")>
-            {move || torrents.get().map(|result| view! {
-                <section>
-                    <SectionHeading title="Active Downloads" view_all="/downloads" />
-                    {match result {
-                        Err(_) => unavailable("UMT unavailable.").into_any(),
-                        Ok(list) if list.is_empty() => view! { <p class="text-sm text-muted-foreground">"No active downloads."</p> }.into_any(),
-                        Ok(list) => view! {
-                            <div class="overflow-hidden rounded-lg border border-border bg-card">
-                                <ul class="divide-y divide-border">
-                                    {list.into_iter().take(5).map(torrent_row).collect_view()}
-                                </ul>
-                            </div>
-                        }
-                            .into_any(),
-                    }}
-                </section>
+        <Suspense fallback=|| ()>
+            {move || torrents.get().map(|result| match result {
+                Ok(None) => ().into_any(),
+                Ok(Some(list)) => active_downloads(Ok(list)).into_any(),
+                Err(err) => active_downloads(Err(err)).into_any(),
             })}
         </Suspense>
+    }
+}
+
+fn active_downloads(result: Result<Vec<Torrent>, api::ApiError>) -> impl IntoView {
+    view! {
+        <section>
+            <SectionHeading title="Active Downloads" view_all="/downloads" />
+            {match result {
+                Err(_) => unavailable("UMT unavailable.").into_any(),
+                Ok(list) if list.is_empty() => view! { <p class="text-sm text-muted-foreground">"No active downloads."</p> }.into_any(),
+                Ok(list) => view! {
+                    <div class="overflow-hidden rounded-lg border border-border bg-card">
+                        <ul class="divide-y divide-border">
+                            {list.into_iter().take(5).map(torrent_row).collect_view()}
+                        </ul>
+                    </div>
+                }
+                    .into_any(),
+            }}
+        </section>
     }
 }
 

@@ -135,16 +135,21 @@ fn target_of(req: &Request, item_id: Option<i64>) -> GrabTarget {
 
 #[component]
 pub fn Requests() -> impl IntoView {
+    // Made here, before the signed-in gate, not inside it: what the gate shows is built once the
+    // sign-in check finishes, and a resource made that late is numbered differently on the server
+    // than in the browser, which then cannot find its saved result (a release build fails to take
+    // the page over).
+    let all = Resource::new(|| (), |_| api::get::<Vec<Request>>("/api/requests"));
     view! {
         <Title text="Requests — unified-frontend" />
         <SignedIn>
-            <RequestsPage />
+            <RequestsPage all=all />
         </SignedIn>
     }
 }
 
 #[component]
-fn RequestsPage() -> impl IntoView {
+fn RequestsPage(all: Resource<Result<Vec<Request>, api::ApiError>>) -> impl IntoView {
     let auth = use_auth();
     let query = use_query_map();
     let filter = Memo::new(move |_| {
@@ -153,7 +158,6 @@ fn RequestsPage() -> impl IntoView {
             .filter(|f| FILTERS.iter().any(|(k, _)| k == f))
             .unwrap_or_else(|| "all".into())
     });
-    let all = Resource::new(|| (), |_| api::get::<Vec<Request>>("/api/requests"));
     view! {
         <div class="min-h-screen bg-background text-foreground">
             <div class="mx-auto max-w-screen-xl px-4 py-8 sm:px-6 lg:px-8">

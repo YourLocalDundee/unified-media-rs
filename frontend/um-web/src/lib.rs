@@ -4,6 +4,9 @@
 //! first paint (asking um-api for the data as the viewer), with `hydrate` it is the WebAssembly the
 //! browser runs to take that page over. Every page talks to um-api through [`api`], the same
 //! `/api/...` routes the reference's pages called.
+// Release builds check the whole nested view type of each page; the default limit is too low for
+// the larger pages (the player, downloads, the grab dialogs).
+#![recursion_limit = "1024"]
 
 pub mod api;
 pub mod app;
