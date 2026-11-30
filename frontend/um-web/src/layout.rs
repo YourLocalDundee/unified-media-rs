@@ -16,7 +16,7 @@ struct NavItem {
     admin_only: bool,
 }
 
-fn nav_items() -> [NavItem; 5] {
+fn nav_items() -> [NavItem; 6] {
     [
         NavItem {
             href: "/",
@@ -34,6 +34,12 @@ fn nav_items() -> [NavItem; 5] {
             href: "/library",
             label: "Library",
             icon: |c| icons::library(c).into_any(),
+            admin_only: false,
+        },
+        NavItem {
+            href: "/books",
+            label: "Books",
+            icon: |c| icons::book_open(c).into_any(),
             admin_only: false,
         },
         NavItem {

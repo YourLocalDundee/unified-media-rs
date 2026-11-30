@@ -30,6 +30,7 @@ fn map_category(category: &str) -> Option<&'static str> {
         "205" | "206" => "5000",
         "101" | "104" => "3000", // Music / FLAC
         "601" => "7000",         // E-books
+        "102" => "3030",         // Audio books
         _ => return None,
     })
 }

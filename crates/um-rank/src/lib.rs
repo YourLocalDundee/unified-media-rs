@@ -14,6 +14,7 @@
 
 mod js;
 
+pub mod books;
 pub mod fake_upscale;
 pub mod flags;
 pub mod gates;

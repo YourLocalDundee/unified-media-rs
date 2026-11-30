@@ -29,6 +29,7 @@
 pub mod account;
 pub mod admin;
 pub mod automation_admin;
+pub mod books;
 pub mod collections;
 pub mod grab_blocklist;
 pub mod grab_history;

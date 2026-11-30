@@ -545,3 +545,76 @@ pub async fn purge_media_item_with_links(
     );
     Ok(Some(summary))
 }
+
+// ── books ──────────────────────────────────────────────────────────────────────────────────────
+
+/// Where books go when `BOOKS_ROOT` is not set.
+pub const DEFAULT_BOOKS_ROOT: &str = "/srv/media/books";
+
+/// The Books folder: `BOOKS_ROOT`, or [`DEFAULT_BOOKS_ROOT`].
+pub fn books_root() -> PathBuf {
+    std::env::var("BOOKS_ROOT")
+        .ok()
+        .filter(|root| !root.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_BOOKS_ROOT))
+}
+
+/// Remove a book's folder and everything in it, then its author's folder if that leaves it empty.
+///
+/// Only a folder strictly inside `root` is touched; anything else is refused. A folder that is
+/// already gone is not an error.
+pub fn remove_book_folder(root: &Path, folder: &Path) -> std::io::Result<()> {
+    if folder == root || !folder.starts_with(root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not inside the Books folder",
+        ));
+    }
+    match std::fs::remove_dir_all(folder) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    if let Some(author) = folder.parent().filter(|parent| *parent != root) {
+        if std::fs::read_dir(author).is_ok_and(|mut entries| entries.next().is_none()) {
+            let _ = std::fs::remove_dir(author);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod book_tests {
+    use super::*;
+
+    #[test]
+    fn a_book_folder_goes_with_its_empty_author_folder() {
+        let disk = tempfile::tempdir().expect("tempdir");
+        let root = disk.path().join("books");
+        let book = root.join("Tolkien/The Hobbit (1937)");
+        let other = root.join("Tolkien/The Silmarillion (1977)");
+        let lone = root.join("Le Guin/A Wizard of Earthsea (1968)");
+        for dir in [&book, &other, &lone] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+            std::fs::write(dir.join("book.epub"), b"x").expect("write");
+        }
+
+        remove_book_folder(&root, &book).expect("remove");
+        assert!(
+            !book.exists() && other.exists(),
+            "the author keeps their other book"
+        );
+
+        remove_book_folder(&root, &lone).expect("remove");
+        assert!(
+            !root.join("Le Guin").exists(),
+            "an author with no books left goes"
+        );
+        assert!(root.exists());
+
+        remove_book_folder(&root, &book).expect("already gone is fine");
+        assert!(remove_book_folder(&root, &root).is_err());
+        assert!(remove_book_folder(&root, disk.path()).is_err());
+    }
+}

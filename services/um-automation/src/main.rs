@@ -197,6 +197,24 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
                 async move { reap::reap(&pool, client.as_ref(), now_ms()).await }
             }));
 
+            // Every five minutes: find releases for approved books, and move finished ones into
+            // the Books folder.
+            let (pool_, client_, indexer_) =
+                (pool.clone(), Arc::clone(client), Arc::clone(&indexer));
+            let books_root = Arc::new(um_storage::books_root());
+            scheduler.register(Job::new("books", Schedule::every_minutes(5), move || {
+                let (pool, client, indexer, root) = (
+                    pool_.clone(),
+                    Arc::clone(&client_),
+                    Arc::clone(&indexer_),
+                    Arc::clone(&books_root),
+                );
+                async move {
+                    um_automation::books::run(&pool, &indexer, client.as_ref(), &root, now_ms())
+                        .await
+                }
+            }));
+
             // Every half hour: record what has finished downloading, and promote what the library
             // has picked up.
             let (pool_, client_, http_) = (pool.clone(), Arc::clone(client), http.clone());
@@ -214,7 +232,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
             ));
         }
         None => tracing::warn!(
-            "UMT_URL is not set; the grab, import, upgrade-scan, reaper and availability jobs are \
+            "UMT_URL is not set; the grab, import, upgrade-scan, reaper, books and availability jobs are \
              not registered"
         ),
     }

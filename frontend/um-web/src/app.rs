@@ -61,6 +61,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/browse/:id") view=pages::browse::BrowseDetail />
                     <Route path=path!("/library") view=pages::library::Library />
                     <Route path=path!("/library/:id") view=pages::library::LibraryDetail />
+                    <Route path=path!("/books") view=pages::books::Books />
                     <Route path=path!("/requests") view=pages::requests::Requests />
                     <Route path=path!("/history") view=pages::history::History />
                     <Route path=path!("/downloads") view=pages::downloads::Downloads />

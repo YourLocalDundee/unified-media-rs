@@ -16,6 +16,7 @@
 
 pub mod auto_delete;
 pub mod availability;
+pub mod books;
 pub mod client;
 pub mod config;
 pub mod dedupe;

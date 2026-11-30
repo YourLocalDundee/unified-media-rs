@@ -19,7 +19,7 @@ const FILLER: [&str; 6] = ["the", "a", "an", "and", "of", "in"];
 
 /// Lowercase, accents folded, `&` as `and`, apostrophes removed, everything that is not a
 /// letter or digit a space.
-fn normalise(text: &str) -> String {
+pub(crate) fn normalise(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.to_lowercase().chars() {
         match c {

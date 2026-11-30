@@ -11,6 +11,7 @@ pub mod download;
 pub mod flaresolverr;
 pub mod indexer;
 pub mod notify;
+pub mod openlibrary;
 pub mod opensubtitles;
 pub mod tmdb;
 pub mod trakt;

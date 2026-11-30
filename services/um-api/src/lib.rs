@@ -46,6 +46,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(routes::party::router())
         .merge(routes::qbit::router())
         .merge(routes::requests::router())
+        .merge(routes::books::router())
         .merge(routes::profiles::router())
         .merge(routes::grab::router())
         .merge(routes::jobs::router())

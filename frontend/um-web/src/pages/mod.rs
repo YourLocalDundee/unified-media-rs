@@ -10,6 +10,7 @@ pub mod admin_indexers;
 pub mod admin_quality;
 pub mod admin_subtitles;
 pub mod admin_users;
+pub mod books;
 pub mod browse;
 pub mod dashboard;
 pub mod downloads;
