@@ -913,3 +913,91 @@ async fn a_title_someone_else_still_wants_keeps_its_item() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM monitored_items").await, 1);
     assert!(request_row(&db, 8).await.is_some());
 }
+
+// ── Trusted users (Dec 11, 2026) ─────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_trusted_users_longterm_request_is_approved_as_it_is_made() {
+    let db = TestDb::new().await.expect("db");
+    seed(&db).await;
+    let app = app(db.pool().clone());
+
+    // The admin marks alice trusted through the Users page route.
+    let (status, _) = send(
+        &app,
+        admin_request("POST", "/api/admin/users/u1/trusted", Some(&json!({ "trusted": true }).to_string())),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    let (status, body) = send(
+        &app,
+        request(
+            "POST",
+            "/api/requests",
+            Some("s-alice"),
+            Some(ORIGIN),
+            Some(&body_of(500, json!({ "year": BACK_CATALOGUE }))),
+        ),
+    )
+    .await;
+    assert_eq!(status, 201);
+    assert_eq!(body["status"], "approved");
+    assert_eq!(body["request_type"], "longterm");
+    // Queued exactly as the admin's approve button would queue it.
+    assert!(body["itemId"].as_i64().is_some(), "{body}");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM monitored_items").await, 1);
+
+    // Bob is not trusted, so his request still waits.
+    let (status, body) = send(
+        &app,
+        request(
+            "POST",
+            "/api/requests",
+            Some("s-bob"),
+            Some(ORIGIN),
+            Some(&body_of(600, json!({ "year": BACK_CATALOGUE }))),
+        ),
+    )
+    .await;
+    assert_eq!(status, 201);
+    assert_eq!(body["status"], "pending");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM monitored_items").await, 1);
+}
+
+#[tokio::test]
+async fn only_an_admin_can_mark_someone_trusted_and_untrusting_takes_it_back() {
+    let db = TestDb::new().await.expect("db");
+    seed(&db).await;
+    let app = app(db.pool().clone());
+
+    let (status, _) = send(
+        &app,
+        request(
+            "POST",
+            "/api/admin/users/u1/trusted",
+            Some("s-bob"),
+            Some(ORIGIN),
+            Some(&json!({ "trusted": true }).to_string()),
+        ),
+    )
+    .await;
+    assert_ne!(status, 200);
+    assert_eq!(count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await, 0);
+
+    for (flag, want) in [(true, 1), (false, 0)] {
+        let (status, _) = send(
+            &app,
+            admin_request("POST", "/api/admin/users/u1/trusted", Some(&json!({ "trusted": flag }).to_string())),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await, want);
+    }
+
+    // The roster says who is trusted.
+    let (_, body) = send(&app, admin_request("GET", "/api/admin/users", None)).await;
+    let users = body["users"].as_array().expect("users");
+    assert!(!users.is_empty());
+    assert!(users.iter().all(|u| u["auto_approve"] == false), "{body}");
+}

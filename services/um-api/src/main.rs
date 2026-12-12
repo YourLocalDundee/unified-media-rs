@@ -64,6 +64,27 @@ async fn main() -> anyhow::Result<()> {
         println!("migrations applied");
         return Ok(());
     }
+    // `um-api set-password <username>`: the owner's way back in when a password is lost. The new
+    // password is read from stdin (one line), so it never appears in the process list or shell
+    // history. It skips the password rules on purpose and clears the forced-change flag.
+    // deploy/set-password.sh is the wrapper to run on the host.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("set-password") {
+        let username = args.get(2).context("usage: um-api set-password <username>")?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).context("reading the new password")?;
+        let password = line.trim_end_matches(['\r', '\n']);
+        anyhow::ensure!(!password.is_empty(), "the new password is empty");
+        let hash = um_auth::password::hash_password(password).context("hashing the password")?;
+        let now = um_auth::middleware::now_ms();
+        let updated = um_db::writes::admin::set_password_by_username(&pool, username, &hash, now)
+            .await
+            .context("saving the password")?;
+        anyhow::ensure!(updated == 1, "no account named {username}");
+        println!("password set for {username}");
+        return Ok(());
+    }
+
     um_db::migrate::assert_up_to_date(&pool)
         .await
         .context("checking migrations")?;

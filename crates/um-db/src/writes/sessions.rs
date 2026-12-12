@@ -49,18 +49,19 @@ pub async fn rotate(
     now: i64,
     expires_at: i64,
 ) -> Result<()> {
-    sqlx::query!(
-        r#"
-        UPDATE sessions
-        SET id = ?, rotated_at = ?, last_seen = ?, expires_at = ?
-        WHERE id = ?
-        "#,
-        new_id,
-        now,
-        now,
-        expires_at,
-        old_id
+    // The old id is kept in `previous_id` so requests already in flight with it still resolve
+    // for a short grace period (see `um_auth::session::ROTATION_GRACE`).
+    sqlx::query(
+        "UPDATE sessions
+         SET id = ?, previous_id = ?, rotated_at = ?, last_seen = ?, expires_at = ?
+         WHERE id = ?",
     )
+    .bind(new_id)
+    .bind(old_id)
+    .bind(now)
+    .bind(now)
+    .bind(expires_at)
+    .bind(old_id)
     .execute(pool)
     .await?;
     Ok(())

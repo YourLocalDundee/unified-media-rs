@@ -114,3 +114,47 @@ pub async fn set_display_mode(
     .await?;
     Ok(())
 }
+
+/// Forget everything that grabbed these torrents: their download history, the monitored items
+/// behind them and those items' requests. For a title deleted from the server whose library row
+/// was never matched to the catalog, these hashes are the only link back to how it was asked for.
+///
+/// Runtime queries: newer than the `.sqlx/` cache.
+pub async fn forget_by_hashes(pool: &SqlitePool, hashes: &[String]) -> Result<u64> {
+    if hashes.is_empty() {
+        return Ok(0);
+    }
+    let marks = vec!["?"; hashes.len()].join(",");
+    let sql = format!(
+        "SELECT DISTINCT mi.id, mi.tmdb_id, mi.type
+           FROM grab_history gh JOIN monitored_items mi ON mi.id = gh.item_id
+          WHERE lower(gh.info_hash) IN ({marks})"
+    );
+    let mut query = sqlx::query_as::<_, (i64, Option<i64>, String)>(&sql);
+    for hash in hashes {
+        query = query.bind(hash.to_lowercase());
+    }
+    let items = query.fetch_all(pool).await?;
+
+    let mut tx = pool.begin().await?;
+    for (item_id, tmdb_id, kind) in &items {
+        for sql in [
+            "DELETE FROM grab_results WHERE monitored_item_id = ?",
+            "DELETE FROM release_seen_timestamps WHERE monitored_item_id = ?",
+            "DELETE FROM pending_upgrades WHERE item_id = ?",
+            "DELETE FROM grab_history WHERE item_id = ?",
+            "DELETE FROM monitored_items WHERE id = ?",
+        ] {
+            sqlx::query(sql).bind(item_id).execute(&mut *tx).await?;
+        }
+        if let Some(tmdb_id) = tmdb_id {
+            sqlx::query("DELETE FROM media_requests WHERE tmdb_id = ? AND media_type = ?")
+                .bind(tmdb_id)
+                .bind(kind)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(items.len() as u64)
+}

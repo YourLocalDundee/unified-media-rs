@@ -158,3 +158,36 @@ pub async fn revoke_all_sessions_except(pool: &SqlitePool, keep_id: &str) -> Res
         .await?;
     Ok(result.rows_affected())
 }
+
+/// Mark an account trusted or not: a trusted account's requests are approved as they are made.
+/// Returns how many rows changed (0 = no such account). Runtime-checked rather than `query!`,
+/// so the offline query cache did not need regenerating for the new column.
+pub async fn set_auto_approve(pool: &SqlitePool, id: &str, trusted: bool, now: i64) -> Result<u64> {
+    let result = sqlx::query("UPDATE users SET auto_approve = ?, updated_at = ? WHERE id = ?")
+        .bind(i64::from(trusted))
+        .bind(now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+/// Set an account's password hash by username, clearing the forced-change flag. Used by the
+/// `um-api set-password` command. Returns how many rows changed (0 = no such account).
+pub async fn set_password_by_username(
+    pool: &SqlitePool,
+    username: &str,
+    hash: &str,
+    now: i64,
+) -> Result<u64> {
+    let result = sqlx::query(
+        "UPDATE users SET password_hash = ?, force_pw_change = 0, updated_at = ? \
+         WHERE username = ? COLLATE NOCASE",
+    )
+    .bind(hash)
+    .bind(now)
+    .bind(username)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}

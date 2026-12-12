@@ -116,7 +116,7 @@ async fn an_expired_session_does_not_resolve() {
 }
 
 #[tokio::test]
-async fn a_day_old_session_rotates_and_the_old_id_stops_working() {
+async fn a_day_old_session_rotates_and_the_old_id_works_only_for_the_grace_period() {
     let (db, id) = fixture(1).await;
     let now = T0 + DAY + HOUR;
 
@@ -132,11 +132,24 @@ async fn a_day_old_session_rotates_and_the_old_id_stops_working() {
     assert_ne!(new_id, id, "rotation must issue a different id");
     assert_eq!(session.session_id, new_id, "the caller sees the new id");
 
-    // The replaced id is gone, not merely superseded.
-    let stale = session::resolve(db.pool(), Some(&id), now)
+    // A request already in flight with the replaced id still resolves, and is handed the new id
+    // so the browser ends up with it whichever response arrives last.
+    let in_flight = session::resolve(db.pool(), Some(&id), now + 500)
         .await
         .expect("resolve");
+    assert_eq!(in_flight.session.expect("a session").session_id, new_id);
+    assert_eq!(in_flight.cookie, Some(CookieAction::Set(new_id.clone())));
+
+    // After the grace period the replaced id is gone.
+    let stale = session::resolve(
+        db.pool(),
+        Some(&id),
+        now + session::ROTATION_GRACE.as_millis() as i64 + 1,
+    )
+    .await
+    .expect("resolve");
     assert_eq!(stale.session, None);
+    assert_eq!(stale.cookie, Some(CookieAction::Clear));
 
     // The new one works and does not immediately rotate again.
     let fresh = session::resolve(db.pool(), Some(&new_id), now + 1000)

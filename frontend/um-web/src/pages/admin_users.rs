@@ -103,6 +103,19 @@ pub fn Users() -> impl IntoView {
             fetch();
         });
     };
+    // A trusted user's requests are approved as soon as they are made.
+    let set_trusted = move |id: String, trusted: bool| {
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            let _ = api::post::<Value>(
+                format!("/api/admin/users/{}/trusted", enc(&id)),
+                json!({ "trusted": trusted }),
+            )
+            .await;
+            busy.set(false);
+            fetch();
+        });
+    };
     let delete = move |id: String| {
         if !crate::browser::confirm("Delete this user permanently? This cannot be undone.") {
             return;
@@ -154,14 +167,16 @@ pub fn Users() -> impl IntoView {
                             <table class="w-full text-sm min-w-[700px]">
                                 <thead><tr class="border-b border-border">
                                     <th class="px-4 py-3 text-left"><input type="checkbox" on:change=move |ev| selected.set(if event_target_checked(&ev) { all_ids.iter().cloned().collect() } else { BTreeSet::new() }) /></th>
-                                    {["Username", "Email", "Role", "Status", "Joined", "Last Login", "Watches", "Actions"].into_iter().map(|h| view! { <th class="px-4 py-3 text-left text-muted-foreground font-medium">{h}</th> }).collect_view()}
+                                    {["Username", "Email", "Role", "Status", "Trusted", "Joined", "Last Login", "Watches", "Actions"].into_iter().map(|h| view! { <th class="px-4 py-3 text-left text-muted-foreground font-medium">{h}</th> }).collect_view()}
                                 </tr></thead>
                                 <tbody class="divide-y divide-border">
                                     {users.into_iter().map(|u| {
                                         let id = s(&u, "id");
                                         let active = n(&u, "is_active") != 0.0;
                                         let is_admin = s(&u, "role") == "admin";
+                                        let trusted = u["auto_approve"].as_bool().unwrap_or(false);
                                         let (i1, i2, i3, i4) = (id.clone(), id.clone(), id.clone(), id.clone());
+                                        let i5 = id.clone();
                                         view! {
                                             <tr class="hover:bg-muted/30">
                                                 <td class="px-4 py-3"><input type="checkbox" prop:checked=move || selected.with(|x| x.contains(&i1)) on:change=move |ev| { let on = event_target_checked(&ev); let i = i2.clone(); selected.update(|x| { if on { x.insert(i); } else { x.remove(&i); } }); } /></td>
@@ -169,6 +184,9 @@ pub fn Users() -> impl IntoView {
                                                 <td class="px-4 py-3 text-muted-foreground">{u["email"].as_str().unwrap_or("—").to_owned()}</td>
                                                 <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if is_admin { "bg-purple-500/20 text-purple-400" } else { "bg-muted text-muted-foreground" })>{s(&u, "role")}</span></td>
                                                 <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400" } else { "bg-red-500/20 text-red-400" })>{if active { "Active" } else { "Suspended" }}</span></td>
+                                                <td class="px-4 py-3">
+                                                    <button on:click=move |_| set_trusted(i5.clone(), !trusted) disabled=move || busy.get() title="A trusted user's requests are approved right away" class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if trusted { "bg-green-500/20 text-green-400" } else { "bg-muted text-muted-foreground" })>{if trusted { "Trusted" } else { "Not trusted" }}</button>
+                                                </td>
                                                 <td class="px-4 py-3 text-muted-foreground">{joined(u["created_at"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-muted-foreground">{joined(u["last_login"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-muted-foreground">{n(&u, "watch_count") as i64}</td>

@@ -38,6 +38,10 @@ pub struct Torrent {
     pub eta: i64,
     pub category: String,
     pub save_path: String,
+    /// The torrent's own file or folder, as the client reports it. Its name can differ from the
+    /// torrent's name, so this, not `save_path` + `name`, says which files a torrent holds.
+    #[serde(default)]
+    pub content_path: String,
     /// Unix seconds.
     pub added_on: i64,
 }

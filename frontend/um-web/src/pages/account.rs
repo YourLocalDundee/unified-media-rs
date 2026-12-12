@@ -17,12 +17,6 @@ pub fn Register() -> impl IntoView {
 
 const FIELD: &str = "w-full rounded-lg border border-border bg-background px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary";
 const SUBMIT: &str = "w-full flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors";
-const SPECIAL: &str = "!@#$%^&*()-_=+[]{}|;:,.<>?/~`'\"\\";
-
-fn repeats(pw: &str) -> bool {
-    let c: Vec<char> = pw.chars().collect();
-    c.windows(3).any(|w| w[0] == w[1] && w[1] == w[2])
-}
 
 fn page(
     title: &'static str,
@@ -190,16 +184,12 @@ pub fn ResetPassword() -> impl IntoView {
         let p = password.get();
         vec![
             (p.chars().count() >= 8, "At least 8 characters"),
+            (p.chars().any(char::is_uppercase), "Uppercase letter"),
+            (p.chars().any(|c| c.is_ascii_digit()), "Number"),
             (
-                p.chars().any(|c| c.is_ascii_uppercase()),
-                "Uppercase letter",
+                p.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
+                "Special character",
             ),
-            (
-                p.chars().any(|c| c.is_ascii_lowercase()),
-                "Lowercase letter",
-            ),
-            (p.chars().any(|c| SPECIAL.contains(c)), "Special character"),
-            (!repeats(&p), "No 3+ identical chars in a row"),
         ]
     };
     let can_submit = move || {
@@ -276,29 +266,18 @@ pub fn ChangePassword() -> impl IntoView {
     let field_errors = RwSignal::new(Vec::<String>::new());
     let success = RwSignal::new(false);
     let rules = move || {
+        // The same four rules the server checks (um-auth `password::validate`).
         let p = new_pw.get();
-        let lower = p.to_lowercase();
         vec![
+            (p.chars().count() >= 8, "At least 8 characters"),
             (
-                (8..=64).contains(&p.chars().count()),
-                "At least 8 characters",
-            ),
-            (
-                p.chars().any(|c| c.is_ascii_uppercase()),
+                p.chars().any(char::is_uppercase),
                 "At least one uppercase letter",
             ),
+            (p.chars().any(|c| c.is_ascii_digit()), "At least one number"),
             (
-                p.chars().any(|c| c.is_ascii_lowercase()),
-                "At least one lowercase letter",
-            ),
-            (
-                p.chars().any(|c| SPECIAL.contains(c)),
+                p.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
                 "At least one special character",
-            ),
-            (!repeats(&p), "No 3+ identical characters in a row"),
-            (
-                !lower.contains("password") && !lower.contains("unified"),
-                "Does not contain \"password\" or app name",
             ),
         ]
     };
@@ -388,12 +367,6 @@ pub fn ChangePassword() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn three_in_a_row() {
-        assert!(repeats("abccc"));
-        assert!(!repeats("abcc"));
-    }
 
     #[test]
     fn reasons_split_lists() {

@@ -96,6 +96,39 @@ pub async fn session_with_user(
     Ok(row)
 }
 
+/// A session found by the id it had before its last rotation, if that rotation happened at or
+/// after `rotated_since`. Same expiry and `is_active` checks as `session_with_user`.
+pub async fn session_by_previous_id(
+    pool: &SqlitePool,
+    previous_id: &str,
+    now_ms: i64,
+    rotated_since: i64,
+) -> Result<Option<um_models::SessionWithUser>> {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT s.id, s.user_id, s.created_at, s.rotated_at, u.username, u.display_name, u.role,
+                u.force_pw_change
+         FROM sessions s
+         JOIN users u ON s.user_id = u.id
+         WHERE s.previous_id = ? AND s.rotated_at >= ? AND s.expires_at > ? AND u.is_active = 1",
+    )
+    .bind(previous_id)
+    .bind(rotated_since)
+    .bind(now_ms)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| um_models::SessionWithUser {
+        session_id: r.get("id"),
+        user_id: r.get("user_id"),
+        created_at: r.get("created_at"),
+        rotated_at: r.get("rotated_at"),
+        username: r.get("username"),
+        display_name: r.get("display_name"),
+        role: r.get("role"),
+        force_pw_change: r.get("force_pw_change"),
+    }))
+}
+
 /// Look up an account by username, case-insensitively.
 ///
 /// Sign-in is case-insensitive in the reference, so "Admin" and "admin" are the same account.
@@ -137,4 +170,20 @@ pub async fn recent_failed_logins(pool: &SqlitePool, username: &str, since_ms: i
     .fetch_one(pool)
     .await?;
     Ok(count)
+}
+
+/// The ids of every trusted account (`users.auto_approve = 1`).
+pub async fn trusted_ids(pool: &SqlitePool) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE auto_approve = 1")
+        .fetch_all(pool)
+        .await?)
+}
+
+/// Whether one account is trusted. An unknown id is not.
+pub async fn is_trusted(pool: &SqlitePool, id: &str) -> Result<bool> {
+    let flag = sqlx::query_scalar::<_, i64>("SELECT auto_approve FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(flag == Some(1))
 }

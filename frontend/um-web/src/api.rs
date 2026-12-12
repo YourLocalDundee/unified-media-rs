@@ -117,6 +117,9 @@ fn request<T: DeserializeOwned + Send + 'static>(
                     .collect()
             })
             .unwrap_or_default();
+    // Where to pass um-api's cookie changes (a rotated session id) on to the browser. Without it
+    // a rotation that happened during a server render was thrown away.
+    let response_options = leptos::prelude::use_context::<leptos_axum::ResponseOptions>();
     async move {
         let base = std::env::var("UM_API_URL").unwrap_or_else(|_| "http://um-api:8084".to_owned());
         let url = format!("{}{path}", base.trim_end_matches('/'));
@@ -139,6 +142,11 @@ fn request<T: DeserializeOwned + Send + 'static>(
             message: err.to_string(),
         })?;
         let status = response.status().as_u16();
+        if let Some(options) = &response_options {
+            for value in response.headers().get_all(axum::http::header::SET_COOKIE) {
+                options.append_header(axum::http::header::SET_COOKIE, value.clone());
+            }
+        }
         let text = response.text().await.unwrap_or_default();
         decode(status, &text)
     }

@@ -4,8 +4,8 @@
 //! a choice this port gets to make: an existing account's hash has to verify, so the algorithm and
 //! the cost come from the data rather than from preference.
 //!
-//! The policy is ported from the old app `validatePassword()` and returns *every* rule a
-//! candidate breaks rather than the first, because the registration form lists them all at once.
+//! The policy returns *every* rule a candidate breaks rather than the first, because the forms list
+//! them all at once.
 
 use bcrypt::{hash, verify};
 use rand::Rng;
@@ -15,125 +15,31 @@ use rand::Rng;
 /// this app's hashes.
 pub const BCRYPT_COST: u32 = 12;
 
-/// The characters the policy counts as special, from the old app's `SPECIAL_CHARS`.
-const SPECIAL_CHARS: &str = "!@#$%^&*()-_=+[]{}|;:,.<>?/~`'\"\\";
-
-/// Passwords rejected by name. The old app keeps this as a `Set` of 49 entries; it is compared
-/// against the lowercased candidate, so every entry here is already lowercase.
-const COMMON_PASSWORDS: &[&str] = &[
-    "123456",
-    "password",
-    "12345678",
-    "qwerty",
-    "abc123",
-    "monkey",
-    "1234567",
-    "letmein",
-    "trustno1",
-    "dragon",
-    "baseball",
-    "iloveyou",
-    "master",
-    "sunshine",
-    "ashley",
-    "bailey",
-    "passw0rd",
-    "shadow",
-    "123123",
-    "654321",
-    "superman",
-    "qazwsx",
-    "michael",
-    "football",
-    "password1",
-    "1q2w3e4r",
-    "login",
-    "welcome",
-    "hello",
-    "charlie",
-    "donald",
-    "password123",
-    "qwerty123",
-    "iloveyou1",
-    "admin123",
-    "admin",
-    "root",
-    "toor",
-    "pass",
-    "test",
-    "guest",
-    "111111",
-    "222222",
-    "333333",
-    "123321",
-    "666666",
-    "888888",
-    "000000",
-    "1234567890",
-    "qwertyuiop",
-];
-
-/// Every policy rule a candidate password breaks, in the order the old app reports them.
+/// Every policy rule a candidate password breaks.
 ///
-/// Empty means it passes. The messages are the reference's verbatim, because they are what the
-/// registration and change-password forms render.
-pub fn validate(password: &str, username: &str) -> Vec<String> {
+/// Empty means it passes. The policy is the owner's (Dec 11, 2026): at least 8 characters, one
+/// uppercase letter, one number and one special character, nothing else. A special character is
+/// anything that is not a letter, a number or a space. `_username` is kept so the callers did not
+/// have to change; no rule uses it any more.
+pub fn validate(password: &str, _username: &str) -> Vec<String> {
     let mut errors = Vec::new();
-
-    // Counted in characters rather than bytes: the old app measures UTF-16 code units, and for
-    // anything outside the BMP the two disagree. Characters is the closer of the two and is the
-    // one a user would count.
-    let length = password.chars().count();
-    if !(8..=64).contains(&length) {
-        errors.push("Password must be between 8 and 64 characters".to_string());
+    // Counted in characters rather than bytes, which is what a person would count.
+    if password.chars().count() < 8 {
+        errors.push("Password must be at least 8 characters".to_string());
     }
-    if !password.chars().any(|c| c.is_ascii_uppercase()) {
+    if !password.chars().any(char::is_uppercase) {
         errors.push("Password must contain at least one uppercase letter".to_string());
     }
-    if !password.chars().any(|c| c.is_ascii_lowercase()) {
-        errors.push("Password must contain at least one lowercase letter".to_string());
+    if !password.chars().any(|c| c.is_ascii_digit()) {
+        errors.push("Password must contain at least one number".to_string());
     }
-    if !password.chars().any(|c| SPECIAL_CHARS.contains(c)) {
+    if !password
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !c.is_whitespace())
+    {
         errors.push("Password must contain at least one special character".to_string());
     }
-    if has_run_of_three(password) {
-        errors.push("Password cannot contain 3 or more identical characters in a row".to_string());
-    }
-
-    let lowered = password.to_lowercase();
-    if lowered.contains("password") {
-        errors.push("Password cannot contain the word \"password\"".to_string());
-    }
-    if lowered.contains("unified") {
-        errors.push("Password cannot contain the app name".to_string());
-    }
-    if !username.is_empty() && lowered.contains(&username.to_lowercase()) {
-        errors.push("Password cannot contain your username".to_string());
-    }
-    if COMMON_PASSWORDS.contains(&lowered.as_str()) {
-        errors
-            .push("This password is too common. Please choose a more unique password".to_string());
-    }
-
     errors
-}
-
-/// The `/(.)\1{2,}/` rule: three or more of the same character in a row.
-fn has_run_of_three(password: &str) -> bool {
-    let mut run = 1;
-    let mut previous = None;
-    for c in password.chars() {
-        if Some(c) == previous {
-            run += 1;
-            if run >= 3 {
-                return true;
-            }
-        } else {
-            run = 1;
-            previous = Some(c);
-        }
-    }
-    false
 }
 
 /// Hash a password for storage, at the cost the existing rows use.
@@ -159,20 +65,14 @@ const TEMP_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 /// A handover password for an admin-initiated reset.
 ///
-/// `x!` is spliced in after the eighth character so the result satisfies the lower-case and
-/// special-character rules [`validate`] enforces — the admin is not asked to invent something that
-/// passes a policy they cannot see. The two fixed characters are not secret and are not counted
-/// towards the entropy above.
+/// `x!` is spliced in after the eighth character so the result has the special character
+/// [`validate`] asks for. The two fixed characters are not secret and are not counted towards the
+/// entropy above.
 ///
 /// The caller hashes this, returns it to the admin exactly once, and leaves the account owing a
 /// password change. It is never stored in the clear.
 ///
-/// **A draw that the policy would reject is discarded.** Twelve characters from an alphabet of 36
-/// carry about a 0.8% chance of three identical characters in a row, which [`validate`] refuses —
-/// so roughly one generated password in 130 would be one the app's own rules say is not allowed.
-/// The reference has the same gap and never notices, because nothing there validates the password
-/// it generates; that makes it latent rather than absent. Redrawing costs a fraction of a
-/// microsecond against the 250ms of bcrypt that follows.
+/// **A draw that the policy would reject is discarded**: about one draw in 50 has no digit.
 pub fn make_temp_password() -> String {
     let mut rng = rand::rng();
     loop {
@@ -194,18 +94,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_generated_handover_password_passes_the_policy_it_has_to_pass() {
-        // Two rules are at stake. The splice covers the lower-case and special-character
-        // requirements, which an upper-case-and-digits draw has neither of. The redraw covers the
-        // run-of-three rule, which a draw satisfies about 992 times in 1000 — so this loop is long
-        // enough that the version without the redraw fails it reliably rather than occasionally.
+    fn a_generated_handover_password_passes_the_policy() {
+        // A draw with no digit fails the number rule and is redrawn; 500 runs makes sure.
         for _ in 0..500 {
             let generated = make_temp_password();
             assert_eq!(generated.len(), 14, "{generated}");
-            assert!(
-                validate(&generated, "someuser").is_empty(),
-                "{generated} failed the policy"
-            );
+            assert!(validate(&generated, "someuser").is_empty(), "{generated} failed the policy");
         }
     }
 
@@ -215,44 +109,33 @@ mod tests {
     }
 
     #[test]
-    fn a_good_password_passes() {
-        assert!(validate("Str0ng!Passphrase", "joe").is_empty());
+    fn eight_characters_with_upper_number_and_special_pass() {
+        assert!(validate("Abcdef1!", "joe").is_empty());
+        // The rules dropped on Dec 11: no lowercase needed, repeats, the username, "password".
+        assert!(validate("ABCDEF1!", "").is_empty());
+        assert!(validate("Joeee1!x", "joe").is_empty());
+        assert!(validate("Password1!", "joe").is_empty());
     }
 
     #[test]
-    fn every_broken_rule_is_reported_not_just_the_first() {
-        // Too short, no uppercase, no special character, and a common password.
-        let errors = validate("admin", "joe");
-        assert!(errors.len() >= 4, "expected several errors, got {errors:?}");
+    fn each_missing_rule_is_reported() {
+        let errors = validate("abc", "joe");
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert_eq!(validate("abcdefg1!", "").len(), 1); // no uppercase
+        assert_eq!(validate("Abcdefgh!", "").len(), 1); // no number
+        assert_eq!(validate("Abcdefg12", "").len(), 1); // no special
+        assert_eq!(validate("Abcde1!", "").len(), 1); // seven characters
+    }
+
+    #[test]
+    fn any_non_letter_non_number_counts_as_special_but_a_space_does_not() {
+        assert!(validate("Abcdefg1£", "").is_empty());
+        assert_eq!(validate("Abcdefg 1", "").len(), 1);
     }
 
     #[test]
     fn length_is_counted_in_characters() {
-        // Eight characters, but more than eight bytes.
-        assert!(!validate("Pä55wörd!", "joe")
-            .iter()
-            .any(|e| e.contains("between 8 and 64")));
-    }
-
-    #[test]
-    fn three_in_a_row_is_rejected_but_two_is_not() {
-        assert!(has_run_of_three("aaa"));
-        assert!(has_run_of_three("xAAAy"));
-        assert!(!has_run_of_three("aabb"));
-        assert!(!has_run_of_three(""));
-    }
-
-    #[test]
-    fn the_username_cannot_be_embedded_and_the_check_is_case_insensitive() {
-        let errors = validate("Xx!JoeSecret9", "joe");
-        assert!(errors.iter().any(|e| e.contains("your username")));
-    }
-
-    #[test]
-    fn an_empty_username_does_not_match_every_password() {
-        // `"".contains("")` is true, so an empty username would otherwise fail everything.
-        let errors = validate("Str0ng!Passphrase", "");
-        assert!(!errors.iter().any(|e| e.contains("your username")));
+        assert!(validate("Pä55wö!d", "").is_empty());
     }
 
     #[test]

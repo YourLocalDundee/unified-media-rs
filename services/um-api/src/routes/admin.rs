@@ -83,6 +83,7 @@ pub fn router() -> Router<Arc<AppState>> {
         )
         .route("/api/admin/users/{id}/activate", post(activate))
         .route("/api/admin/users/{id}/suspend", post(suspend))
+        .route("/api/admin/users/{id}/trusted", post(set_trusted))
         .route("/api/admin/users/{id}/reset-password", post(reset_password))
         .route("/api/admin/users/{id}/monitoring", get(user_monitoring))
         .route("/api/admin/stats", get(stats))
@@ -159,6 +160,20 @@ async fn list_users(
     // `Math.ceil(total / 25)`, which is 0 rather than 1 when nothing matches. Spelled out
     // rather than `div_ceil`, which is not stable on this toolchain.
     let pages = (total + USERS_PAGE_SIZE - 1) / USERS_PAGE_SIZE;
+
+    // Each row also says whether the account is trusted (its requests approve themselves).
+    let trusted: std::collections::HashSet<String> =
+        match um_db::queries::users::trusted_ids(&state.pool).await {
+            Ok(ids) => ids.into_iter().collect(),
+            Err(err) => return server_error("reading trusted accounts", err),
+        };
+    let mut users = serde_json::to_value(&users).unwrap_or_else(|_| json!([]));
+    if let Some(rows) = users.as_array_mut() {
+        for row in rows {
+            let id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+            row["auto_approve"] = json!(trusted.contains(&id));
+        }
+    }
     Json(json!({ "users": users, "total": total, "page": page, "pages": pages })).into_response()
 }
 
@@ -427,6 +442,45 @@ async fn activate(
     audit(
         &state,
         "user_activated",
+        json!({ "targetId": id }),
+        Some(&acting.user_id),
+        Some(&acting.username),
+        None,
+        now_ms(),
+    )
+    .await;
+    ok()
+}
+
+/// `POST /api/admin/users/{id}/trusted` `{ "trusted": bool }` — a trusted user's requests are
+/// approved the moment they are made, with no admin in the loop (see `requests.rs`, `create`).
+async fn set_trusted(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: MaybeSession,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let acting = session.0.clone();
+    if let Some(refusal) = admin_refusal(&state, &headers, session) {
+        return refusal.into_response();
+    }
+    let acting = acting.expect("admin_refusal accepted a request with no session");
+    let Some(trusted) = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|body| body.get("trusted").and_then(Value::as_bool))
+    else {
+        return error(StatusCode::BAD_REQUEST, "trusted must be true or false");
+    };
+
+    match um_db::writes::admin::set_auto_approve(&state.pool, &id, trusted, now_ms()).await {
+        Ok(0) => return error(StatusCode::NOT_FOUND, "User not found"),
+        Ok(_) => {}
+        Err(err) => return server_error("marking an account trusted", err),
+    }
+    audit(
+        &state,
+        if trusted { "user_trusted" } else { "user_untrusted" },
         json!({ "targetId": id }),
         Some(&acting.user_id),
         Some(&acting.username),

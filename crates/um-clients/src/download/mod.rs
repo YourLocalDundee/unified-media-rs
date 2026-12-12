@@ -53,4 +53,7 @@ pub trait DownloadClient: Send + Sync {
 pub trait TorrentDetail: DownloadClient {
     /// Every torrent, with peer counts and raw states intact.
     async fn detailed_torrents(&self) -> Result<Vec<DetailedTorrent>>;
+
+    /// Move these torrents to the end of the client's download queue, behind everything waiting.
+    async fn queue_last(&self, hashes: &[String]) -> Result<()>;
 }

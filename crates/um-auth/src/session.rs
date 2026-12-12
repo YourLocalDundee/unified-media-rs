@@ -43,6 +43,12 @@ use crate::device_name;
 pub const SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long an id is used before it is replaced.
 pub const ROTATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long the id a session had before rotating keeps resolving. A page sends several requests
+/// at once; without this, the ones still carrying the old id were answered with "clear the
+/// cookie", and if one of those landed after the rotation's "set the new cookie" the browser was
+/// signed out, about once a day on every device.
+pub const ROTATION_GRACE: Duration = Duration::from_secs(60);
 /// Ceiling from first creation, regardless of activity.
 pub const ABSOLUTE_TTL: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
@@ -142,10 +148,29 @@ pub async fn resolve(pool: &SqlitePool, session_id: Option<&str>, now: i64) -> R
     let row = match um_db::queries::users::session_with_user(pool, id, now).await? {
         Some(row) => row,
         None => {
+            // An id replaced moments ago by a rotation: still good, and the caller is told the
+            // new id so the browser ends up holding it whichever response lands last.
+            let since = now - ROTATION_GRACE.as_millis() as i64;
+            if let Some(row) =
+                um_db::queries::users::session_by_previous_id(pool, id, now, since).await?
+            {
+                let new_id = row.session_id.clone();
+                return Ok(Outcome {
+                    session: Some(SessionData {
+                        user_id: row.user_id,
+                        username: row.username,
+                        display_name: row.display_name,
+                        role: row.role,
+                        session_id: row.session_id,
+                        force_pw_change: row.force_pw_change.unwrap_or(0) == 1,
+                    }),
+                    cookie: Some(CookieAction::Set(new_id)),
+                });
+            }
             return Ok(Outcome {
                 session: None,
                 cookie: Some(CookieAction::Clear),
-            })
+            });
         }
     };
 

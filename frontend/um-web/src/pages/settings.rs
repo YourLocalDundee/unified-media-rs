@@ -134,34 +134,18 @@ fn relative(ms: i64) -> String {
     plural(hours / 24, "day")
 }
 
-const SPECIAL: &str = "!@#$%^&*()-_=+[]{}|;:,.<>?/~`'\"\\";
-
-/// The reference's live password rules, in its order.
-fn password_rules(pw: &str, username: &str) -> [(bool, &'static str); 6] {
-    let lower = pw.to_lowercase();
-    let chars: Vec<char> = pw.chars().collect();
-    let repeat = chars.windows(3).any(|w| w[0] == w[1] && w[1] == w[2]);
-    let len = chars.len();
+/// The password rules, the same four the server checks (um-auth `password::validate`).
+fn password_rules(pw: &str, _username: &str) -> [(bool, &'static str); 4] {
     [
-        ((8..=64).contains(&len), "At least 8 characters"),
+        (pw.chars().count() >= 8, "At least 8 characters"),
         (
-            pw.chars().any(|c| c.is_ascii_uppercase()),
+            pw.chars().any(char::is_uppercase),
             "At least one uppercase letter",
         ),
+        (pw.chars().any(|c| c.is_ascii_digit()), "At least one number"),
         (
-            pw.chars().any(|c| c.is_ascii_lowercase()),
-            "At least one lowercase letter",
-        ),
-        (
-            pw.chars().any(|c| SPECIAL.contains(c)),
+            pw.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
             "At least one special character",
-        ),
-        (!repeat, "No 3+ identical characters in a row"),
-        (
-            !lower.contains("password")
-                && !lower.contains("unified")
-                && !(!username.is_empty() && lower.contains(&username.to_lowercase())),
-            "Does not contain \"password\", \"unified\", or your username",
         ),
     ]
 }
@@ -1402,12 +1386,11 @@ mod tests {
     }
 
     #[test]
-    fn password_rules_follow_the_reference() {
-        let r = password_rules("Abbb!cdefg", "joe");
-        assert!(!r.iter().all(|(ok, _)| *ok)); // "bbb" repeats
-        let r = password_rules("Abc!defgh", "joe");
-        assert!(r.iter().all(|(ok, _)| *ok));
-        assert!(!password_rules("Unified!x1", "joe")[5].0);
+    fn password_rules_are_the_four() {
+        assert!(password_rules("Abcdef1!", "joe").iter().all(|(ok, _)| *ok));
+        assert!(password_rules("Abbb!joe1", "joe").iter().all(|(ok, _)| *ok));
+        assert!(!password_rules("Abcdefg!", "joe")[2].0); // no number
+        assert!(!password_rules("abcdef1!", "joe")[1].0); // no uppercase
     }
 
     #[test]

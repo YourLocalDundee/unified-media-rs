@@ -55,7 +55,7 @@ pub fn MediaCard(
     let title_img = title.clone();
     let title_alt = title.clone();
     view! {
-        <a href=href class=format!("group flex-shrink-0 {width}")>
+        <a href=href class=format!("group block flex-shrink-0 {width}")>
             <div class=format!(
                 "relative w-full {aspect} overflow-hidden bg-zinc-800 rounded-lg transition-transform duration-200 group-hover:scale-105 group-hover:ring-2 group-hover:ring-white/20",
             )>

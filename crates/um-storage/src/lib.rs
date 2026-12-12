@@ -479,6 +479,7 @@ pub async fn purge_media_item_with_links(
     // ── 1. the files, and the directories they leave behind ────────────────────────────────
     let mut directories = std::collections::BTreeSet::new();
     let mut identities = std::collections::HashSet::new();
+    let mut deleted_paths: Vec<PathBuf> = Vec::new();
     for row in &rows {
         let Some(path) = row.file_path.as_deref().filter(|path| !path.is_empty()) else {
             continue;
@@ -489,6 +490,7 @@ pub async fn purge_media_item_with_links(
         }
         // Before the unlink: afterwards there is nothing left to ask.
         identities.extend(file_identity(path));
+        deleted_paths.push(path.to_path_buf());
         remove_described(path);
         match std::fs::remove_file(path) {
             Ok(()) => summary.files_deleted += 1,
@@ -510,22 +512,52 @@ pub async fn purge_media_item_with_links(
     summary.errors.extend(link_errors);
 
     // ── 2. the torrents, best effort ───────────────────────────────────────────────────────
-    if let Some(tmdb_id) = target.tmdb_id {
-        let hashes =
+    // By the title's record (the download history of its catalog entry), and by where the files
+    // were: a title the scan added before it was matched to the catalog has no catalog id, and
+    // without the second its torrent and request would outlive it.
+    let mut hashes: Vec<String> = match target.tmdb_id {
+        Some(tmdb_id) => {
             um_db::queries::grab_history::hashes_for_title(pool, tmdb_id, target.media_type())
-                .await?;
-        if !hashes.is_empty() {
-            match downloads {
-                Some(client) => match client.delete_torrents(&hashes, true).await {
+                .await?
+        }
+        None => Vec::new(),
+    };
+    let mut found_by_path: Vec<String> = Vec::new();
+    match downloads {
+        Some(client) => {
+            match client
+                .torrents(&um_clients::download::TorrentFilter::default())
+                .await
+            {
+                Ok(torrents) => {
+                    for torrent in torrents {
+                        if torrent_holds_any(&torrent, &deleted_paths) {
+                            found_by_path.push(torrent.hash.to_lowercase());
+                        }
+                    }
+                }
+                Err(err) => summary.errors.push(format!("torrent list: {err}")),
+            }
+            for hash in &found_by_path {
+                if !hashes.iter().any(|h| h.eq_ignore_ascii_case(hash)) {
+                    hashes.push(hash.clone());
+                }
+            }
+            if !hashes.is_empty() {
+                match client.delete_torrents(&hashes, true).await {
                     Ok(()) => summary.torrents_deleted = hashes.len() as u64,
                     // Unreachable client or a hash the client has never heard of: report it and
                     // finish the purge. Leaving the rows behind would be worse.
                     Err(err) => summary.errors.push(format!("torrent: {err}")),
-                },
-                None => summary.errors.push(
+                }
+            }
+        }
+        None => {
+            if !hashes.is_empty() {
+                summary.errors.push(
                     "torrent: no download client is configured, so its torrents were left alone"
                         .to_owned(),
-                ),
+                );
             }
         }
     }
@@ -534,6 +566,8 @@ pub async fn purge_media_item_with_links(
     let row_ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
     summary.rows_deleted =
         um_db::writes::media::purge(pool, &row_ids, target.tmdb_id, target.media_type()).await?;
+    // The request and download records of torrents found only by their files.
+    um_db::writes::media::forget_by_hashes(pool, &found_by_path).await?;
 
     tracing::info!(
         item = %id,
@@ -544,6 +578,90 @@ pub async fn purge_media_item_with_links(
         "purged a library title"
     );
     Ok(Some(summary))
+}
+
+/// Whether a torrent holds any of `paths`: its single file is one of them, or one of them lies
+/// inside its folder. The client's own content path decides; the save folder plus the torrent's
+/// name is only the fallback for a client that reports none, since the two can differ (a torrent
+/// called "Big Buck Bunny 1080p 30fps" whose file is `bbb_sunflower_1080p_30fps_normal.mp4`).
+///
+/// Exact on purpose. Several torrents can share a save folder (a show's season packs), and only
+/// the one whose own content is the deleted file may go.
+pub fn torrent_holds_any(torrent: &um_clients::download::Torrent, paths: &[PathBuf]) -> bool {
+    let content = if !torrent.content_path.is_empty() {
+        PathBuf::from(&torrent.content_path)
+    } else if !torrent.save_path.is_empty() && !torrent.name.is_empty() {
+        Path::new(&torrent.save_path).join(&torrent.name)
+    } else {
+        return false;
+    };
+    paths
+        .iter()
+        .any(|path| path == &content || path.starts_with(&content))
+}
+
+#[cfg(test)]
+mod torrent_path_tests {
+    use super::*;
+    use um_clients::download::Torrent;
+
+    fn torrent(save_path: &str, name: &str, content_path: &str) -> Torrent {
+        Torrent {
+            hash: "h".into(),
+            name: name.into(),
+            state: um_clients::download::TorrentState::Uploading,
+            progress: 1.0,
+            dlspeed: 0,
+            upspeed: 0,
+            size: 0,
+            downloaded: 0,
+            eta: -1,
+            category: String::new(),
+            save_path: save_path.into(),
+            content_path: content_path.into(),
+            added_on: 0,
+        }
+    }
+
+    #[test]
+    fn only_the_torrent_whose_content_is_the_file_matches() {
+        let dir = "/srv/media/movies/Big Buck Bunny (2008)";
+        let file = format!("{dir}/bbb_sunflower_1080p_30fps_normal.mp4");
+        let deleted = [PathBuf::from(&file)];
+        // The real case: the torrent's name is not its file's name.
+        assert!(torrent_holds_any(
+            &torrent(dir, "Big Buck Bunny 1080p 30fps", &file),
+            &deleted
+        ));
+        assert!(!torrent_holds_any(
+            &torrent(dir, "Big Buck Bunny 1080p 30fps", ""),
+            &deleted
+        ));
+        // No content path: the save folder plus name still finds it.
+        assert!(torrent_holds_any(
+            &torrent(dir, "bbb_sunflower_1080p_30fps_normal.mp4", ""),
+            &deleted
+        ));
+        // A folder torrent holding the file; another torrent in the same folder is left alone.
+        let episode = [PathBuf::from("/srv/media/tv/Show/S01.Pack/Show.S01E02.mkv")];
+        assert!(torrent_holds_any(
+            &torrent(
+                "/srv/media/tv/Show",
+                "S01.Pack",
+                "/srv/media/tv/Show/S01.Pack"
+            ),
+            &episode
+        ));
+        assert!(!torrent_holds_any(
+            &torrent(
+                "/srv/media/tv/Show",
+                "S02.Pack",
+                "/srv/media/tv/Show/S02.Pack"
+            ),
+            &episode
+        ));
+        assert!(!torrent_holds_any(&torrent("", "", ""), &deleted));
+    }
 }
 
 // ── books ──────────────────────────────────────────────────────────────────────────────────────

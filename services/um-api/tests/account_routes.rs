@@ -1202,10 +1202,8 @@ async fn a_weak_new_password_comes_back_with_every_rule_it_broke() {
     // `errors`, plural: the form lists every rule at once rather than one at a time.
     let errors = body["errors"].as_array().expect("a list of rules");
     assert!(errors.len() >= 4, "{errors:?}");
-    assert!(errors.contains(&json!("Password must be between 8 and 64 characters")));
-    assert!(errors.contains(&json!(
-        "Password cannot contain 3 or more identical characters in a row"
-    )));
+    assert!(errors.contains(&json!("Password must be at least 8 characters")));
+    assert!(errors.contains(&json!("Password must contain at least one number")));
     // Nothing changed.
     assert_eq!(
         user_column(db.pool(), "u1", "password_hash").await,

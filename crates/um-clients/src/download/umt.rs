@@ -104,6 +104,7 @@ fn normalise_torrent(raw: RawTorrent) -> Torrent {
         eta: raw.eta.unwrap_or(-1),
         category: raw.category.unwrap_or_default(),
         save_path: raw.save_path.unwrap_or_default(),
+        content_path: raw.content_path.unwrap_or_default(),
         added_on: raw.added_on.unwrap_or(0),
     }
 }
@@ -453,6 +454,16 @@ impl DownloadClient for UmtClient {
 
 #[async_trait]
 impl TorrentDetail for UmtClient {
+    async fn queue_last(&self, hashes: &[String]) -> Result<()> {
+        self.api(
+            "POST",
+            "/api/v2/torrents/bottomPrio",
+            Some(vec![("hashes".to_string(), hashes.join("|"))]),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn detailed_torrents(&self) -> Result<Vec<DetailedTorrent>> {
         // No `filter=` on purpose: the reaper needs the whole list, including the states a
         // filtered listing would drop.

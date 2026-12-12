@@ -33,6 +33,10 @@ services:
       - MEDIA_LINK_ROOTS=/srv/media/downloads/complete:/srv/media/jellyfin-tv
       - UM_INDEXER_URL=http://um-indexer:8081
       - UM_MEDIA_URL=http://um-media:8083
+      # The admin may sign in from any network, so requests can be approved from a phone away
+      # from home (the owner's call, Dec 11, 2026). 0.0.0.0/0 is the documented way to lift the
+      # home-and-Tailscale-only limit in um-auth's admin_network.rs.
+      - ADMIN_ALLOWED_CIDRS=0.0.0.0/0
     volumes:
       - db:/data
       - /srv/media:/srv/media

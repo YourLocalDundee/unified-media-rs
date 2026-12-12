@@ -458,6 +458,9 @@ async fn create(
         {
             return server_error("recording a picked release", err);
         }
+        if let Some(approved) = approve_if_trusted(&state, &session.user_id, id).await {
+            return approved;
+        }
         return created(&state, id, None).await;
     }
 
@@ -482,7 +485,31 @@ async fn create(
         };
     }
 
+    if let Some(approved) = approve_if_trusted(&state, &session.user_id, id).await {
+        return approved;
+    }
     created(&state, id, None).await
+}
+
+/// A trusted user's new request is approved on the spot, exactly as the admin's approve button
+/// would (`approve_pending`), and answered 201 like any other new request. `None` means the user
+/// is not trusted and the request waits for an admin as before.
+async fn approve_if_trusted(state: &Arc<AppState>, user_id: &str, id: i64) -> Option<Response> {
+    match um_db::queries::users::is_trusted(&state.pool, user_id).await {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(err) => return Some(server_error("checking whether an account is trusted", err)),
+    }
+    let request = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
+        Ok(Some(request)) => request,
+        Ok(None) => return Some(not_found()),
+        Err(err) => return Some(server_error("reading a new request", err)),
+    };
+    let mut response = approve_pending(state, id, request, &json!({})).await;
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = StatusCode::CREATED;
+    }
+    Some(response)
 }
 
 /// Re-read the row and answer 201, with `itemId` alongside it when one was created.
@@ -757,6 +784,17 @@ async fn approve(
         );
     }
 
+    approve_pending(&state, id, request, &body).await
+}
+
+/// The approval itself, shared by the admin's approve route and by a trusted user's request
+/// (approved as it is made). `request` must be pending; the callers check.
+async fn approve_pending(
+    state: &Arc<AppState>,
+    id: i64,
+    request: um_db::queries::requests_api::RequestRecord,
+    body: &Value,
+) -> Response {
     let now = now_ms();
     let scope_key = scope_key_for(&request);
     let item = um_db::writes::monitored_items::create(

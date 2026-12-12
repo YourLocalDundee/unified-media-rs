@@ -12,7 +12,16 @@ RUN apt-get update \
 ENV DB_PATH=/data/unified.db RUST_LOG=info
 USER 1001
 
-FROM base AS api
+# Every service that scans the library (the API's Rescan button, the job runner's library-scan)
+# measures each new file with ffprobe; without it nothing new is ever added.
+FROM debian:trixie-slim AS probe
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+ENV DB_PATH=/data/unified.db RUST_LOG=info
+USER 1001
+
+FROM probe AS api
 COPY dist/bin/um-api /usr/local/bin/um-api
 EXPOSE 8084
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/usr/local/bin/um-api", "--health-check"]
@@ -24,7 +33,7 @@ EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/usr/local/bin/um-indexer", "--health-check"]
 ENTRYPOINT ["/usr/local/bin/um-indexer"]
 
-FROM base AS automation
+FROM probe AS automation
 COPY dist/bin/um-automation /usr/local/bin/um-automation
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/usr/local/bin/um-automation", "--health-check"]
 ENTRYPOINT ["/usr/local/bin/um-automation"]
