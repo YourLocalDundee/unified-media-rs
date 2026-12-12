@@ -4,7 +4,7 @@
 // move a visible highlight to the nearest thing on screen in that direction, OK presses it, and
 // Back closes a pop-up or goes back a page (on the home page, inside the TV app, it exits).
 //
-// In the player, with no control highlighted: OK = play/pause, Left/Right = back/forward 10 s
+// In the player, with no control highlighted: OK = play/pause, Right = forward 30 s, Left = back 10 s
 // (the player's own shortcuts), Up/Down = show the controls and highlight one. Back then returns
 // to plain watching, and Back again leaves the player. The remote's play, pause, rewind,
 // fast-forward and stop keys work there too.
@@ -30,7 +30,8 @@
   var style = document.createElement("style");
   style.textContent =
     ".tv-mode :focus{outline:none}" +
-    ".tv-mode .tv-focus{outline:4px solid #60a5fa !important;outline-offset:3px;border-radius:8px;" +
+    // Drawn just inside the edge, so a scrolling row of posters cannot cut it off.
+    ".tv-mode .tv-focus{outline:4px solid #60a5fa !important;outline-offset:-4px;border-radius:8px;" +
     "box-shadow:0 0 0 8px rgba(96,165,250,.35) !important;position:relative;z-index:5}" +
     ".tv-mode{scroll-behavior:smooth}";
   (document.head || document.documentElement).appendChild(style);
@@ -74,10 +75,11 @@
     return null;
   }
 
-  // An open drop-down panel (the Log In box, the theme picker): a floating box next to the
-  // button that opened it. Navigation stays inside it too, and Back closes it.
+  // An open drop-down panel (the Log In box, the theme picker, the player's subtitle and audio
+  // menus): a floating box next to the button that opened it. Up/Down move inside it; moving off
+  // it, or Back, closes it.
   function openPanel() {
-    var all = document.querySelectorAll(".absolute.z-50");
+    var all = document.querySelectorAll(".absolute.z-50, .absolute.z-40:not(.inset-0)");
     for (var i = all.length - 1; i >= 0; i--) {
       var p = all[i];
       if (visible(p) && p.querySelector(FOCUSABLE)) return p;
@@ -154,8 +156,9 @@
         offset = Math.abs(cb.x - ca.x);
       }
       main = Math.max(main, 0);
-      // Off to the side: only within the cone in that direction.
-      if (gap > main * 2 + 120) continue;
+      // Up/Down: only within the cone in that direction. Left/Right always reach across (from the
+      // side menu into the page however far it has scrolled).
+      if ((dir === "up" || dir === "down") && gap > main * 2 + 120) continue;
       var score = main + gap * 2 + offset * 0.1;
       if (score < bestScore) { bestScore = score; best = el; }
     }
@@ -176,6 +179,17 @@
   function move(dir) {
     var next = nearest(dir);
     if (next) { highlight(next); return; }
+    // Nothing more that way inside an open menu: close it and carry on from its button.
+    var panel = openPanel();
+    if (panel) {
+      var toggle = panelToggle(panel);
+      if (toggle) {
+        toggle.click();
+        highlight(toggle);
+        setTimeout(function () { var n = nearest(dir); if (n) highlight(n); }, 100);
+      }
+      return;
+    }
     // Nothing further that way on screen: scroll so more comes into view.
     if (dir === "down") window.scrollBy(0, window.innerHeight * 0.6);
     if (dir === "up") window.scrollBy(0, -window.innerHeight * 0.6);
@@ -190,9 +204,9 @@
     if (box) box.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
   }
   // Hand a key to the player's own shortcuts (k = play/pause, j/l = 10 s back/forward).
-  function playerKey(key) {
+  function playerKey(key, shift) {
     synthetic = true;
-    try { window.dispatchEvent(new KeyboardEvent("keydown", { key: key, bubbles: true, cancelable: true })); }
+    try { window.dispatchEvent(new KeyboardEvent("keydown", { key: key, shiftKey: !!shift, bubbles: true, cancelable: true })); }
     finally { synthetic = false; }
     wakeControls();
   }
@@ -266,7 +280,9 @@
           break;
         case "left": case "right":
           if (controlHighlighted) move(action);
-          else { wakeControls(); return; } // the player's own 10-second skip
+          // Right skips 30 s ahead (the player's Shift+Right), Left goes back 10 s.
+          else if (action === "right") playerKey("ArrowRight", true);
+          else { wakeControls(); return; } // the player's own 10-second step back
           break;
         case "up": case "down":
           wakeControls();

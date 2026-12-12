@@ -136,13 +136,13 @@ impl Harness {
         // Writes the playlist and one segment, the way a real transcode would have after its first
         // few seconds, then keeps "encoding" so the session stays live.
         // One stand-in for both jobs ffmpeg does here, told apart by what it is asked to write:
-        // a subtitle extraction ends in .vtt, a transcode in .m3u8.
+        // a subtitle extraction ends in .vtt (.vtt.part while written), a transcode in .m3u8.
         let ffmpeg = script(
             tmp.path(),
             "ffmpeg",
             r#"for out; do :; done
 case "$out" in
-  *.vtt)
+  *.vtt|*.vtt.part)
     printf 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nAn embedded line.\n' > "$out"
     ;;
   *)

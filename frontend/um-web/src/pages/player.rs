@@ -1003,6 +1003,10 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     // What only the handlers read.
     let started = StoredValue::new(false);
     let resume_applied = StoredValue::new(false);
+    // Where playback should resume, until the video is really there. Some TVs (Samsung) ignore a
+    // jump made as the video loads, so it is tried again as it becomes playable, and no position is
+    // saved until it lands: saving 0:00 first would overwrite where the viewer left off.
+    let resume_target = StoredValue::new(None::<(f64, u8)>);
     let pending_seek = StoredValue::new(None::<f64>);
     let last_ticks = StoredValue::new(-1i64);
     let ended = StoredValue::new(false);
@@ -1029,7 +1033,25 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     };
     let id_p = item_id.clone();
     let id_progress = StoredValue::new(id_p);
+    // True once the resume jump (if any) has landed; otherwise tries it again, up to 20 times.
+    let resume_settled = move || -> bool {
+        match resume_target.try_get_value().flatten() {
+            None => true,
+            Some((t, tries)) if v.time() < t - 5.0 && tries < 20 => {
+                v.set_time(t);
+                resume_target.set_value(Some((t, tries + 1)));
+                false
+            }
+            Some(_) => {
+                resume_target.set_value(None);
+                true
+            }
+        }
+    };
     let report_start = move || {
+        if !resume_settled() {
+            return;
+        }
         let t = ticks();
         last_ticks.set_value(t);
         post_progress(
@@ -1037,6 +1059,9 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         );
     };
     let report_progress = move |paused: bool| {
+        if !resume_settled() {
+            return;
+        }
         let t = ticks();
         if last_ticks.try_get_value() == Some(t) {
             return;
@@ -1050,6 +1075,9 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     };
     let report_stop = move || {
         progress_gen.try_update_value(|g| *g += 1);
+        if resume_target.try_get_value().flatten().is_some_and(|(t, _)| v.time() < t - 5.0) {
+            return; // left before the resume jump landed: keep the saved spot
+        }
         let (time, dur) = now();
         let t = (time * 10_000_000.0).round() as i64;
         let remaining = if dur > 0.0 { (dur - time) / dur } else { 1.0 };
@@ -1113,6 +1141,7 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                         {
                             resume_applied.set_value(true);
                             v.set_time(resume_seconds);
+                            resume_target.set_value(Some((resume_seconds, 0)));
                         }
                         v.play(move || {
                             let _ = playing.try_set(false);
@@ -1551,6 +1580,7 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 _ => {
                     resume_applied.set_value(true);
                     v.set_time(resume_seconds);
+                    resume_target.set_value(Some((resume_seconds, 0)));
                 }
             }
         }
@@ -1603,11 +1633,17 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         }
         ended.set_value(true);
         report_stop();
+        // Nothing to play next (a movie, the last episode, or auto-play off): back to the
+        // dashboard rather than a black screen.
         let p = prefs.playback.get_untracked();
         if !p.auto_play_next {
+            goto.set(Some("/".to_string()));
             return;
         }
-        let Some(sid) = series_id.clone() else { return };
+        let Some(sid) = series_id.clone() else {
+            goto.set(Some("/".to_string()));
+            return;
+        };
         leptos::task::spawn_local(async move {
             let Ok(Some(ep)) = api::get::<Option<NextEpisode>>(&format!(
                 "/api/media/series/{}/next-episode",
@@ -1615,6 +1651,9 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
             ))
             .await
             else {
+                if is_alive() {
+                    goto.set(Some("/".to_string()));
+                }
                 return;
             };
             if !is_alive() {
@@ -1781,7 +1820,13 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 on:play=on_play
                 on:pause=on_pause
                 on:waiting=move |_| loading.set(true)
-                on:canplay=move |_| loading.set(false)
+                on:canplay=move |_| {
+                    loading.set(false);
+                    resume_settled();
+                }
+                on:playing=move |_| {
+                    resume_settled();
+                }
                 on:ended=on_ended
                 on:click=move |_| toggle_play()
             >
@@ -1802,6 +1847,7 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                                 on:click=move |_| {
                                     resume_applied.set_value(true);
                                     v.set_time(t);
+                                    resume_target.set_value(Some((t, 0)));
                                     resume_prompt.set(None);
                                 }
                             >"Resume"</button>

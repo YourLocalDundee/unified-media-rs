@@ -247,13 +247,17 @@ impl SubtitleExtractor {
                 source,
             })?;
 
+        // Written beside the cache file and moved into place only once complete: anyone reading
+        // the cache while ffmpeg is still writing would otherwise get half a track (often just the
+        // WEBVTT header, which a player takes as a track with no lines).
+        let part = out.with_extension("vtt.part");
         let output = tokio::process::Command::new(&self.ffmpeg_bin)
             .arg("-y")
             .arg("-i")
             .arg(file_path)
             .args(["-map", &format!("0:{absolute_index}")])
             .args(["-c:s", "webvtt", "-f", "webvtt"])
-            .arg(out)
+            .arg(&part)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -264,7 +268,7 @@ impl SubtitleExtractor {
         if !output.status.success() {
             // ffmpeg leaves a truncated file behind on failure, and a truncated file is a cache
             // hit next time round. Remove it rather than serving half a track forever.
-            let _ = tokio::fs::remove_file(out).await;
+            let _ = tokio::fs::remove_file(&part).await;
             return Err(ExtractError::Failed {
                 index: absolute_index,
                 code: output.status.code().unwrap_or(-1),
@@ -272,6 +276,13 @@ impl SubtitleExtractor {
             });
         }
 
+        if let Err(source) = tokio::fs::rename(&part, out).await {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(ExtractError::Read {
+                path: out.to_path_buf(),
+                source,
+            });
+        }
         match tokio::fs::read_to_string(out).await {
             Ok(vtt) => Ok(vtt),
             Err(source) => {
