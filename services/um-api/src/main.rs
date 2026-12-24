@@ -171,7 +171,6 @@ async fn main() -> anyhow::Result<()> {
                     .filter(|url| !url.trim().is_empty()),
             ),
     );
-    um_api::party_ws::start(&state.pool);
     let listener = tokio::net::TcpListener::bind(listen_addr()).await?;
     tracing::info!("um-api listening on {}", listener.local_addr()?);
     axum::serve(listener, router(state)).await?;

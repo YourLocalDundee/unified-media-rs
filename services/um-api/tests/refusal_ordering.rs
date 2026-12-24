@@ -27,10 +27,6 @@ use common::*;
 ///
 /// Deliberately absent, and why:
 ///
-/// * `POST /api/party/guest-session` — reachable without a session, so there is no ordering to
-///   get wrong.
-/// * `GET /api/party/{id}` — the reference has no `verifyOrigin()` on it, so it serves
-///   cross-origin reads and adding a check here would refuse something the reference allows.
 /// * `GET /api/admin/users`, `GET /api/admin/users/{id}/monitoring`, `GET /api/admin/stats`,
 ///   `GET /api/admin/monitoring`, `GET /api/admin/activity`, `GET /api/admin/audit`, both
 ///   `/export`s, `GET /api/admin/settings` and `GET /api/admin/collections` — reads. The
@@ -91,15 +87,6 @@ fn gated_routes() -> Vec<(&'static str, &'static str, Option<Value>)> {
             "/api/media/progress",
             Some(json!({ "mediaId": "m1", "positionTicks": 1 })),
         ),
-        // Party play.
-        ("POST", "/api/party", Some(json!({ "mediaId": "m1" }))),
-        (
-            "POST",
-            "/api/party/join",
-            Some(json!({ "joinCode": "ABCDEF" })),
-        ),
-        ("DELETE", "/api/party/p1", None),
-        ("POST", "/api/party/p1/leave", Some(json!({}))),
         // The download proxy, behind the admin gate rather than the user one.
         ("POST", "/api/qbit/api/v2/torrents/delete", Some(json!({}))),
         // Requests. The body is one the route would otherwise accept, so a 403 here can only be
