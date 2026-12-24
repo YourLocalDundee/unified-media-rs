@@ -70,9 +70,13 @@ async fn main() -> anyhow::Result<()> {
     // deploy/set-password.sh is the wrapper to run on the host.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("set-password") {
-        let username = args.get(2).context("usage: um-api set-password <username>")?;
+        let username = args
+            .get(2)
+            .context("usage: um-api set-password <username>")?;
         let mut line = String::new();
-        std::io::stdin().read_line(&mut line).context("reading the new password")?;
+        std::io::stdin()
+            .read_line(&mut line)
+            .context("reading the new password")?;
         let password = line.trim_end_matches(['\r', '\n']);
         anyhow::ensure!(!password.is_empty(), "the new password is empty");
         let hash = um_auth::password::hash_password(password).context("hashing the password")?;

@@ -1075,7 +1075,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     };
     let report_stop = move || {
         progress_gen.try_update_value(|g| *g += 1);
-        if resume_target.try_get_value().flatten().is_some_and(|(t, _)| v.time() < t - 5.0) {
+        if resume_target
+            .try_get_value()
+            .flatten()
+            .is_some_and(|(t, _)| v.time() < t - 5.0)
+        {
             return; // left before the resume jump landed: keep the saved spot
         }
         let (time, dur) = now();
