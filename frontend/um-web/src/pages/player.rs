@@ -1,5 +1,5 @@
-//! `/watch/{id}` and `/play/{id}` (the same player; `/play` also takes `?party=<code>` and sends a
-//! series id to its page): the full-screen video player.
+//! `/watch/{id}` and `/play/{id}` (the same player; `/play` also sends a series id to its page):
+//! the full-screen video player.
 //!
 //! The reference rendered the playback description on the server; here the page asks
 //! `/api/media/items/{id}/playback` for it, and the player starts once it arrives. HLS goes
@@ -22,7 +22,7 @@
 
 use leptos::prelude::*;
 use leptos_meta::Title;
-use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
+use leptos_router::hooks::{use_navigate, use_params_map};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -104,7 +104,6 @@ pub struct Playback {
     pub native_height: i64,
     pub available_qualities: Vec<Quality>,
     pub downloaded_subtitles: Option<Vec<DownloadedSub>>,
-    pub self_user_id: Option<String>,
 }
 
 impl Playback {
@@ -726,18 +725,17 @@ fn screen_height() -> f64 {
 
 #[component]
 pub fn Watch() -> impl IntoView {
-    view! { <PlayerPage party=false /> }
+    view! { <PlayerPage series_redirect=false /> }
 }
 
 #[component]
 pub fn Play() -> impl IntoView {
-    view! { <PlayerPage party=true /> }
+    view! { <PlayerPage series_redirect=true /> }
 }
 
 #[component]
-fn PlayerPage(party: bool) -> impl IntoView {
+fn PlayerPage(series_redirect: bool) -> impl IntoView {
     let params = use_params_map();
-    let query = use_query_map();
     let data = RwSignal::new(None::<Playback>);
     let missing = RwSignal::new(false);
     let goto = RwSignal::new(None::<String>);
@@ -765,7 +763,7 @@ fn PlayerPage(party: bool) -> impl IntoView {
                 }
                 Err(_) => {
                     // /play/{series} goes to the series page, as the reference's did.
-                    if party {
+                    if series_redirect {
                         if let Ok(item) =
                             api::get::<Value>(&format!("/api/media/items/{}", crate::ui::enc(&id)))
                                 .await
@@ -808,10 +806,7 @@ fn PlayerPage(party: bool) -> impl IntoView {
                         <div class="flex h-full items-center justify-center"><div class="h-12 w-12 rounded-full border-4 border-white/20 border-t-white animate-spin" /></div>
                     }
                         .into_any(),
-                    Some(d) => {
-                        let join = if party { query.read_untracked().get("party") } else { None };
-                        view! { <VideoPlayer data=d join_code=join /> }.into_any()
-                    }
+                    Some(d) => view! { <VideoPlayer data=d /> }.into_any(),
                 }
             }}
         </div>
@@ -823,7 +818,7 @@ fn PlayerPage(party: bool) -> impl IntoView {
 // ---------------------------------------------------------------------------
 
 #[component]
-pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
+pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let prefs = use_prefs();
     let video_ref = NodeRef::<leptos::html::Video>::new();
     let container = NodeRef::<leptos::html::Div>::new();
@@ -833,136 +828,17 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     let qualities = data.available_qualities.clone();
     let resume_seconds = data.resume_position_ticks as f64 / 10_000_000.0;
     let d = StoredValue::new(data.clone());
-    let self_user = data.self_user_id.clone().unwrap_or_default();
 
-    // `(url, replace)`: navigation is done by an effect that owns the navigate function.
-    let goto_to = RwSignal::new(None::<(String, bool)>);
+    // Navigation is done by an effect that owns the navigate function.
+    let goto = RwSignal::new(None::<String>);
     {
         let navigate = use_navigate();
         Effect::new(move |_| {
-            if let Some((url, replace)) = goto_to.get() {
-                navigate(
-                    &url,
-                    leptos_router::NavigateOptions {
-                        replace,
-                        ..Default::default()
-                    },
-                );
+            if let Some(url) = goto.get() {
+                navigate(&url, Default::default());
             }
         });
     }
-    let goto = RwSignal::new(None::<String>);
-    Effect::new(move |_| {
-        if let Some(url) = goto.get() {
-            goto_to.set(Some((url, false)));
-        }
-    });
-
-    // Watch party: joined from `?party=<code>`, or started from the top bar.
-    let party = super::player_party::use_party_sync(
-        v,
-        self_user.clone(),
-        item_id.clone(),
-        Callback::new(move |(media, code): (String, String)| {
-            if !media.is_empty() {
-                let suffix = if code.is_empty() {
-                    String::new()
-                } else {
-                    format!("?party={code}")
-                };
-                goto.set(Some(format!("/play/{media}{suffix}")));
-            }
-        }),
-    );
-    let party_code = RwSignal::new(String::new());
-    let party_host = RwSignal::new(None::<String>);
-    let party_panel = RwSignal::new(true);
-    let teardown_party = move || {
-        party.id.set(None);
-        party_code.set(String::new());
-        party_host.set(None);
-    };
-    Effect::new(move |_| {
-        if party.ended.get() && party.id.get_untracked().is_some() {
-            teardown_party();
-        }
-    });
-    {
-        let this_item = item_id.clone();
-        Effect::new(move |done: Option<()>| {
-            if done.is_some() {
-                return;
-            }
-            let Some(code) = join_code.clone() else {
-                return;
-            };
-            let this_item = this_item.clone();
-            leptos::task::spawn_local(async move {
-                let joined = match api::post::<Value>(
-                    "/api/party/join",
-                    json!({ "joinCode": code }),
-                )
-                .await
-                {
-                    Ok(j) => j,
-                    Err(e) => {
-                        leptos::logging::warn!("[VideoPlayer] party auto-join failed {e}");
-                        return;
-                    }
-                };
-                let media = joined["mediaId"].as_str().unwrap_or_default().to_owned();
-                let joined_code = joined["joinCode"].as_str().unwrap_or_default().to_owned();
-                if media != this_item {
-                    let _ =
-                        goto_to.try_set(Some((format!("/play/{media}?party={joined_code}"), true)));
-                    return;
-                }
-                let pid = joined["partyId"].as_str().unwrap_or_default().to_owned();
-                let _ = party_code.try_set(joined_code);
-                let _ = party.id.try_set(Some(pid.clone()));
-                for attempt in 0..3u32 {
-                    match api::get::<Value>(&format!("/api/party/{}", crate::ui::enc(&pid))).await {
-                        Ok(info) => {
-                            let _ =
-                                party_host.try_set(info["hostUserId"].as_str().map(str::to_owned));
-                            break;
-                        }
-                        Err(_) if attempt < 2 => crate::browser::sleep(500 * (attempt + 1)).await,
-                        Err(e) => leptos::logging::warn!(
-                            "[VideoPlayer] getPartyInfo failed after retries {e}"
-                        ),
-                    }
-                }
-            });
-        });
-    }
-    let party_leave = move || {
-        let id = party.id.get_untracked();
-        teardown_party();
-        if let Some(id) = id {
-            leptos::task::spawn_local(async move {
-                let _ = api::post::<Value>(
-                    &format!("/api/party/{}/leave", crate::ui::enc(&id)),
-                    json!({}),
-                )
-                .await;
-            });
-        }
-    };
-    let party_end = move || {
-        let id = party.id.get_untracked();
-        teardown_party();
-        if let Some(id) = id {
-            leptos::task::spawn_local(async move {
-                let _ = api::write::<Value>(
-                    api::Method::Delete,
-                    format!("/api/party/{}", crate::ui::enc(&id)),
-                    None,
-                )
-                .await;
-            });
-        }
-    };
 
     let alive = StoredValue::new(true);
     let is_alive = move || alive.try_get_value().unwrap_or(false);
@@ -1385,16 +1261,7 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
         });
     });
 
-    // In a party these send an intent; the room's answer is what moves the video.
-    let ticks_of = |t: f64| (t * 10_000_000.0).round() as i64;
     let toggle_play = move || {
-        if party.active() {
-            party.send_intent(
-                if v.paused() { "play" } else { "pause" },
-                ticks_of(v.time()),
-            );
-            return;
-        }
         if v.paused() {
             v.play(|| {});
         } else {
@@ -1403,11 +1270,6 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     };
     let seek_to = move |t: f64| {
         let t = t.clamp(0.0, v.duration().max(0.0));
-        if party.active() {
-            current.set(t);
-            party.send_intent("seek", ticks_of(t));
-            return;
-        }
         v.set_time(t);
         current.set(t);
     };
@@ -1495,20 +1357,14 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                     true
                 }
                 "," => {
-                    if party.active() {
-                        seek_to(v.time() - 1.0 / 24.0);
-                    } else if v.paused() {
+                    if v.paused() {
                         v.set_time((v.time() - 1.0 / 24.0).max(0.0));
                     }
                     true
                 }
                 "." => {
-                    if party.active() {
-                        seek_to(v.time() + 1.0 / 24.0);
-                    } else {
-                        v.pause();
-                        v.set_time((v.time() + 1.0 / 24.0).min(v.duration()));
-                    }
+                    v.pause();
+                    v.set_time((v.time() + 1.0 / 24.0).min(v.duration()));
                     true
                 }
                 k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => {
@@ -1613,9 +1469,7 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 if !is_alive() || progress_gen.try_get_value() != gen {
                     return;
                 }
-                if !v.paused()
-                    && !(party.active() && party.applying.try_get_value().unwrap_or(false))
-                {
+                if !v.paused() {
                     report_progress(false);
                 }
             }
@@ -1748,8 +1602,6 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     let show_quality = qualities.len() > 1;
     let quality_list = StoredValue::new(qualities.clone());
     let item_for_search = item_id.clone();
-    let start_user = StoredValue::new(self_user.clone());
-    let start_item = StoredValue::new(item_id.clone());
     let tools_item = StoredValue::new(item_id.clone());
     let tools_title = StoredValue::new(data.item_title.clone());
     let tools_chapters = StoredValue::new(data.chapters.clone());
@@ -1765,38 +1617,11 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
     view! {
         <div node_ref=container class="fixed inset-0 bg-black" on:mousemove=move |_| show_controls() on:touchstart=move |_| show_controls()>
             <div class=move || bar(true)>
-                <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center">
                     <button on:click=move |_| go_back() class="flex items-center gap-2 text-white hover:text-zinc-300 transition-colors" aria-label="Go back">
                         {icons::arrow_left("h-5 w-5")}
                         <span class="text-sm font-medium truncate max-w-xs sm:max-w-lg">{display_title}</span>
                     </button>
-                    {move || {
-                        let in_party = party.id.with(Option::is_some);
-                        if in_party {
-                            view! {
-                                <button type="button" on:click=move |_| party_panel.update(|o| *o = !*o) class="rounded-md bg-zinc-800/80 px-3 py-1.5 text-sm text-white transition-colors hover:bg-zinc-700">
-                                    {move || if party_panel.get() { "Hide party" } else { "Show party" }}
-                                </button>
-                            }
-                            .into_any()
-                        } else if !start_user.get_value().is_empty() {
-                            view! {
-                                <super::player_party::StartPartyButton
-                                    item_id=start_item.get_value()
-                                    self_user=start_user.get_value()
-                                    on_started=Callback::new(move |(pid, code, host): (String, String, String)| {
-                                        party_code.set(code);
-                                        party_host.set(Some(host));
-                                        party_panel.set(true);
-                                        party.id.set(Some(pid));
-                                    })
-                                />
-                            }
-                            .into_any()
-                        } else {
-                            ().into_any()
-                        }
-                    }}
                 </div>
             </div>
 
@@ -1869,16 +1694,6 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                 </div>
             </Show>
 
-            <Show when=move || party.id.with(Option::is_some)>
-                <super::player_party::ReactionOverlay party=party />
-            </Show>
-            {move || party.countdown.get().filter(|_| party.id.with(Option::is_some)).map(|ends| view! { <super::player_party::CountdownOverlay ends_at=ends /> })}
-            <Show when=move || party.id.with(Option::is_some) && party.waiting_for.with(|w| !w.is_empty())>
-                <div class="absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-lg bg-black/80 px-4 py-2 text-center text-sm text-amber-200">
-                    {move || format!("Waiting for {} to buffer…", party.waiting_for.get().join(", "))}
-                </div>
-            </Show>
-
             <Show when=move || stats.get() && !loading.get()>
                 <div class="absolute top-16 left-4 z-30 bg-black/80 text-white text-xs font-mono p-3 rounded-lg pointer-events-none space-y-1">
                     <div>{move || { let (w, h) = resolution.get(); format!("Resolution: {w}×{h}") }}</div>
@@ -1898,11 +1713,7 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                     on:input=move |ev| {
                         let t: f64 = event_target_value(&ev).parse().unwrap_or(0.0);
                         current.set(t);
-                        if party.active() {
-                            party.send_intent("seek", ticks_of(t));
-                        } else {
-                            v.set_time(t);
-                        }
+                        v.set_time(t);
                     }
                     on:pointerdown=move |_| scrubbing.set_value(true)
                     on:pointerup=move |_| scrubbing.set_value(false)
@@ -1953,10 +1764,6 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                         {move || format!("{} / {}", fmt_time(current.get()), fmt_time(duration.get()))}
                     </span>
                     <div class="flex-1" />
-
-                    <Show when=move || party.id.with(Option::is_some)>
-                        <div class="hidden sm:block"><super::player_party::ReactionBar party=party /></div>
-                    </Show>
 
                     <div class="relative shrink-0">
                         <button
@@ -2077,19 +1884,6 @@ pub fn VideoPlayer(data: Playback, join_code: Option<String>) -> impl IntoView {
                     </div>
                 </div>
             })}
-
-            <Show when=move || party.id.with(Option::is_some) && party_panel.get()>
-                <div class="absolute right-0 top-0 z-30 flex h-full w-80 max-w-[85vw] flex-col border-l border-zinc-800 bg-zinc-950/95 backdrop-blur">
-                    <super::player_party::PartyPanel
-                        party=party
-                        join_code=Signal::from(party_code)
-                        host=Signal::from(party_host)
-                        on_leave=Callback::new(move |_| party_leave())
-                        on_end=Callback::new(move |_| party_end())
-                    />
-                    <super::player_party::ChatPanel party=party />
-                </div>
-            </Show>
 
             <Show when=move || tools_open.get()>
                 <super::player_tools::ToolsPanel

@@ -40,11 +40,6 @@ pub fn alert_triangle(class: &'static str) -> impl IntoView {
     )
 }
 
-/// lucide `ArrowDown`.
-pub fn arrow_down(class: &'static str) -> impl IntoView {
-    svg(class, r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#)
-}
-
 /// lucide `ArrowLeft`.
 pub fn arrow_left(class: &'static str) -> impl IntoView {
     svg(class, r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#)
@@ -131,22 +126,6 @@ pub fn chevron_up(class: &'static str) -> impl IntoView {
     svg(class, r#"<path d="m18 15-6-6-6 6"/>"#)
 }
 
-/// lucide `CircleCheck`.
-pub fn circle_check(class: &'static str) -> impl IntoView {
-    svg(
-        class,
-        r#"<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>"#,
-    )
-}
-
-/// lucide `CircleDashed`.
-pub fn circle_dashed(class: &'static str) -> impl IntoView {
-    svg(
-        class,
-        r#"<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>"#,
-    )
-}
-
 /// lucide `Clapperboard`.
 pub fn clapperboard(class: &'static str) -> impl IntoView {
     svg(
@@ -176,14 +155,6 @@ pub fn copy(class: &'static str) -> impl IntoView {
     svg(
         class,
         r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#,
-    )
-}
-
-/// lucide `Crown`.
-pub fn crown(class: &'static str) -> impl IntoView {
-    svg(
-        class,
-        r#"<path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/>"#,
     )
 }
 
@@ -389,14 +360,6 @@ pub fn refresh_cw(class: &'static str) -> impl IntoView {
     )
 }
 
-/// lucide `Rocket`.
-pub fn rocket(class: &'static str) -> impl IntoView {
-    svg(
-        class,
-        r#"<path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09"/><path d="M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05"/>"#,
-    )
-}
-
 /// lucide `RotateCcw`.
 pub fn rotate_ccw(class: &'static str) -> impl IntoView {
     svg(
@@ -522,14 +485,6 @@ pub fn user(class: &'static str) -> impl IntoView {
     svg(
         class,
         r#"<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#,
-    )
-}
-
-/// lucide `UserX`.
-pub fn user_x(class: &'static str) -> impl IntoView {
-    svg(
-        class,
-        r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" x2="22" y1="8" y2="13"/><line x1="22" x2="17" y1="8" y2="13"/>"#,
     )
 }
 

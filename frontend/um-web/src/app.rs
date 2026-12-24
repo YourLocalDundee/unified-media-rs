@@ -69,7 +69,6 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/downloads") view=pages::downloads::Downloads />
                     <Route path=path!("/watch/:id") view=pages::player::Watch />
                     <Route path=path!("/play/:id") view=pages::player::Play />
-                    <Route path=path!("/join") view=pages::party::Join />
                     <Route path=path!("/offline") view=pages::Offline />
                     <Route path=path!("/register") view=pages::account::Register />
                     <Route path=path!("/forgot") view=pages::account::Forgot />

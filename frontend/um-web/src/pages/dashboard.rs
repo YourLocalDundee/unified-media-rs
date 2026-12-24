@@ -8,7 +8,6 @@ use crate::media::{card_image, MediaCard};
 use crate::models::{
     request_status, torrent_state_class, torrent_state_label, MediaItem, Request, Torrent,
 };
-use crate::pages::party::JoinPartyButton;
 use crate::prefs::use_prefs;
 use crate::ui::{badge, bytes, date_long};
 
@@ -48,9 +47,6 @@ fn unavailable(message: &'static str) -> impl IntoView {
 pub fn Dashboard() -> impl IntoView {
     view! {
         <div class="space-y-10">
-            <div class="flex items-center justify-end">
-                <JoinPartyButton />
-            </div>
             <ContinueWatching />
             <RecentlyAdded />
             <PendingRequests />
