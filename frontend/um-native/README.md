@@ -32,4 +32,25 @@ Shut the emulator down after a test (`adb -s emulator-5554 emu kill`).
 Installing on a real TV: turn on Developer options → USB/Network debugging on the TV, then
 `adb connect <tv-ip>:5555`, accept the prompt on the TV, and `adb install -r out/unified-media-tv.apk`.
 
-Not here: the old app's Android Auto module (`native/android/car` in the old repository).
+## Android Auto
+
+`gen/android/car` is a Kotlin library module, ported from the old app's `native/android/car`; its
+manifest entries merge into the app's. It uses the session of whoever is signed in on the phone.
+
+* **Audio:** `PlaybackService` gives the car Continue Watching (signed in), Movies, TV, Recently
+  Added and search, plays the title's sound, and saves the position.
+* **Parked video:** `CarVideoActivity` shows the picture and picks up where you left off. When the
+  car closes it, the sound carries on. A real head unit did not list the old app's version of this
+  screen; see the note on `appCategory` in the module's manifest.
+
+Android Auto lists a sideloaded app only with its developer setting "Unknown sources" on.
+
+um-media does not serve height-capped streams (`a0h480`, answered 404), so the car plays the
+full-size one: about 6 Mbps instead of the 2 to 4 the old server gave it. The app asks for the
+capped stream first and will use it if um-media gains it.
+
+Tested 2026-12-23 on emulators. The release build, from a separate app through the same browser
+interface Android Auto uses: the lists, against the live site, signed out. The debug build, against
+a stand-in server: a signed-in session and its daily change of id, playing, seeking ahead of the
+transcode, saving the position, and the parked screen on an 800x480 second display. Not tested: a
+car or Google's head unit simulator, a real account, search, and playing from the live server.

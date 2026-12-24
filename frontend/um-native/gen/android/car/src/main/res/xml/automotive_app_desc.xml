@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<automotiveApp>
+    <!-- Track A. Android Auto reads this to decide whether to surface the app's
+         MediaLibraryService in the car's media browser. -->
+    <uses name="media" />
+</automotiveApp>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deliberately minimal: play/pause and coarse seek only. Driver-distraction
+     guidelines want large targets and few of them, and the head unit is a reach
+     away, not in the hand. Touch targets are 96dp, well above the 48dp phone
+     minimum, because at 160dpi on an 800x480 screen 48dp is a fingernail. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_gravity="bottom"
+    android:orientation="vertical"
+    android:background="#B0000000"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:orientation="horizontal">
+
+        <ImageButton android:id="@id/exo_rew"
+            style="@style/ExoStyledControls.Button.Center.RewWithAmount"
+            android:layout_width="96dp" android:layout_height="96dp" />
+
+        <ImageButton android:id="@id/exo_play_pause"
+            style="@style/ExoStyledControls.Button.Center.PlayPause"
+            android:layout_width="96dp" android:layout_height="96dp" />
+
+        <ImageButton android:id="@id/exo_ffwd"
+            style="@style/ExoStyledControls.Button.Center.FfwdWithAmount"
+            android:layout_width="96dp" android:layout_height="96dp" />
+    </LinearLayout>
+
+    <androidx.media3.ui.DefaultTimeBar
+        android:id="@id/exo_progress"
+        android:layout_width="match_parent"
+        android:layout_height="32dp" />
+</LinearLayout>

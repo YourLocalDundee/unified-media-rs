@@ -98,9 +98,9 @@ Check `df -h /` before a long build.
 back). The old app is stopped, not removed.
 
 **The native app** (`frontend/um-native`): the Android phone/TV shell is built and emulator-tested;
-see its README. It has not been installed on a real TV yet, and the old Android Auto module is
-not replaced.
-shell that loads the deployed site, plus a Kotlin Android Auto module (`native/android/car`).
+see its README. It has not been installed on a real TV yet. The old Android Auto module
+(`native/android/car`) is ported to `gen/android/car` in it and emulator-tested, but not yet tried
+in a car; um-media does not serve the height-capped streams it asks for, so it plays full-size ones.
 The Android SDK, NDK 30, the Rust Android targets and Java 21 are on the Windows PC (potHole uses
 them); Tauri is not, and its crates and Gradle dependencies are a download to agree first.
 

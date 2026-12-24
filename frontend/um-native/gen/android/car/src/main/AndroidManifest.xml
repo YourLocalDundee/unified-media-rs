@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Merged into the app manifest at build time. -->
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- For the media notification on the phone. Nothing asks for it at runtime (nor did
+         the old app), so the notification may stay hidden until it is allowed in the
+         phone's settings. Playback does not depend on it. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- android:appCategory is left out on purpose. The old app declared "game", an
+         experiment to see whether Android Auto's launcher would then list the parked
+         video screen (with "video" a real head unit did not); no result was recorded.
+         The attribute covers the whole app, and this app is also the TV one: "game"
+         would file it under games on TVs and phones. Adding
+         android:appCategory="game" to this <application> brings the experiment back. -->
+    <application>
+        <!-- Tells Android Auto this app has a car-facing media surface at all. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <!-- Track A: the audio surface. Both intent filters are deliberate.
+             Android Auto still probes for the legacy MediaBrowserService action on
+             some paths, so declaring only the media3 one loses those. -->
+        <service
+            android:name="dev.minijoe.unified.car.playback.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <!-- Track B: parked video. CAR_LAUNCHER on a plain MAIN filter is the actual
+             parked-app declaration mechanism, not a template and not the Car App
+             Library. resizeableActivity matters because head unit surfaces are not
+             phone shaped and the activity must not be letterboxed into a corner. -->
+        <activity
+            android:name="dev.minijoe.unified.car.CarVideoActivity"
+            android:exported="true"
+            android:label="@string/car_app_name"
+            android:resizeableActivity="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboardHidden|navigation"
+            android:theme="@style/Theme.AppCompat.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
