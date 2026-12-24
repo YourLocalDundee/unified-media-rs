@@ -174,9 +174,11 @@ pub async fn recent_failed_logins(pool: &SqlitePool, username: &str, since_ms: i
 
 /// The ids of every trusted account (`users.auto_approve = 1`).
 pub async fn trusted_ids(pool: &SqlitePool) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE auto_approve = 1")
-        .fetch_all(pool)
-        .await?)
+    Ok(
+        sqlx::query_scalar::<_, String>("SELECT id FROM users WHERE auto_approve = 1")
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 /// Whether one account is trusted. An unknown id is not.

@@ -99,7 +99,10 @@ mod tests {
         for _ in 0..500 {
             let generated = make_temp_password();
             assert_eq!(generated.len(), 14, "{generated}");
-            assert!(validate(&generated, "someuser").is_empty(), "{generated} failed the policy");
+            assert!(
+                validate(&generated, "someuser").is_empty(),
+                "{generated} failed the policy"
+            );
         }
     }
 

@@ -925,7 +925,11 @@ async fn a_trusted_users_longterm_request_is_approved_as_it_is_made() {
     // The admin marks alice trusted through the Users page route.
     let (status, _) = send(
         &app,
-        admin_request("POST", "/api/admin/users/u1/trusted", Some(&json!({ "trusted": true }).to_string())),
+        admin_request(
+            "POST",
+            "/api/admin/users/u1/trusted",
+            Some(&json!({ "trusted": true }).to_string()),
+        ),
     )
     .await;
     assert_eq!(status, 200);
@@ -983,16 +987,26 @@ async fn only_an_admin_can_mark_someone_trusted_and_untrusting_takes_it_back() {
     )
     .await;
     assert_ne!(status, 200);
-    assert_eq!(count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await, 0);
+    assert_eq!(
+        count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await,
+        0
+    );
 
     for (flag, want) in [(true, 1), (false, 0)] {
         let (status, _) = send(
             &app,
-            admin_request("POST", "/api/admin/users/u1/trusted", Some(&json!({ "trusted": flag }).to_string())),
+            admin_request(
+                "POST",
+                "/api/admin/users/u1/trusted",
+                Some(&json!({ "trusted": flag }).to_string()),
+            ),
         )
         .await;
         assert_eq!(status, 200);
-        assert_eq!(count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await, want);
+        assert_eq!(
+            count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await,
+            want
+        );
     }
 
     // The roster says who is trusted.

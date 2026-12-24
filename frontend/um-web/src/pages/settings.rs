@@ -142,9 +142,13 @@ fn password_rules(pw: &str, _username: &str) -> [(bool, &'static str); 4] {
             pw.chars().any(char::is_uppercase),
             "At least one uppercase letter",
         ),
-        (pw.chars().any(|c| c.is_ascii_digit()), "At least one number"),
         (
-            pw.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
+            pw.chars().any(|c| c.is_ascii_digit()),
+            "At least one number",
+        ),
+        (
+            pw.chars()
+                .any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
             "At least one special character",
         ),
     ]
