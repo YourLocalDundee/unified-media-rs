@@ -381,7 +381,6 @@ async fn playback_info(
             .await
             .unwrap_or(0);
         data["resumePositionTicks"] = json!(ticks);
-        data["selfUserId"] = json!(session.user_id);
     }
     data["playSessionId"] = json!(uuid_like());
     Json(data).into_response()
