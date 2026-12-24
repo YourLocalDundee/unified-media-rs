@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// `users` — one row per account, including auto-created party guests.
+/// `users` — one row per account.
 ///
 /// `password_hash` is included because this struct maps the table; anything that serializes a user
 /// to a client must project the public columns instead of handing out this struct.
@@ -32,7 +32,7 @@ pub struct User {
     pub location: Option<String>,
     /// Preferred profile for auto-grab requests. NULL = no preference.
     pub default_quality_profile_id: Option<i64>,
-    /// 0/1. A guest is a throwaway account auto-created on a party invite join.
+    /// 0/1. Marks a throwaway guest account.
     pub is_guest: i64,
 }
 

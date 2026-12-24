@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO collection_items (collection_id, tmdb_id, added_at) VALUES (999, 1, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7f5f02a66be5239e7ff1f54f23728a15c7b6c87af5b3ec4b40a6a459b7fecd6a"
+}

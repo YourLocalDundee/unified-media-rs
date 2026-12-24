@@ -67,9 +67,7 @@ async fn progress(
         Err(refusal) => return refusal.into_response(),
     };
 
-    // A body that is not JSON at all gets its own message. `/api/party` deliberately does not do
-    // this — it folds a parse failure into "mediaId is required" — and the two are copied rather
-    // than made consistent.
+    // A body that is not JSON at all gets its own message.
     let Some(body) = json_body(&body) else {
         return error(StatusCode::BAD_REQUEST, "Invalid request");
     };

@@ -17,7 +17,6 @@ use std::sync::Arc;
 use axum::routing::get;
 use axum::Router;
 
-pub mod party_ws;
 pub mod routes;
 pub mod state;
 
@@ -43,7 +42,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(routes::tmdb::router())
         .merge(routes::account::router())
         .merge(routes::watch::router())
-        .merge(routes::party::router())
         .merge(routes::qbit::router())
         .merge(routes::requests::router())
         .merge(routes::books::router())
