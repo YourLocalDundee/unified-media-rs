@@ -67,7 +67,7 @@ docker ps --format '{{.Names}}|{{.Status}}' | grep '^um-'
 #    media.lab.minijoe.dev), replace the four unified-frontend `handle` blocks with:
 #
 #        handle /api/* {
-#                reverse_proxy um-api:8084        # includes /api/party/ws
+#                reverse_proxy um-api:8084
 #        }
 #        # Old addresses, and browsers that remember the old permanent redirect from "/".
 #        handle_path /unified* {
