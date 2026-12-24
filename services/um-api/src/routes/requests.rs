@@ -45,6 +45,7 @@ use um_auth::extract::{MaybeSession, RequireAdmin, RequireUser};
 use um_auth::middleware::now_ms;
 use um_auth::session::SessionData;
 use um_clients::download::AddTorrentPayload;
+use um_clients::tmdb::MediaKind;
 use um_db::queries::requests_api::RequestRecord;
 use um_db::writes::monitored_items::NewItem;
 use um_db::writes::requests_api::NewRequest;
@@ -546,12 +547,10 @@ async fn created(state: &AppState, id: i64, item_id: Option<i64>) -> Response {
 /// the release is chosen later, by the user through the confirmation modal or by the grab tick if
 /// they walk away.
 ///
-/// *Unported:* the reference also kicks off a fire-and-forget TMDB fetch of alternative titles so
-/// the AKA fallback is warm by the time a grab happens. It is enrichment — explicitly non-fatal,
-/// never awaited, and it only makes a later search slightly better — and it belongs with the grab
-/// routes that consume it rather than being bolted on here.
+/// Once approved, the title's alternative names are fetched in the background; see
+/// [`prefetch_alternative_titles`].
 async fn try_auto_approve(
-    state: &AppState,
+    state: &Arc<AppState>,
     id: i64,
     now: i64,
 ) -> Result<Option<i64>, um_db::error::DbError> {
@@ -624,7 +623,65 @@ async fn try_auto_approve(
     .await?;
 
     um_db::writes::requests_api::approve_auto(&state.pool, id, now).await?;
+    prefetch_alternative_titles(
+        Arc::clone(state),
+        item.id(),
+        request.tmdb_id,
+        &request.media_type,
+    );
     Ok(Some(item.id()))
+}
+
+/// Fetch a title's alternative names from TMDB and store them on its item, without waiting.
+///
+/// The grab search falls back to these when the primary title finds nothing, so they are fetched
+/// at approval to be ready whether the user confirms a release now or the grab tick gets to it
+/// later. Nothing here can fail the request: with no TMDB client, a failed fetch or a failed write,
+/// the column stays empty and the search has no fallback.
+///
+/// An item that already has titles is left alone, and an empty answer is not stored, so the next
+/// approval that reuses the item tries again. As in the reference, only automatic approval does
+/// this; the admin's approve route does not.
+fn prefetch_alternative_titles(state: Arc<AppState>, item_id: i64, tmdb_id: i64, media_type: &str) {
+    let kind = if media_type == "movie" {
+        MediaKind::Movie
+    } else {
+        MediaKind::Tv
+    };
+    tokio::spawn(async move {
+        if let Err(err) = store_alternative_titles(&state, item_id, tmdb_id, kind).await {
+            tracing::warn!(item_id, error = %err, "alternative title prefetch failed");
+        }
+    });
+}
+
+async fn store_alternative_titles(
+    state: &AppState,
+    item_id: i64,
+    tmdb_id: i64,
+    kind: MediaKind,
+) -> anyhow::Result<()> {
+    let Some(tmdb) = state.tmdb.as_ref() else {
+        return Ok(());
+    };
+    let Some(item) = um_db::queries::monitored_items::by_id(&state.pool, item_id).await? else {
+        return Ok(());
+    };
+    let already_stored = item
+        .alternative_titles
+        .is_some_and(|titles| !titles.is_empty());
+    if already_stored || tmdb_id == 0 {
+        return Ok(());
+    }
+
+    let titles = tmdb.alternative_titles(tmdb_id, kind).await;
+    if titles.is_empty() {
+        return Ok(());
+    }
+    let titles = serde_json::to_string(&titles)?;
+    um_db::writes::monitored_items::set_alternative_titles(&state.pool, item_id, &titles, now_ms())
+        .await?;
+    Ok(())
 }
 
 /// A request the caller is allowed to see, or the refusal to answer instead.

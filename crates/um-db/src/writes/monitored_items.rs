@@ -224,6 +224,26 @@ pub async fn release_stale_grab_claims(
     Ok(result.rows_affected())
 }
 
+/// Store a title's alternative names, as the JSON array of strings the grab search reads back.
+///
+/// Returns whether a row changed. `false` means the item was deleted while they were being fetched.
+pub async fn set_alternative_titles(
+    pool: &SqlitePool,
+    id: i64,
+    titles_json: &str,
+    updated_at: i64,
+) -> Result<bool> {
+    let result = sqlx::query!(
+        "UPDATE monitored_items SET alternative_titles = ?, updated_at = ? WHERE id = ?",
+        titles_json,
+        updated_at,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 /// Move the upgrade scan's rotation cursor for an item.
 ///
 /// A direct column write, deliberately not touching `updated_at`: that column orders the admin
