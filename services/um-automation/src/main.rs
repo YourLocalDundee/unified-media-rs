@@ -103,21 +103,25 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         downloads_complete,
         http,
         indexer,
-        umt,
+        downloads,
         tmdb,
         trakt,
         ..
     } = config;
 
-    let umt = umt.map(Arc::new);
+    let downloads = downloads.map(Arc::new);
     let indexer = Arc::new(indexer);
     let tmdb = tmdb.map(Arc::new);
     let trakt = trakt.map(Arc::new);
     let roots = Arc::new(roots);
     let downloads_complete = Arc::new(downloads_complete);
 
-    match &umt {
+    match &downloads {
         Some(client) => {
+            if let Err(err) = client.selected() {
+                tracing::error!(error = %err, "DOWNLOAD_CLIENT is not a known client");
+            }
+
             // Every five minutes: find a release for everything that wants one. First in the list
             // because everything else in the pipeline is downstream of a grab.
             let (pool_, client_, indexer_) =
@@ -151,7 +155,12 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
                     // downloads has to be resolved to one, or the importer places whichever was
                     // grabbed last. A failure here is logged and the import still runs, which is
                     // the behaviour from before the guard existed.
-                    if let Err(err) =
+                    //
+                    // Not without a client to delete with: it would settle on a winner and leave
+                    // the loser's torrent behind.
+                    if let Err(err) = client.selected() {
+                        tracing::warn!(error = %err, "duplicate guard skipped");
+                    } else if let Err(err) =
                         dedupe::resolve(&pool, client.as_ref(), &roots, now_ms()).await
                     {
                         tracing::warn!(error = %err, "duplicate guard failed; continuing");
@@ -194,26 +203,40 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
             let (pool_, client_) = (pool.clone(), Arc::clone(client));
             scheduler.register(Job::new("reaper", Schedule::every_minutes(10), move || {
                 let (pool, client) = (pool_.clone(), Arc::clone(&client_));
-                async move { reap::reap(&pool, client.as_ref(), now_ms()).await }
-            }));
-
-            // Every five minutes: find releases for approved books, and move finished ones into
-            // the Books folder.
-            let (pool_, client_, indexer_) =
-                (pool.clone(), Arc::clone(client), Arc::clone(&indexer));
-            let books_root = Arc::new(um_storage::books_root());
-            scheduler.register(Job::new("books", Schedule::every_minutes(5), move || {
-                let (pool, client, indexer, root) = (
-                    pool_.clone(),
-                    Arc::clone(&client_),
-                    Arc::clone(&indexer_),
-                    Arc::clone(&books_root),
-                );
                 async move {
-                    um_automation::books::run(&pool, &indexer, client.as_ref(), &root, now_ms())
-                        .await
+                    // It blocklists a release before deleting it, so it needs to know first.
+                    if let Err(err) = client.selected() {
+                        tracing::warn!(error = %err, "nothing reaped");
+                        return Ok(0);
+                    }
+                    reap::reap(&pool, client.as_ref(), now_ms()).await
                 }
             }));
+
+            // Books follow a download by listing it, and only UMT is ever listed (see
+            // `ConfiguredClient`). With another client every book would look as if its download had
+            // vanished, and be blocklisted and grabbed again for ever.
+            if client.is_umt() {
+                // Every five minutes: find releases for approved books, and move finished ones into
+                // the Books folder.
+                let (pool_, client_, indexer_) =
+                    (pool.clone(), Arc::clone(client), Arc::clone(&indexer));
+                let books_root = Arc::new(um_storage::books_root());
+                scheduler.register(Job::new("books", Schedule::every_minutes(5), move || {
+                    let (pool, client, indexer, root) = (
+                        pool_.clone(),
+                        Arc::clone(&client_),
+                        Arc::clone(&indexer_),
+                        Arc::clone(&books_root),
+                    );
+                    async move {
+                        um_automation::books::run(&pool, &indexer, client.as_ref(), &root, now_ms())
+                            .await
+                    }
+                }));
+            } else {
+                tracing::warn!("DOWNLOAD_CLIENT is not umt; the books job is not registered");
+            }
 
             // Every half hour: record what has finished downloading, and promote what the library
             // has picked up.
