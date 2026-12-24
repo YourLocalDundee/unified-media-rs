@@ -111,4 +111,5 @@ something did go wrong in the data, the copy from step 1 is in the same volume.
 Only then: remove `unified-frontend` and its images, the old compose file's service, and
 `~/unified-media-legacy` (push it first: its remote is the `unified-media` repository on GitHub, and
 it has local commits and uncommitted edits). The Android Auto module in
-`native/android/car` is not replaced by anything here yet; keep it until the native app is done.
+`native/android/car` is ported to `frontend/um-native` but not yet tried in a car; keep the old one
+until it has been.
