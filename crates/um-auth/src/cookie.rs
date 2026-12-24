@@ -40,8 +40,8 @@ pub struct CookieOptions {
 /// Build a `Set-Cookie` value carrying `value`.
 ///
 /// `SameSite=Lax` rather than `Strict`: the session has to survive a user following a link into
-/// the app from elsewhere — a password-reset mail, a party invite — and `Strict` withholds the
-/// cookie on exactly those navigations, which presents as being silently logged out.
+/// the app from elsewhere — a password-reset mail, say — and `Strict` withholds the cookie on
+/// exactly those navigations, which presents as being silently logged out.
 pub fn set(name: &str, value: &str, options: CookieOptions) -> HeaderValue {
     let mut out = format!(
         "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}",
