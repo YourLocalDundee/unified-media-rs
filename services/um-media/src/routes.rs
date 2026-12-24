@@ -29,6 +29,7 @@ use crate::probe::Prober;
 use crate::segments::{resolve, AudioTrack, HlsRequest, HlsResource, MediaId};
 use crate::session::TranscodeRegistry;
 use crate::subtitles::{as_vtt, SubtitleExtractor};
+use crate::transcode::variant_dir;
 use crate::transcode::HwAccelMode;
 
 /// What the handlers share.
@@ -168,7 +169,7 @@ async fn serve_manifest(
                 return Redirect::temporary(&format!(
                     "/hls/{}/{}/master.m3u8",
                     req.media_id.as_str(),
-                    track.dir_name()
+                    variant_dir(track.index(), req.max_height)
                 ))
                 .into_response();
             }

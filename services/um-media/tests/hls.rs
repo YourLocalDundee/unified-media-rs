@@ -288,6 +288,22 @@ async fn a_segment_the_transcode_has_not_reached_is_a_come_back_not_an_error() {
 }
 
 #[tokio::test]
+async fn a_smaller_size_is_its_own_transcode() {
+    let h = Harness::start().await;
+    let client = Harness::client();
+    for file in ["master.m3u8", "seg00000.ts"] {
+        let res = client
+            .get(h.url(&format!("/hls/{MEDIA_ID}/a0h720/{file}")))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200, "{file}");
+    }
+    assert!(h.cache.join(MEDIA_ID).join("a0h720").exists());
+    assert!(!h.cache.join(MEDIA_ID).join("a0").exists());
+}
+
+#[tokio::test]
 async fn an_audio_track_the_file_does_not_have_redirects_to_one_it_does() {
     let h = Harness::start().await;
     let res = Harness::client()

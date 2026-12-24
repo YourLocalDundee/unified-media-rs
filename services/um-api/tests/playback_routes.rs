@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use sqlx::SqlitePool;
 use um_db::testing::TestDb;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use common::*;
@@ -182,4 +182,38 @@ async fn hls_and_subtitle_tracks_come_from_the_media_service() {
             .status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
+}
+
+#[tokio::test]
+async fn the_software_preference_and_the_not_ready_answer_both_pass_through() {
+    let media = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/hls/m1/a0h720/master.m3u8"))
+        .and(query_param("hw", "software"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("#EXTM3U\n"))
+        .mount(&media)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/hls/m1/a0h720/seg00009.ts"))
+        .respond_with(
+            ResponseTemplate::new(503)
+                .insert_header("x-transcode-status", "segment-not-ready")
+                .insert_header("retry-after", "5"),
+        )
+        .mount(&media)
+        .await;
+    let db = TestDb::new().await.expect("db");
+    let url = media.uri();
+    let app = app_with_state(db.pool().clone(), |state| state.with_media_url(Some(url)));
+
+    let uri = "/api/media/hls/m1/a0h720/master.m3u8?hw=software";
+    assert_eq!(raw(&app, get(uri, None)).await.status(), StatusCode::OK);
+
+    let response = raw(&app, get("/api/media/hls/m1/a0h720/seg00009.ts", None)).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers()["x-transcode-status"],
+        "segment-not-ready"
+    );
+    assert_eq!(response.headers()["retry-after"], "5");
 }

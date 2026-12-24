@@ -17,11 +17,13 @@
 //! /hls/{media_id}/master.m3u8         audio track 0, for a client that predates track switching
 //! /hls/{media_id}/a{n}/master.m3u8    the manifest for track n
 //! /hls/{media_id}/a{n}/seg00001.ts    a segment of track n
+//! /hls/{media_id}/a{n}h720/...        the same two, re-encoded no taller than 720 lines
 //! ```
 
 use std::path::{Path, PathBuf};
 
 use crate::session::SessionKey;
+use crate::transcode::variant_dir;
 
 /// The largest audio-track index that can be asked for.
 ///
@@ -29,6 +31,10 @@ use crate::session::SessionKey;
 /// bound the index against — probing to serve a cached segment would cost an ffprobe per segment —
 /// so the bound has to come from the type instead of from the file.
 pub const MAX_AUDIO_TRACK: usize = 63;
+
+/// The output heights that can be asked for. The height names a cache directory and picks the
+/// encoder settings, so it comes from this list and never straight from the URL.
+pub const ALLOWED_HEIGHTS: [u32; 4] = [360, 480, 720, 1080];
 
 /// The longest a media id may be.
 pub const MAX_MEDIA_ID_LEN: usize = 64;
@@ -95,11 +101,25 @@ impl AudioTrack {
     pub fn index(self) -> usize {
         self.0
     }
+}
 
-    /// The directory component this track's segments live under.
-    pub fn dir_name(self) -> String {
-        format!("a{}", self.0)
+/// Parse the `aN` or `aNhH` component: the audio track, and a ceiling on the output height.
+///
+/// Both live in the path because hls.js resolves segment URIs against the manifest, so a query
+/// parameter would reach the manifest request and no segment. A height off the ladder means no
+/// ceiling, as in the reference.
+fn parse_variant(raw: &str) -> Result<(AudioTrack, Option<u32>), HlsPathError> {
+    let Some((track, height)) = raw.split_once('h') else {
+        return Ok((AudioTrack::parse(raw)?, None));
+    };
+    if height.is_empty() || !height.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(HlsPathError::AudioTrack);
     }
+    let height = height
+        .parse()
+        .ok()
+        .filter(|h: &u32| ALLOWED_HEIGHTS.contains(h));
+    Ok((AudioTrack::parse(track)?, height))
 }
 
 /// The name of one HLS segment.
@@ -173,6 +193,8 @@ impl HlsResource {
 pub struct HlsRequest {
     pub media_id: MediaId,
     pub audio_track: AudioTrack,
+    /// The tallest the picture may be, or `None` for the file's own height.
+    pub max_height: Option<u32>,
     pub resource: HlsResource,
 }
 
@@ -185,22 +207,23 @@ impl HlsRequest {
     /// handed the result to a path builder, which is the shape this is written not to have.
     pub fn parse(media_id: &str, rest: &[&str]) -> Result<Self, HlsPathError> {
         let media_id = MediaId::parse(media_id)?;
-        let (audio_track, resource) = match rest {
-            [only] => (AudioTrack::ZERO, HlsResource::parse(only)?),
-            [track, only] => (AudioTrack::parse(track)?, HlsResource::parse(only)?),
+        let ((audio_track, max_height), resource) = match rest {
+            [only] => ((AudioTrack::ZERO, None), HlsResource::parse(only)?),
+            [variant, only] => (parse_variant(variant)?, HlsResource::parse(only)?),
             [] => return Err(HlsPathError::Shape),
             _ => return Err(HlsPathError::Shape),
         };
         Ok(Self {
             media_id,
             audio_track,
+            max_height,
             resource,
         })
     }
 
     /// The transcode this request belongs to.
     pub fn session_key(&self) -> SessionKey {
-        SessionKey::new(self.media_id.as_str(), self.audio_track.index())
+        SessionKey::new(self.media_id.as_str(), self.audio_track.index()).capped(self.max_height)
     }
 
     /// Whether this is a manifest request, which is the one that may start a transcode.
@@ -221,7 +244,7 @@ pub fn resolve(cache_root: &Path, req: &HlsRequest) -> PathBuf {
     };
     cache_root
         .join(req.media_id.as_str())
-        .join(req.audio_track.dir_name())
+        .join(variant_dir(req.audio_track.index(), req.max_height))
         .join(file)
 }
 
@@ -264,6 +287,33 @@ mod tests {
             req.session_key(),
             SessionKey::new("002aa79ac574af98c87650d03cc22047", 2)
         );
+    }
+
+    #[test]
+    fn a_height_ceiling_is_part_of_the_variant() {
+        let id = "002aa79ac574af98c87650d03cc22047";
+        let req = HlsRequest::parse(id, &["a1h720", "seg00001.ts"]).unwrap();
+        assert_eq!((req.audio_track.index(), req.max_height), (1, Some(720)));
+        assert_eq!(req.session_key(), SessionKey::new(id, 1).capped(Some(720)));
+        assert_eq!(
+            resolve(Path::new("/c"), &req),
+            Path::new("/c").join(id).join("a1h720/seg00001.ts")
+        );
+
+        // Off the ladder: no ceiling, and the uncapped directory.
+        let req = HlsRequest::parse(id, &["a0h999", "master.m3u8"]).unwrap();
+        assert_eq!(req.max_height, None);
+        assert_eq!(
+            resolve(Path::new("/c"), &req),
+            Path::new("/c").join(id).join("a0/master.m3u8")
+        );
+
+        for bad in ["a0h", "h720", "a0h7x", "a0h-1", "a0h720h480", "a64h720"] {
+            assert!(
+                HlsRequest::parse(id, &[bad, "master.m3u8"]).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

@@ -9,11 +9,12 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use um_auth::extract::{MaybeSession, RequireUser};
@@ -240,6 +241,9 @@ async fn to_media(state: &AppState, path: &str) -> Response {
         header::CONTENT_TYPE,
         header::CACHE_CONTROL,
         header::LOCATION,
+        // "That segment is not encoded yet, ask again."
+        header::RETRY_AFTER,
+        HeaderName::from_static("x-transcode-status"),
     ] {
         if let Some(value) = response
             .headers()
@@ -270,13 +274,26 @@ fn segment(raw: &str) -> String {
         .collect()
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct HlsQuery {
+    hw: Option<String>,
+}
+
 /// `GET /api/media/hls/{id}/{...slug}` — playlists and segments, from um-media.
 async fn hls(
     State(state): State<Arc<AppState>>,
     Path((id, slug)): Path<(String, String)>,
+    Query(query): Query<HlsQuery>,
 ) -> Response {
     let rest: Vec<String> = slug.split('/').map(segment).collect();
-    to_media(&state, &format!("/hls/{}/{}", segment(&id), rest.join("/"))).await
+    // The "Software only" playback preference.
+    let hw = if query.hw.as_deref() == Some("software") {
+        "?hw=software"
+    } else {
+        ""
+    };
+    let path = format!("/hls/{}/{}{hw}", segment(&id), rest.join("/"));
+    to_media(&state, &path).await
 }
 
 /// `GET /api/media/subtitles/embedded/{id}/{streamIndex}` — an embedded track as WebVTT.

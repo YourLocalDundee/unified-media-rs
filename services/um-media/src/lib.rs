@@ -35,6 +35,5 @@ pub use session::{
     TranscodeRegistry,
 };
 pub use transcode::{
-    build_args, cache_dir, choose_tier, segment_path, FfmpegConfig, HwAccelMode, TranscodeRequest,
-    TranscodeTier,
+    build_args, cache_dir, choose_tier, FfmpegConfig, HwAccelMode, TranscodeRequest, TranscodeTier,
 };

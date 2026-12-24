@@ -33,7 +33,8 @@ use std::time::{Duration, SystemTime};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::transcode::{
-    build_args, cache_dir, choose_tier, FfmpegConfig, HwAccelMode, TranscodeRequest, TranscodeTier,
+    build_args, cache_dir, capped_tier, choose_tier, FfmpegConfig, HwAccelMode, TranscodeRequest,
+    TranscodeTier,
 };
 
 /// Everything the runner needs that does not come from the file being played.
@@ -123,6 +124,8 @@ impl TranscodeConfig {
 pub struct SessionKey {
     pub media_id: String,
     pub audio_idx: usize,
+    /// The height ceiling, which is a different encode again.
+    pub max_height: Option<u32>,
 }
 
 impl SessionKey {
@@ -130,7 +133,14 @@ impl SessionKey {
         Self {
             media_id: media_id.into(),
             audio_idx,
+            max_height: None,
         }
+    }
+
+    /// The same track with a height ceiling.
+    pub fn capped(mut self, max_height: Option<u32>) -> Self {
+        self.max_height = max_height;
+        self
     }
 }
 
@@ -264,7 +274,12 @@ impl TranscodeRegistry {
 
     /// The directory this track's segments go in.
     pub fn cache_dir_for(&self, key: &SessionKey) -> PathBuf {
-        cache_dir(&self.cfg.cache_root, &key.media_id, key.audio_idx)
+        cache_dir(
+            &self.cfg.cache_root,
+            &key.media_id,
+            key.audio_idx,
+            key.max_height,
+        )
     }
 
     /// The path of this track's HLS manifest.
@@ -295,7 +310,10 @@ impl TranscodeRegistry {
             return Ok(manifest);
         }
 
-        let tier = choose_tier(video_codec, audio_codec, hw_accel);
+        let tier = match key.max_height {
+            Some(_) => capped_tier(hw_accel),
+            None => choose_tier(video_codec, audio_codec, hw_accel),
+        };
 
         // Claim and spawn under one lock. Two requests for the same track arriving together is the
         // normal case, not the rare one — a player asks for the manifest and the first segment at
@@ -413,6 +431,7 @@ impl TranscodeRegistry {
                 tier,
                 start_num: 0,
                 audio_idx: key.audio_idx,
+                max_height: key.max_height,
                 seek_sec: None,
             },
             &self.cfg.ffmpeg,
@@ -422,6 +441,7 @@ impl TranscodeRegistry {
             tier = tier.as_str(),
             media_id = %key.media_id,
             audio_idx = key.audio_idx,
+            max_height = key.max_height,
             "starting transcode"
         );
 

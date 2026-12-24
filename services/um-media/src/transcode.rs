@@ -117,6 +117,32 @@ pub fn choose_tier(
     }
 }
 
+/// The tier for a transcode with a height ceiling.
+///
+/// Always one that re-encodes: the copy tiers pass the video through untouched, so they cannot
+/// make it smaller.
+pub fn capped_tier(hw_accel: HwAccelMode) -> TranscodeTier {
+    match hw_accel {
+        HwAccelMode::Software => TranscodeTier::FullSoftware,
+        HwAccelMode::Auto => TranscodeTier::FullVaapi,
+    }
+}
+
+/// Target, peak and buffer bitrates for a height ceiling, sized for a phone's connection.
+fn bitrate_for_height(height: u32) -> (&'static str, &'static str, &'static str) {
+    match height {
+        0..=360 => ("800k", "1000k", "2000k"),
+        361..=480 => ("1400k", "1700k", "3400k"),
+        481..=720 => ("2800k", "3400k", "6800k"),
+        _ => ("5000k", "6000k", "12000k"),
+    }
+}
+
+/// Scale down to `height` lines, keeping the shape. `-2` keeps the width even, which h264 needs.
+fn scale_filter(height: u32) -> String {
+    format!("scale=-2:{height}:force_original_aspect_ratio=decrease")
+}
+
 /// The parts of the ffmpeg command line that come from configuration rather than from the file.
 ///
 /// Passed in rather than read from the environment here so the argument builder stays pure and the
@@ -148,6 +174,8 @@ pub struct TranscodeRequest<'a> {
     pub start_num: u32,
     /// The audio stream to map, as a position among audio streams — `-map 0:a:<n>`.
     pub audio_idx: usize,
+    /// The tallest the output may be. Only the tiers that re-encode video can honour it.
+    pub max_height: Option<u32>,
     /// Where to seek to before encoding, for a restart from a non-zero position.
     pub seek_sec: Option<f64>,
 }
@@ -189,8 +217,20 @@ pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String>
         TranscodeTier::FullVaapi => {
             // Upload decoded frames to the render node, then encode. `format=nv12` fixes the input
             // pixel format before the upload, which hwupload will not do for you.
-            args.extend(["-vf".into(), "format=nv12,hwupload".into()]);
+            // Scaling happens before it, in software, for drivers without scale_vaapi.
+            let upload = "format=nv12,hwupload";
+            let filter = match req.max_height {
+                Some(h) => format!("{},{upload}", scale_filter(h)),
+                None => upload.to_owned(),
+            };
+            args.extend(["-vf".into(), filter]);
             args.extend(["-c:v".into(), "h264_vaapi".into()]);
+            if let Some(h) = req.max_height {
+                let (rate, peak, buffer) = bitrate_for_height(h);
+                args.extend(["-b:v".into(), rate.into()]);
+                args.extend(["-maxrate".into(), peak.into()]);
+                args.extend(["-bufsize".into(), buffer.into()]);
+            }
         }
         TranscodeTier::FullSoftware => {
             // The same re-encode on the CPU. `veryfast` keeps an N100 near realtime at 1080p, and
@@ -208,6 +248,13 @@ pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String>
                 "-pix_fmt".into(),
                 "yuv420p".into(),
             ]);
+            if let Some(h) = req.max_height {
+                // `-crf` alone ignores the ceiling; these two are what bound the peak.
+                let (_, peak, buffer) = bitrate_for_height(h);
+                args.extend(["-vf".into(), scale_filter(h)]);
+                args.extend(["-maxrate".into(), peak.into()]);
+                args.extend(["-bufsize".into(), buffer.into()]);
+            }
         }
         TranscodeTier::Remux | TranscodeTier::AudioTranscode => {
             args.extend(["-c:v".into(), "copy".into()]);
@@ -263,17 +310,24 @@ fn format_seek(seconds: f64) -> String {
     }
 }
 
-/// The cache directory for one (media, audio track) pair.
+/// The directory one variant's segments go in: `a0`, or `a0h720` with a height ceiling.
 ///
-/// Namespaced by audio track so switching audio produces an independent transcode with a different
-/// `-map 0:a:N` instead of overwriting the other track's segments under the same name.
-pub fn cache_dir(root: &Path, media_id: &str, audio_idx: usize) -> PathBuf {
-    root.join(media_id).join(format!("a{audio_idx}"))
+/// Each audio track and each ceiling is a different encode, so none may share a directory.
+pub fn variant_dir(audio_idx: usize, max_height: Option<u32>) -> String {
+    match max_height {
+        Some(h) => format!("a{audio_idx}h{h}"),
+        None => format!("a{audio_idx}"),
+    }
 }
 
-/// The path one HLS segment is written to, inside its track's [`cache_dir`].
-pub fn segment_path(root: &Path, media_id: &str, audio_idx: usize, seg_name: &str) -> PathBuf {
-    cache_dir(root, media_id, audio_idx).join(seg_name)
+/// The cache directory for one variant of one file.
+pub fn cache_dir(
+    root: &Path,
+    media_id: &str,
+    audio_idx: usize,
+    max_height: Option<u32>,
+) -> PathBuf {
+    root.join(media_id).join(variant_dir(audio_idx, max_height))
 }
 
 #[cfg(test)]
@@ -396,6 +450,7 @@ mod tests {
             tier,
             start_num: 0,
             audio_idx: 0,
+            max_height: None,
             seek_sec: None,
         }
     }
@@ -573,20 +628,36 @@ mod tests {
     }
 
     #[test]
-    fn each_audio_track_gets_its_own_cache_directory() {
+    fn each_variant_gets_its_own_cache_directory() {
         let root = Path::new("/tmp/transcode");
+        let dir = |audio, height| cache_dir(root, "abc123", audio, height);
+        assert_eq!(dir(0, None), Path::new("/tmp/transcode/abc123/a0"));
+        assert_eq!(dir(2, None), Path::new("/tmp/transcode/abc123/a2"));
+        assert_eq!(dir(0, Some(720)), Path::new("/tmp/transcode/abc123/a0h720"));
+    }
+
+    #[test]
+    fn a_height_ceiling_scales_and_bounds_the_bitrate() {
+        let mut r = req(capped_tier(HwAccelMode::Auto));
+        r.max_height = Some(720);
+        let args = build_args(&r, &FfmpegConfig::default());
         assert_eq!(
-            cache_dir(root, "abc123", 0),
-            Path::new("/tmp/transcode/abc123/a0")
+            value_after(&args, "-vf").as_deref(),
+            Some("scale=-2:720:force_original_aspect_ratio=decrease,format=nv12,hwupload")
         );
+        assert_eq!(value_after(&args, "-b:v").as_deref(), Some("2800k"));
+        assert_eq!(value_after(&args, "-maxrate").as_deref(), Some("3400k"));
+        assert_eq!(value_after(&args, "-bufsize").as_deref(), Some("6800k"));
+
+        let mut r = req(capped_tier(HwAccelMode::Software));
+        r.max_height = Some(360);
+        let args = build_args(&r, &FfmpegConfig::default());
+        assert_eq!(value_after(&args, "-c:v").as_deref(), Some("libx264"));
         assert_eq!(
-            cache_dir(root, "abc123", 2),
-            Path::new("/tmp/transcode/abc123/a2")
+            value_after(&args, "-vf").as_deref(),
+            Some("scale=-2:360:force_original_aspect_ratio=decrease")
         );
-        assert_ne!(cache_dir(root, "abc123", 0), cache_dir(root, "abc123", 1));
-        assert_eq!(
-            segment_path(root, "abc123", 1, "seg00007.ts"),
-            Path::new("/tmp/transcode/abc123/a1/seg00007.ts")
-        );
+        assert_eq!(value_after(&args, "-maxrate").as_deref(), Some("1000k"));
+        assert_eq!(value_after(&args, "-b:v"), None);
     }
 }
