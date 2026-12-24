@@ -946,7 +946,7 @@ async fn approve_pending(
         }
     }
 
-    reread_with(&state, id, extra).await
+    reread_with(state, id, extra).await
 }
 
 /// Grab a pre-picked release in the background, releasing the claim if it fails.
