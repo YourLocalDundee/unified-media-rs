@@ -138,9 +138,10 @@ fn bitrate_for_height(height: u32) -> (&'static str, &'static str, &'static str)
     }
 }
 
-/// Scale down to `height` lines, keeping the shape. `-2` keeps the width even, which h264 needs.
+/// Scale down to `height` lines, keeping the shape. h264 needs an even width; `-2` alone does not
+/// give one here (1080p to 480 came out 853 wide, and libx264 refuses that), so it is forced.
 fn scale_filter(height: u32) -> String {
-    format!("scale=-2:{height}:force_original_aspect_ratio=decrease")
+    format!("scale=-2:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2")
 }
 
 /// The parts of the ffmpeg command line that come from configuration rather than from the file.
@@ -643,7 +644,7 @@ mod tests {
         let args = build_args(&r, &FfmpegConfig::default());
         assert_eq!(
             value_after(&args, "-vf").as_deref(),
-            Some("scale=-2:720:force_original_aspect_ratio=decrease,format=nv12,hwupload")
+            Some("scale=-2:720:force_original_aspect_ratio=decrease:force_divisible_by=2,format=nv12,hwupload")
         );
         assert_eq!(value_after(&args, "-b:v").as_deref(), Some("2800k"));
         assert_eq!(value_after(&args, "-maxrate").as_deref(), Some("3400k"));
@@ -655,7 +656,7 @@ mod tests {
         assert_eq!(value_after(&args, "-c:v").as_deref(), Some("libx264"));
         assert_eq!(
             value_after(&args, "-vf").as_deref(),
-            Some("scale=-2:360:force_original_aspect_ratio=decrease")
+            Some("scale=-2:360:force_original_aspect_ratio=decrease:force_divisible_by=2")
         );
         assert_eq!(value_after(&args, "-maxrate").as_deref(), Some("1000k"));
         assert_eq!(value_after(&args, "-b:v"), None);
