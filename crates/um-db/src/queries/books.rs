@@ -1,6 +1,6 @@
 //! Books: one `book_requests` row per book and format, from request to the folder in the library.
 //!
-//! Runtime queries, like [`super::party_live`]: the table is newer than the `.sqlx/` cache.
+//! Runtime queries rather than the checked macros: the table is newer than the `.sqlx/` cache.
 
 use sqlx::{Row, SqlitePool};
 

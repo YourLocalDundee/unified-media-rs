@@ -513,9 +513,10 @@ async fn users_and_sessions() {
 #[tokio::test]
 async fn foreign_keys_are_enforced_on_a_fresh_database() {
     let db = TestDb::new().await.unwrap();
-    // watch_party_members has a real FK to watch_parties on a database created from the baseline.
+    // collection_items has a real FK to monitored_collections on a database created from the
+    // baseline.
     let err = sqlx::query!(
-        r#"INSERT INTO watch_party_members (party_id, user_id, joined_at) VALUES ('nope', 'u1', ?)"#,
+        r#"INSERT INTO collection_items (collection_id, tmdb_id, added_at) VALUES (999, 1, ?)"#,
         NOW
     )
     .execute(db.pool())
