@@ -1,7 +1,7 @@
 # um-native: Unified Media for Android phones and TVs
 
 A Tauri 2 shell that opens the live site (`https://minijoe.dev/`, set in `tauri.conf.json`) in the
-system WebView. The site is the app: sign-in, playback and watch parties work as in a browser, and
+system WebView. The site is the app: sign-in and playback work as in a browser, and
 a web deploy reaches every installed copy. The shell adds the launcher entry: on a TV it is a
 leanback app with a banner (`gen/android/app/src/main/AndroidManifest.xml`,
 `res/drawable-xhdpi/tv_banner.png`), and the remote's D-pad moves focus through the page.
