@@ -19,17 +19,17 @@ makes the app useless to anyone not signed in.
 
 ## The matrix
 
-Recorded per-operation in `contracts/openapi.yaml` as `x-auth-level`. After the pass described
-below, across 141 operations:
+Recorded per-operation in `contracts/openapi.yaml` as `x-auth-level`. Across its 135
+operations:
 
 | Level | Count | Meaning |
 | --- | --- | --- |
-| `public` | 24 | No session consulted. `security: []`. |
+| `public` | 23 | No session consulted. `security: []`. |
 | `public-optional-session` | 2 | Reads a session when present, degrades to un-personalized output when absent. Never 401. |
-| `user` | 40 | `requireAuth()`, or a manual `getSession()` + 401. |
+| `user` | 35 | `requireAuth()`, or a manual `getSession()` + 401. |
 | `admin` | 75 | `requireAdmin()`: role **and** network. |
 
-The 24 public operations are the browse/watch path — `media/items*`, `media/stream`, `media/hls`,
+The 23 public operations are the browse/watch path — `media/items*`, `media/stream`, `media/hls`,
 `media/filters`, `media/subtitles*`, `search`, all of `tmdb/*` — plus health and the
 unauthenticated auth entry points. The 2 optional-session ones are `auth/logout` and
 `media/series/{id}/next-episode`.

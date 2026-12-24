@@ -41,7 +41,7 @@ frontend/
 
 **Mostly done**
 
-- **`um-api`** serves sign-in and sessions, the public browsing routes, the account pages, watch progress, the download proxy, watch parties, the full request and grab flow (all 21 operations), and the admin user, dashboard and settings pages. Each route group is checked against `contracts/openapi.yaml`, which describes all 141 operations of the TypeScript app.
+- **`um-api`** serves sign-in and sessions, the public browsing routes, the account pages, watch progress, the download proxy, the full request and grab flow (all 21 operations), and the admin user, dashboard and settings pages. Each route group is checked against `contracts/openapi.yaml`, which describes 135 operations.
 
 **Still to do**
 
