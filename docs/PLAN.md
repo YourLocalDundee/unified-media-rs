@@ -65,9 +65,9 @@ scan/download/recheck passes.
 ### 4. Core API (`um-api`) — in progress
 
 Everything else server-side: auth, library and metadata endpoints, watch state, the request and
-grab-confirmation flow, availability badges, the Downloads page, WebSocket party play, deep-health.
+grab-confirmation flow, availability badges, the Downloads page, deep-health.
 
-The long mechanical stretch. `contracts/openapi.yaml` describes all 141 operations and the
+The long mechanical stretch. `contracts/openapi.yaml` describes all 135 operations and the
 `tools/um-contract` runner checks an implementation against it, which is the accept gate per route
 group.
 
@@ -75,7 +75,7 @@ group.
 `logout` / `me`; the public read surface (`media/items*`, `media/filters`,
 `media/items/{id}/similar`, `search`, all of `tmdb/*`); the account surface (`profile/*`,
 sessions, passwords, `auth/history`); watch state (`media/progress`, `media/resume`); the qbit
-download proxy; party play; and the whole requests lane — `requests/*`, `grab/*`, `jobs/{id}`,
+download proxy; and the whole requests lane — `requests/*`, `grab/*`, `jobs/{id}`,
 `automation/profiles` and `quality-profiles`, 21 operations. The workspace runs 1083 tests,
 clippy `-D warnings` and fmt clean.
 
@@ -171,7 +171,7 @@ The old app used to gate every route on a session and bounce a cookie-less reque
 (library, search, watch, play, and their backing routes) are public with no session at all, and
 sign-in moved from a page to an inline widget in the header corner — there's no `/login` route to
 port. Only a specific, short list of routes stays session-gated (settings, admin, requests,
-watch-progress writes, party hosting, push, torrent/subtitle search+grab). When this area defines
+watch-progress writes, push, torrent/subtitle search+grab). When this area defines
 auth for `um-api`, the default should be optional-session (personalization absent, not a 401) and
 the gated list should be the explicit exception, not the rule. Full detail and the exact route
 split: `unified-media/docs/complete/public-browsing-corner-login-session-2026-08-25.md`.
@@ -267,32 +267,14 @@ The departures so far, each with its reason:
   case rather than a rare one: a player asks for the manifest and the first segment together, and
   attaches every subtitle track at once.
 
-Found while porting the account, watch, party and downloads groups:
+Found while porting the account, watch and downloads groups:
 
-* **Wrong-typed fields in the three party POST bodies.** Those routes deserialize into typed
-  structs, and serde refuses what JavaScript carries forward. All three are refusals on both
-  sides and none of them writes a row, so the typed structs were kept:
+* **Lengths are counted in characters rather than UTF-16 code units**, for display names and
+  the demographics fields. JavaScript counts UTF-16 units; characters is the closer of the two
+  answers available.
 
-  | body | reference | `um-api` |
-  | --- | --- | --- |
-  | `/api/party` `{"mediaId": 5}` | 400 Media item not found | 400 mediaId is required |
-  | `/api/party/join` `{"joinCode": 5}` | 404 Party not found | 400 joinCode or partyId is required |
-  | `/api/party/guest-session` `{"joinCode": 5}` | **500** | 400 joinCode is required |
-
-  That 500 is a real TypeError — the route reaches `.toUpperCase()` on a number. Answering 400
-  instead is the same resolution `watch.rs` records for a non-numeric `positionTicks`.
-* **A configured `NEXT_PUBLIC_APP_URL` has its trailing slash trimmed** before an invite link is
-  built. The reference yields `https://host//play/…`.
-* **Lengths are counted in characters rather than UTF-16 code units**, for display names, guest
-  names and the demographics fields. JavaScript counts UTF-16 units; characters is the closer of
-  the two answers available.
-
-Three reference bugs are **reproduced rather than fixed**, and are recorded here so the next
-reader does not mistake them for gaps. The third was found in party play:
-
-* **Join codes are case-folded on one route and not the other.**
-  `/api/party/guest-session` upper-cases the code before looking it up and `/api/party/join` does
-  not, so a lowercase code that works from an invite link fails from the join box.
+Two reference bugs are **reproduced rather than fixed**, and are recorded here so the next
+reader does not mistake them for gaps:
 
 * **`/api/media/filters` always answers `genres: []`.** `getAvailableFilters` runs a
   `SELECT DISTINCT genres`, parses every row into a set, and then returns a hard-coded empty list,

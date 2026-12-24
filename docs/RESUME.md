@@ -17,8 +17,8 @@ this is queued to replace. There is no cutover to plan and nothing is blocked on
 
 ## What is done
 
-**The whole server side is done: all 141 operations in `contracts/openapi.yaml` are served**
-(as of 2026-11-28). Count it with the script below rather than trusting this line.
+**The whole server side is done: all 135 operations in `contracts/openapi.yaml` are served**
+(since 2026-11-28). Count it with the script below rather than trusting this line.
 
 * **`um-indexer`** — `/search`, `/indexers/status`, `/compare`, and `/test` (one indexer's health
   check, recording nothing; um-api writes the result back).
@@ -54,7 +54,7 @@ python3 tools/served.py
 search, requests, downloads (live torrent list, detail panel, the full torrent settings), history,
 the dashboard, account and settings, every `/admin` page (users, collections, subtitles, quality
 profiles, indexers, automation and the request bridge), and the player at `/watch/{id}` and
-`/play/{id}` with its tools panel and watch party. hls.js is served from
+`/play/{id}` with its tools panel. hls.js is served from
 `frontend/um-web/public/vendor/hls.min.js` (1.6.16, the version the old app shipped, with its
 licence beside it) and loaded the first time a stream needs it.
 
@@ -65,8 +65,6 @@ inside its server-rendered pages rather than over HTTP:
 * `GET /api/media/items/{id}/playback` — what the player starts from: streams, quality ladder,
   subtitle tracks, resume position. um-api adds the viewer's position to um-media's
   `GET /playback/{id}` (`services/um-media/src/playback.rs`).
-* `GET /api/party/ws` — the watch-party socket (`services/um-api/src/party_ws.rs`), the port of
-  the reference's separate server on :3002. `tests/party_socket.rs` drives two members through it.
 
 Fixed on the way, each written up where it lives:
 
@@ -79,8 +77,8 @@ Fixed on the way, each written up where it lives:
 
 **Checking the frontend by hand** uses three smoke containers on minime, all running the debug
 binaries from `target/debug` against `/home/joe/unified-media-work/smoke.db` (a copy, never the
-live database): `um-web-smoke` (port 3070, `UM_WEB_PROXY_API=1`, which also passes WebSockets
-through), `um-api-smoke` (needs `NEXT_PUBLIC_APP_URL=http://10.10.10.10:3070` or every write is a
+live database): `um-web-smoke` (port 3070, `UM_WEB_PROXY_API=1`),
+`um-api-smoke` (needs `NEXT_PUBLIC_APP_URL=http://10.10.10.10:3070` or every write is a
 403, `UM_MEDIA_URL=http://um-media-smoke:8083`, and the `gluetun_default` network for the torrent
 client), and `um-media-smoke` (image `um-media-smoke:1` = the build image plus ffmpeg and
 `intel-media-va-driver`, with `--device /dev/dri` and the render group).
