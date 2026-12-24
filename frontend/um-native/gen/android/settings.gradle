@@ -1,3 +1,4 @@
 include ':app'
+include ':car' // Android Auto
 
 apply from: 'tauri.settings.gradle'
