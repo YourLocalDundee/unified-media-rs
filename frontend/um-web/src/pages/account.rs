@@ -187,7 +187,8 @@ pub fn ResetPassword() -> impl IntoView {
             (p.chars().any(char::is_uppercase), "Uppercase letter"),
             (p.chars().any(|c| c.is_ascii_digit()), "Number"),
             (
-                p.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
+                p.chars()
+                    .any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
                 "Special character",
             ),
         ]
@@ -276,7 +277,8 @@ pub fn ChangePassword() -> impl IntoView {
             ),
             (p.chars().any(|c| c.is_ascii_digit()), "At least one number"),
             (
-                p.chars().any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
+                p.chars()
+                    .any(|c| !c.is_alphanumeric() && !c.is_whitespace()),
                 "At least one special character",
             ),
         ]

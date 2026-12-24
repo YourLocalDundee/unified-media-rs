@@ -19,8 +19,9 @@
 //!
 //! An item that matches none of the three is left `grabbed` and looked at again next tick.
 //!
-//! **The duplicate-grab resolver is not ported yet.** The old app runs it first and treats a failure
-//! there as "carry on and import the latest grab", which is what happens here.
+//! **The duplicate-grab resolver runs first**, as in the old app. The import job in `main.rs` calls
+//! [`crate::dedupe::resolve`] before [`run`], so an item with two finished downloads is down to one
+//! by the time anything is placed. A failure there is logged and the latest grab is imported.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

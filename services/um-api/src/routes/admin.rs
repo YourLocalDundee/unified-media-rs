@@ -170,7 +170,11 @@ async fn list_users(
     let mut users = serde_json::to_value(&users).unwrap_or_else(|_| json!([]));
     if let Some(rows) = users.as_array_mut() {
         for row in rows {
-            let id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             row["auto_approve"] = json!(trusted.contains(&id));
         }
     }
@@ -480,7 +484,11 @@ async fn set_trusted(
     }
     audit(
         &state,
-        if trusted { "user_trusted" } else { "user_untrusted" },
+        if trusted {
+            "user_trusted"
+        } else {
+            "user_untrusted"
+        },
         json!({ "targetId": id }),
         Some(&acting.user_id),
         Some(&acting.username),

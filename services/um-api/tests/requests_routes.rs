@@ -18,7 +18,10 @@ mod common;
 
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
+use um_clients::tmdb::TmdbClient;
 use um_db::testing::TestDb;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use common::*;
 
@@ -925,7 +928,11 @@ async fn a_trusted_users_longterm_request_is_approved_as_it_is_made() {
     // The admin marks alice trusted through the Users page route.
     let (status, _) = send(
         &app,
-        admin_request("POST", "/api/admin/users/u1/trusted", Some(&json!({ "trusted": true }).to_string())),
+        admin_request(
+            "POST",
+            "/api/admin/users/u1/trusted",
+            Some(&json!({ "trusted": true }).to_string()),
+        ),
     )
     .await;
     assert_eq!(status, 200);
@@ -983,16 +990,26 @@ async fn only_an_admin_can_mark_someone_trusted_and_untrusting_takes_it_back() {
     )
     .await;
     assert_ne!(status, 200);
-    assert_eq!(count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await, 0);
+    assert_eq!(
+        count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await,
+        0
+    );
 
     for (flag, want) in [(true, 1), (false, 0)] {
         let (status, _) = send(
             &app,
-            admin_request("POST", "/api/admin/users/u1/trusted", Some(&json!({ "trusted": flag }).to_string())),
+            admin_request(
+                "POST",
+                "/api/admin/users/u1/trusted",
+                Some(&json!({ "trusted": flag }).to_string()),
+            ),
         )
         .await;
         assert_eq!(status, 200);
-        assert_eq!(count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await, want);
+        assert_eq!(
+            count(&db, "SELECT auto_approve FROM users WHERE id = 'u1'").await,
+            want
+        );
     }
 
     // The roster says who is trusted.
@@ -1000,4 +1017,190 @@ async fn only_an_admin_can_mark_someone_trusted_and_untrusting_takes_it_back() {
     let users = body["users"].as_array().expect("users");
     assert!(!users.is_empty());
     assert!(users.iter().all(|u| u["auto_approve"] == false), "{body}");
+}
+
+// ── Alternative titles ─────────────────────────────────────────────────────────────────────────
+
+fn app_with_tmdb(pool: &SqlitePool, tmdb: &MockServer) -> axum::Router {
+    let client = TmdbClient::new("test-token", reqwest::Client::new()).with_base_url(tmdb.uri());
+    app_with_state(pool.clone(), |state| state.with_tmdb(Some(client)))
+}
+
+async fn ask(app: &axum::Router, tmdb_id: i64, extra: Value) -> (axum::http::StatusCode, Value) {
+    let body = body_of(tmdb_id, extra);
+    send(
+        app,
+        request(
+            "POST",
+            "/api/requests",
+            Some("s-alice"),
+            Some(ORIGIN),
+            Some(&body),
+        ),
+    )
+    .await
+}
+
+fn quick(media_type: &str) -> Value {
+    json!({ "mediaType": media_type, "requestType": "quick", "year": BACK_CATALOGUE })
+}
+
+async fn stored_titles(pool: &SqlitePool, item_id: i64) -> Option<String> {
+    sqlx::query("SELECT alternative_titles FROM monitored_items WHERE id = ?")
+        .bind(item_id)
+        .fetch_one(pool)
+        .await
+        .expect("read item")
+        .get(0)
+}
+
+/// The fetch runs after the response, so the row is polled rather than read once.
+async fn wait_for_titles(pool: &SqlitePool, item_id: i64) -> String {
+    for _ in 0..200 {
+        if let Some(titles) = stored_titles(pool, item_id).await {
+            return titles;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("no alternative titles were stored");
+}
+
+/// Wait until TMDB has been asked, then long enough for a wrong write to have landed.
+async fn wait_for_fetch(tmdb: &MockServer) {
+    for _ in 0..200 {
+        if !tmdb.received_requests().await.expect("recorded").is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("TMDB was never asked");
+}
+
+#[tokio::test]
+async fn an_auto_approved_title_gets_its_alternative_names_without_waiting_for_them() {
+    let db = TestDb::new().await.expect("db");
+    seed(&db).await;
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/movie/100/alternative_titles"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_secs(2))
+                .set_body_json(json!({ "titles": [
+                    { "title": "Un film" }, { "title": "Un film" }, { "title": "Ein Film" }
+                ] })),
+        )
+        .expect(1)
+        .mount(&tmdb)
+        .await;
+    let app = app_with_tmdb(&db, &tmdb);
+
+    let (status, body) = ask(&app, 100, quick("movie")).await;
+
+    assert_eq!(status, 201);
+    let item_id = body["itemId"].as_i64().expect("itemId");
+    // TMDB has not answered yet, and the response is already here.
+    assert_eq!(stored_titles(&db, item_id).await, None);
+    assert_eq!(
+        wait_for_titles(&db, item_id).await,
+        r#"["Un film","Ein Film"]"#
+    );
+}
+
+#[tokio::test]
+async fn a_show_is_looked_up_as_a_show() {
+    let db = TestDb::new().await.expect("db");
+    seed(&db).await;
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/tv/200/alternative_titles"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "results": [{ "title": "Une serie" }] })),
+        )
+        .expect(1)
+        .mount(&tmdb)
+        .await;
+    let app = app_with_tmdb(&db, &tmdb);
+
+    let (status, body) = ask(&app, 200, quick("tv")).await;
+
+    assert_eq!(status, 201);
+    let item_id = body["itemId"].as_i64().expect("itemId");
+    assert_eq!(wait_for_titles(&db, item_id).await, r#"["Une serie"]"#);
+}
+
+#[tokio::test]
+async fn a_failed_or_empty_title_lookup_stores_nothing_and_the_request_stands() {
+    for response in [
+        ResponseTemplate::new(500),
+        ResponseTemplate::new(200).set_body_json(json!({ "titles": [] })),
+    ] {
+        let db = TestDb::new().await.expect("db");
+        seed(&db).await;
+        let tmdb = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(response)
+            .mount(&tmdb)
+            .await;
+        let app = app_with_tmdb(&db, &tmdb);
+
+        let (status, body) = ask(&app, 100, quick("movie")).await;
+
+        assert_eq!(status, 201);
+        assert_eq!(body["status"], "approved");
+        wait_for_fetch(&tmdb).await;
+        let item_id = body["itemId"].as_i64().expect("itemId");
+        assert_eq!(stored_titles(&db, item_id).await, None);
+    }
+}
+
+#[tokio::test]
+async fn an_item_that_already_has_alternative_names_is_not_looked_up_again() {
+    let db = TestDb::new().await.expect("db");
+    seed(&db).await;
+    let tmdb = MockServer::start().await;
+    let app = app_with_tmdb(&db, &tmdb);
+    sqlx::query(
+        "INSERT INTO monitored_items
+            (type, title, tmdb_id, quality_profile_id, root_path, status, scope_type, scope_key,
+             alternative_titles, created_at, updated_at)
+         VALUES ('movie', 'A Film', 100, 1, '', 'wanted', 'movie', ?, '[\"Kept\"]', 0, 0)",
+    )
+    .bind(um_rank::compute_scope_key(
+        "movie",
+        Some("movie"),
+        None,
+        None,
+    ))
+    .execute(db.pool())
+    .await
+    .expect("insert item");
+
+    let (status, body) = ask(&app, 100, quick("movie")).await;
+
+    assert_eq!(status, 201);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(tmdb.received_requests().await.expect("recorded").is_empty());
+    let item_id = body["itemId"].as_i64().expect("itemId");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM monitored_items").await, 1);
+    assert_eq!(
+        stored_titles(&db, item_id).await.as_deref(),
+        Some(r#"["Kept"]"#)
+    );
+}
+
+#[tokio::test]
+async fn a_request_that_waits_for_an_admin_looks_nothing_up() {
+    let db = TestDb::new().await.expect("db");
+    seed(&db).await;
+    let tmdb = MockServer::start().await;
+    let app = app_with_tmdb(&db, &tmdb);
+
+    let (status, _) = ask(&app, 100, json!({ "year": BACK_CATALOGUE })).await;
+
+    assert_eq!(status, 201);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(tmdb.received_requests().await.expect("recorded").is_empty());
 }
