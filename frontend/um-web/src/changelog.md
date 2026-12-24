@@ -39,13 +39,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   primary path would leave the download sitting in the completed-downloads tree once a quick request
   expired. 10 new tests in `dedupe.test.ts` over the ranking function. Full detail:
   `docs/features/decision-engine.md`.
-- **Party-guest accounts are now cleaned up.** `pruneGuestUsers()` runs on the existing hourly tick
-  right after the auth-table prune. A guest's throwaway `users` row used to outlive its 8-hour session
-  forever. Deletion is conservative because `foreign_keys=ON` and `users(id)` has two FK referrers: a
-  guest goes only when it has no sessions left, hosts no party (ended parties are history and their
-  `host_user_id` must keep resolving), is in no active party, and has no `media_requests` rows. The
-  `DELETE` re-checks `is_guest=1` itself so it can never remove a real account. Chat turned out not to
-  be a blocker at all — it is an in-memory ring buffer, not a table.
 - **Real device labels on the session list.** New `app/src/lib/device-name.ts` turns a `User-Agent`
   into a short label ("Chrome on Windows", "Safari on iPhone", "Android app" for the Capacitor
   wrapper), written to `sessions.device_name` at `createSession()`. This finally populates the only
@@ -55,13 +48,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   browser were indistinguishable, which made "revoke this one" guesswork. The new parser orders its
   tests so Edge and Opera are not Chrome and Chrome is not Safari, and it degrades to "Unknown device"
   rather than throwing. 12 unit tests over real UA strings. Sessions predating the change derive the
-  same label on read instead of being backfilled. The party guest-session route, which inserted
-  sessions directly and stored no `user_agent` at all, now writes both columns.
+  same label on read instead of being backfilled.
 - **`docs/features/scheduling.md` — one reference for every scheduled and background process.** The
   three `node-cron` schedulers (automation 8 jobs, subtitle 3, media-server enrichment 1) with a full
-  job catalogue giving each job's cadence, overlap guard and failure behaviour; the party server's two
-  `setInterval` timers and the complete `party/constants.ts` timing table; the boot sequence in
-  `instrumentation.ts`; indexer health/backoff, per-indexer token buckets and daily caps; the
+  job catalogue giving each job's cadence, overlap guard and failure behaviour;
+  the boot sequence in `instrumentation.ts`; indexer health/backoff, per-indexer token buckets and daily caps; the
   chokidar watcher versus on-demand `scanAll()`; and the things that look scheduled but are lazy
   (session TTL/rotation/absolute max, `pending_registrations` expiry, indexer daily-counter reset).
   Includes a "Known gaps" section and an explicit list of client-side polling excluded from scope so
@@ -73,8 +64,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   bundled build, so the existing cookie-session auth and CSRF check work unmodified. New
   `app/src/components/native/NativeAppBridge.tsx` (+ `@capacitor/core`/`@capacitor/app` added to
   `app/package.json`) wires the Android hardware back button; no-ops in a normal browser tab.
-  Emulator-verified end-to-end: login, library data, real H.264-decoded video + audio playback,
-  back-button navigation, and the party-play join dialog all work correctly inside the WebView.
+  Emulator-verified end-to-end: login, library data, real H.264-decoded video + audio playback
+  and back-button navigation all work correctly inside the WebView.
   Phases 2-5 (iOS wrapper, `/tv` D-pad route, Android TV APK, Chromecast) not started. New skill
   `.claude/skills/test-unified-android/SKILL.md` for the build/emulator/adb testing workflow. Full
   detail: `docs/features/native-apps.md`.
@@ -104,12 +95,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `unsubscribe` + `GET /api/push/vapid-public-key`, a subscribe toggle on `/settings/profile`, and the
   service worker's `push`/`notificationclick` handlers (previously stubs). New dep `web-push`. Env:
   `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/`VAPID_SUBJECT` (optional — no-ops if unset).
-- **Party Play: ready-check + 5s start countdown lobby.** Members mark themselves ready via a new
-  `userReady` flag (separate from the existing technical buffer-readiness `ready` flag); the host
-  presses "Let's start the party (X/Y ready)" to fire a synchronized 5-second countdown on every
-  client (shared server `endsAt` + captured start position), then playback begins in sync. The host
-  can start regardless of ready state. New WS messages `set_user_ready` + `start_countdown`
-  (host-gated) + `countdown` broadcast; `CountdownOverlay.tsx` wired into `VideoPlayer`.
 - **Mobile PWA.** Installable web app shell: `src/app/manifest.ts` (icons, theme colors, standalone
   display), a hand-written service worker (`public/sw.js`) that caches only static assets + `/offline`
   — **never** `/api/*` or personalized HTML, since this app has no external auth gateway and Cache
@@ -160,24 +145,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   today-usage line (e.g. "Queries: 47/100 today · Grabs: 2/5 today") visible only when a limit
   is set. Builds on the existing in-memory per-minute token bucket — adds the persistent daily
   layer on top.
-- **Party Play: creator-kick + control-lock.** Two host-only moderation actions. Kick: the host
-  can boot any member via a `UserX` button in the roster; the server broadcasts `member_kicked`
-  to all members (the kicked client sees the message before their socket closes with code 4003),
-  stamps `kicked_at` in `watch_party_members`, and prevents rejoin via `isActiveMember()`.
-  Control-lock: the host toggles a "Lock controls to me" button; the server sets `control_locked`
-  on the live state + persists to `watch_parties`, broadcasts `control_locked` to all members,
-  and rejects `control` messages from non-hosts while the flag is active. Lock state survives
-  server restarts (hydrated from DB on join and rehydrate). Non-host members see an amber
-  "Host has locked playback controls" banner.
-- **Party Play: guest join via invite link.** Guests can now join a watch party without an account.
-  The host's "Copy link" button produces `https://<host>/join?code=<joinCode>`. Clicking the link
-  lands on `/join` (public route), where the visitor enters a nickname (max 32 chars, default
-  "Guest") and clicks "Join party". `POST /api/party/guest-session` creates a throwaway user row
-  (`is_guest=1`, `username=guest_<random>`, no email, no password) and an 8h session, adds the
-  guest to `watch_party_members`, sets the session cookie, and returns `mediaId` so the client
-  redirects to `/play/{mediaId}?party={joinCode}`. Logged-in visitors following the link skip the
-  form and are redirected straight to `/play`. Unauthenticated visitors following an old-style
-  `/play/{id}?party={code}` URL are intercepted in the proxy and sent to `/join?code={code}`.
 - **Inline "Log In" widget in the header.** Replaces the dedicated login page as the sign-in entry
   point: when signed out, the header's account-menu corner shows a "Log In" button that opens a
   popover with the same username/password form, `POST /api/auth/login`, and
@@ -273,8 +240,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `getPendingIndexers`, `getMainData`, `getTorrentFiles`, `recheckTorrents`, `updateImportStatus`,
   `isBlocklisted`, `markSkipped`, all of `components/ui/Card.tsx`, and the dead duplicate torrent
   types `QbtTorrent`/`QbtTransferInfo` plus the orphans they left (`QbtTorrentState`, `TorrentFile`).
-  `WatchPartyMemberRow`, `PartyEvents` and `PlaybackRate` had their `export` dropped rather than being
-  deleted. `CUSTOM_FORMAT_FLAGS`, `VIP_DAILY_DOWNLOAD_CEILING` and `ABLoopState` were left alone —
+  `PlaybackRate` had its `export` dropped rather than being deleted. `CUSTOM_FORMAT_FLAGS`,
+  `VIP_DAILY_DOWNLOAD_CEILING` and `ABLoopState` were left alone —
   their comments state why they are exported, and the first two are unfinished wiring, now backlog
   items.
 - **`docs/WHATS-NEXT-PROMPT.md`.** The session-planning prompt had gone stale in a way that would
@@ -308,9 +275,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   13 upstream sources (including the 6 already purged in prior sessions). New gap items from the
   mining added to `docs/incomplete/FEATURE-IDEAS.md` (automation: per-indexer rate limiting, Movie
   Collections, delay profiles, TV upgrade/cutoff, category mapping, indexer flags/stats, edition
-  parsing, cutoff-unmet surface, FlareSolverr, auto tagging; party: tri-state badge, creator-kick,
-  per-member playhead, roster avatars, message reactions, subtitle sharing, season-queue, loop
-  toggle). Build confirmed green before and after removal. `CLAUDE.md` and `.gitignore` updated.
+  parsing, cutoff-unmet surface, FlareSolverr, auto tagging). Build
+  confirmed green before and after removal. `CLAUDE.md` and `.gitignore` updated.
 
 - **unified-media is now fully Authentik-free in docs too.** Authentik left the request path at
   v0.4.0 (the app uses its own SQLite sessions); this scrubs the last textual leftovers so the string
@@ -378,8 +344,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   backlog idea out to the minime-stack (`future-ideas.md`) as a separate-project integration.
 - **Docs reorg.** `CLAUDE.md` trimmed from ~1,824 lines to a lean entry point. Deep-dives moved
   under `docs/`: audit block -> `docs/analysis/audit-2026-06-13-summary.md`; player internals ->
-  `docs/player/`; torrent system -> `docs/features/torrent-system.md`; Party Play ->
-  `docs/features/party-play.md`; decision engine -> `docs/features/decision-engine.md`; build
+  `docs/player/`; torrent system -> `docs/features/torrent-system.md`; decision
+  engine -> `docs/features/decision-engine.md`; build
   phases + independence build -> `docs/complete/FEATURES.md`; future-ideas backlog -> split into
   `docs/complete/FEATURES.md` (done) and `docs/incomplete/BACKLOG.md` (open).
 - Added `docs/README.md` (index + conventions), `docs/CLAUDE-MD-GUIDE.md` (token-efficiency
@@ -393,13 +359,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Home, browse, library, search, watch, play and their backing APIs read an optional session via
   `getSession()`; an anonymous visitor gets the catalog and can stream, just with no
   personalization (no resume point, no watch state, no request-status badge, no admin controls).
-  Settings, admin, requests, progress/resume writes, party hosting, push, and torrent/subtitle
+  Settings, admin, requests, progress/resume writes, push, and torrent/subtitle
   search+grab are unchanged — still hard-gated by `requireAuth()`/`requireAdmin()`. Full detail:
   `docs/complete/public-browsing-corner-login-session-2026-08-25.md`.
 
 ## [0.10.2] — 2026-06-23
 
-Bucket-1 loose-end cleanup — surfacing pieces of the v0.10.0 decision engine and Party queue that
+Bucket-1 loose-end cleanup — surfacing pieces of the v0.10.0 decision engine that
 shipped with an API/engine but no UI, plus a subtitle-matching improvement. See
 `analysis/bucket1-cleanup-session-2026-06-23.md`.
 
@@ -415,12 +381,6 @@ shipped with an API/engine but no UI, plus a subtitle-matching improvement. See
   of blocklisted releases (info hash, title, reason, when) with a remove (unblock) action and a
   manual "block this hash" form. The metadata reaper still auto-populates it; this just makes it
   visible and editable.
-- **Party queue reorder controls** (`PartyPanel`). The shared "Up next" queue's `reorderQueue` op
-  was wired end-to-end (hook → WS → server → durable mirror) in v0.10.0 but the panel only exposed
-  remove + Play next. Each queued item now has move-up / move-down buttons (the unavailable
-  direction is disabled at the endpoints). Chose move buttons over HTML5 drag deliberately — mobile
-  (touch) is the primary surface and move buttons are touch-reliable and keyboard-accessible. They
-  map directly onto the existing `reorderQueue(itemId, toIndex)`; no protocol or server change.
 
 ### Fixed
 - **Episode subtitle matching** now searches OpenSubtitles by the **series** IMDB id plus
@@ -447,12 +407,12 @@ shipped with an API/engine but no UI, plus a subtitle-matching improvement. See
   violation fails the build. `type-check` and `build` remain green; behavior is preserved throughout.
   - **`set-state-in-effect` (44 sites).** Fetch-on-mount effects defer their work a tick
     (`setTimeout(fn, 0)` + `clearTimeout` cleanup) so the loading/data setStates no longer run in the
-    effect's synchronous commit path. Debounced search effects (PartyPanel, register username/strength)
+    effect's synchronous commit path. Debounced search effects (register username/strength)
     moved their setStates inside the debounce timeout. Prop-sync (`SearchInput`) switched to the React
     "adjust state during render" pattern. Player-tool localStorage restores (Equalizer/Transform/Video
     Effects/Audio Tools/Subtitles) and the theme components defer only the React state commit (imperative
     applies — audio chain, video transform, `applyTheme` — stay synchronous, so no flash).
-  - **`refs` (16 sites).** Latest-value ref writes (`usePartySync`, `VideoPlayer`) moved from render into
+  - **`refs` (16 sites).** Latest-value ref writes (`VideoPlayer`) moved from render into
     effects; refs read in JSX (`pendingResumeSeconds`, the stats-overlay resolution) became state set from
     event handlers.
   - **`purity` (4).** Render-time `Date.now()` reads in admin pages routed through a `nowMs()` helper.
