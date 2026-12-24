@@ -7,7 +7,7 @@
 //! empty a library would be granting it authority it never uses.
 //!
 //! Both are narrower than [`TorrentDetail`], and both are implemented for it, so production passes
-//! the real UMT client and a test passes a few lines of struct.
+//! the configured client and a test passes a few lines of struct.
 
 use async_trait::async_trait;
 use um_clients::download::{DetailedTorrent, Result, TorrentDetail};

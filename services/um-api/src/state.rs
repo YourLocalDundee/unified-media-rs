@@ -21,8 +21,8 @@ pub struct AppState {
     pub tmdb: Option<TmdbClient>,
     /// The torrent client, behind the trait so nothing here knows which one is configured.
     ///
-    /// `None` when `UMT_URL` is unset, and optional for the same reason `tmdb` is: the routes that
-    /// do not need it keep working. What a `None` costs is narrow and worth naming — deleting a
+    /// `None` when `UMT_URL` is unset and `DOWNLOAD_CLIENT` selects no other client. Optional for the
+    /// same reason `tmdb` is: the routes that do not need it keep working. What a `None` costs is narrow and worth naming — deleting a
     /// request still removes every row, and only the torrents are left in the client. That is the
     /// reference's behaviour when its own client call throws, which it logs and carries on from.
     pub downloads: Option<Arc<dyn TorrentDetail>>,

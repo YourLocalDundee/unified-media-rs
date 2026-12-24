@@ -75,13 +75,23 @@ network.
 ```
 
 **Registration is conditional**, which makes it easy to bring up a piece at a time: `UMT_URL` gates
-grab, import, upgrade-scan, reaper and availability; `TMDB_ACCESS_TOKEN` gates import-lists and
+grab, import, upgrade-scan, reaper, books and availability (selecting another `DOWNLOAD_CLIENT`
+registers them too, except books); `TMDB_ACCESS_TOKEN` gates import-lists and
 collections; `MEDIA_ROOTS` gates auto-delete. A job whose dependency is unset is skipped with one
 warning at startup instead of failing every tick. Setting only `TMDB_ACCESS_TOKEN` gives you the
 two additive jobs and nothing that grabs, places or deletes.
 
 * **UMT lives inside gluetun's network namespace.** `UMT_URL` is `http://gluetun:8080`, not
   `qbittorrent:8080`, and the container has to join `gluetun_default` to resolve it.
+* **`DOWNLOAD_CLIENT` selects the download client** here and in um-api: `umt` (the default),
+  `transmission` or `deluge`. Transmission reads `TRANSMISSION_URL`, `TRANSMISSION_USERNAME` and
+  `TRANSMISSION_PASSWORD`; Deluge reads `DELUGE_URL` (deluge-web, not the daemon) and
+  `DELUGE_PASSWORD`. Each falls back to its `UMT_*` counterpart when unset, then to
+  `http://transmission:9091` or `http://deluge:8112`.
+* **With Transmission or Deluge, only adding, deleting and the library's own torrent lookups use
+  it.** As in the old app, import, the reaper, the duplicate guard, availability, request progress,
+  the server-status check and the whole `/downloads` page still talk to qBittorrent's API at
+  `UMT_URL`. Without a UMT there, a grabbed download is not imported.
 * **This one writes**, unlike um-indexer: uid 1001 has to own the database directory, the library
   tree and the completed-downloads tree.
 * **`MEDIA_ROOTS` and `DOWNLOADS_COMPLETE` must be spelled exactly as the download client and the

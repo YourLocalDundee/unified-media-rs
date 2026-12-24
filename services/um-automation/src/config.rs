@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use um_clients::download::UmtClient;
+use um_clients::download::ConfiguredClient;
 use um_clients::indexer::IndexerService;
 use um_clients::notify::{Notifier, NotifyChannels};
 use um_clients::tmdb::TmdbClient;
@@ -48,7 +48,7 @@ pub struct Config {
     pub indexer: IndexerService,
     /// `None` when no download client is configured, which leaves every job that needs one
     /// unregistered.
-    pub umt: Option<UmtClient>,
+    pub downloads: Option<ConfiguredClient>,
     /// `None` without a TMDB token.
     pub tmdb: Option<TmdbClient>,
     /// `None` until a Trakt client id is in the settings table.
@@ -63,8 +63,7 @@ impl Config {
             .pool_idle_timeout(Duration::from_secs(30))
             .build()?;
 
-        let umt = env("UMT_URL")
-            .map(|url| UmtClient::new(url, env("UMT_USERNAME"), env("UMT_PASSWORD"), http.clone()));
+        let downloads = ConfiguredClient::from_env(http.clone());
         let tmdb = env("TMDB_ACCESS_TOKEN").map(|token| TmdbClient::new(token, http.clone()));
         // From the settings table, not the environment: it is set from the admin page.
         let trakt = queries::settings::get(pool, "trakt_client_id")
@@ -86,7 +85,7 @@ impl Config {
                 .into(),
             http,
             indexer,
-            umt,
+            downloads,
             tmdb,
             trakt,
         })

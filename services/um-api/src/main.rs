@@ -118,16 +118,14 @@ async fn main() -> anyhow::Result<()> {
     // Optional on the same terms as TMDB. Without it a request delete still clears every row it
     // owns and logs what it could not reach in the download client.
     let downloads: Option<Arc<dyn um_clients::download::TorrentDetail>> =
-        match std::env::var("UMT_URL") {
-            Ok(url) if !url.trim().is_empty() => {
-                Some(Arc::new(um_clients::download::UmtClient::new(
-                    url,
-                    std::env::var("UMT_USERNAME").ok(),
-                    std::env::var("UMT_PASSWORD").ok(),
-                    reqwest::Client::new(),
-                )))
+        match um_clients::download::ConfiguredClient::from_env(reqwest::Client::new()) {
+            Some(client) => {
+                if let Err(err) = client.selected() {
+                    tracing::error!(error = %err, "DOWNLOAD_CLIENT is not a known client");
+                }
+                Some(Arc::new(client))
             }
-            _ => {
+            None => {
                 tracing::warn!(
                     "UMT_URL is not set; deleting a request will not remove its torrents"
                 );
