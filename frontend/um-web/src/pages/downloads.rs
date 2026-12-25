@@ -223,7 +223,7 @@ fn progress_bar(p: f64) -> impl IntoView {
 #[component]
 pub fn Downloads() -> impl IntoView {
     view! {
-        <Title text="Downloads — minime" />
+        <Title text="Downloads — Unified Media" />
         <AdminOnly>
             <DownloadsPage />
         </AdminOnly>

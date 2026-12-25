@@ -130,7 +130,7 @@ pub fn Library() -> impl IntoView {
     );
 
     view! {
-        <Title text="Library — minime" />
+        <Title text="Library — Unified Media" />
         <div class="min-h-screen bg-background text-foreground">
             <div class="mx-auto max-w-screen-2xl px-4 py-8 sm:px-6 lg:px-8">
                 <div class="mb-8 flex flex-col gap-4">
@@ -444,7 +444,7 @@ fn detail(
     let request_slot = (browse && item.tmdb_id.is_some() && item.kind != "episode")
         .then(|| view! { <crate::pages::browse::LibraryRequest item=item.clone() /> });
     view! {
-        <Title text=format!("{} — minime", item.title) />
+        <Title text=format!("{} — Unified Media", item.title) />
         <div class="relative min-h-screen">
             <Suspense fallback=|| ()>
                 {move || (!browse && auth.is_admin()).then(|| view! {

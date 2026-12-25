@@ -103,7 +103,7 @@ pub fn Books() -> impl IntoView {
     );
 
     view! {
-        <Title text="Books — unified-frontend" />
+        <Title text="Books — Unified Media" />
         <SignedIn>
             <BooksPage q=q hits=hits books=books version=version />
         </SignedIn>

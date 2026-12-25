@@ -53,8 +53,6 @@ The grab pipeline and the eight background jobs around it: grab, import, upgrade
 availability, import-lists, collections, auto-delete. UMT and TMDB clients, the grab decision chain
 as a pure function, the duplicate-grab guard, Discord and ntfy notifications.
 
-*Unported:* Web Push, which needs VAPID signing and the subscription table.
-
 ### 3. Media (`um-media`) — done
 
 Playback. The four-tier transcode decision and its ffmpeg command line, session management with
@@ -62,7 +60,7 @@ kill-on-drop, HLS serving with the path-traversal class designed out rather than
 with a cache, and subtitles — embedded extraction to WebVTT, the OpenSubtitles client, and the
 scan/download/recheck passes.
 
-### 4. Core API (`um-api`) — in progress
+### 4. Core API (`um-api`) — done
 
 Everything else server-side: auth, library and metadata endpoints, watch state, the request and
 grab-confirmation flow, availability badges, the Downloads page, deep-health.
@@ -192,6 +190,9 @@ week of the area rather than the last. If it does not hold up, a thin Capacitor 
 Leptos app for TV only is a contained compromise.
 
 ### 7. Finish
+
+The parity pass was done on 2026-12-24: every area was read file by file against the old app and
+the gaps ported, sending mail included.
 
 A full parity pass, a docs pass, and the numbers: per-container idle RSS, image sizes, indexer scan
 wall time. Worth capturing because they are interesting, not because anything depends on them.

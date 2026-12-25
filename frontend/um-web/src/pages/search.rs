@@ -81,7 +81,7 @@ pub fn Search() -> impl IntoView {
     let go = StoredValue::new(go);
 
     view! {
-        <Title text="Search — unified-frontend" />
+        <Title text="Search — Unified Media" />
         <div class="min-h-screen bg-background text-foreground">
             <div class="mx-auto max-w-screen-2xl px-4 py-8 sm:px-6 lg:px-8">
                 <div class="mb-8 flex flex-col gap-4">

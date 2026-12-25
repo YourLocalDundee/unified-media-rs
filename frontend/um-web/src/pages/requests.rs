@@ -141,7 +141,7 @@ pub fn Requests() -> impl IntoView {
     // the page over).
     let all = Resource::new(|| (), |_| api::get::<Vec<Request>>("/api/requests"));
     view! {
-        <Title text="Requests — unified-frontend" />
+        <Title text="Requests — Unified Media" />
         <SignedIn>
             <RequestsPage all=all />
         </SignedIn>

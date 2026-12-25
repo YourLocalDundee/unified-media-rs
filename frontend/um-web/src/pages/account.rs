@@ -152,7 +152,7 @@ pub fn Forgot() -> impl IntoView {
         }
     };
     view! {
-        <Title text="Reset Password — minime" />
+        <Title text="Reset Password — Unified Media" />
         {page("Reset Password", subtitle, "max-w-sm", body)}
     }
 }
@@ -251,7 +251,7 @@ pub fn ResetPassword() -> impl IntoView {
             .into_any()
     };
     view! {
-        <Title text="Set New Password — minime" />
+        <Title text="Set New Password — Unified Media" />
         {page("Set New Password", "Choose a strong password for your account.", "max-w-sm", body)}
     }
 }
@@ -352,7 +352,7 @@ pub fn ChangePassword() -> impl IntoView {
             .into_any()
     };
     view! {
-        <Title text="Change Password — minime" />
+        <Title text="Change Password — Unified Media" />
         <div class="min-h-screen flex items-center justify-center bg-background p-4">
             <div class="w-full max-w-md">
                 <div class="text-center mb-8">

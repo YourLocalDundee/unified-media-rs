@@ -234,7 +234,7 @@ pub fn Browse() -> impl IntoView {
         .unwrap_or(2026);
 
     view! {
-        <Title text="Browse — unified-frontend" />
+        <Title text="Browse — Unified Media" />
         <div class="min-h-screen bg-background text-foreground">
             <div class="mx-auto max-w-screen-2xl px-4 py-8 sm:px-6 lg:px-8">
                 <div class="mb-8 flex flex-col gap-4">
@@ -565,7 +565,7 @@ fn discover_page(
     let has_backdrop = backdrop.is_some();
     let t = StoredValue::new(title.clone());
     view! {
-        <Title text=format!("{title} — minime") />
+        <Title text=format!("{title} — Unified Media") />
         <div class="min-h-screen bg-background text-foreground">
             {backdrop.map(|src| view! {
                 <div class="relative h-64 sm:h-80 lg:h-96 w-full overflow-hidden">

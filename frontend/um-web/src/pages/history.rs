@@ -94,7 +94,7 @@ pub fn History() -> impl IntoView {
         api::get::<HistoryPage>(format!("/api/auth/history?page={p}&filter={f}"))
     });
     view! {
-        <Title text="Watch History — minime" />
+        <Title text="Watch History — Unified Media" />
         <div class="max-w-4xl mx-auto px-4 py-8 space-y-6">
             <div class="flex items-start justify-between gap-4 flex-wrap">
                 <div>
