@@ -12,7 +12,10 @@ use crate::api::{self, Method};
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::AdminOnly;
-use crate::ui::{local_date, local_date_time, local_time};
+use crate::ui::{
+    fetch_in_browser, load_failed, local_date, local_date_time, local_time, Fetched, LoadError,
+    Pager,
+};
 
 const NAV: [(&str, &str); 16] = [
     ("/admin", "Overview"),
@@ -40,39 +43,29 @@ pub fn AdminLayout(title: &'static str, children: ChildrenFn) -> impl IntoView {
     view! {
         <Title text=format!("{title} — Admin") />
         <AdminOnly>
-            <div class="flex min-h-screen bg-background">
+            <div class="flex min-h-screen flex-col bg-background md:flex-row">
                 <nav class="hidden md:flex w-48 flex-shrink-0 flex-col border-r border-border bg-card p-4 gap-1">
                     <p class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2 px-3">"Admin"</p>
                     {NAV.iter().map(|(href, label)| view! { <a href=*href class="rounded-lg px-3 py-2 text-sm font-medium text-foreground hover:bg-muted transition-colors">{*label}</a> }).collect_view()}
                 </nav>
-                <div class="flex md:hidden overflow-x-auto border-b border-border bg-card px-4 gap-1 shrink-0 fixed top-0 left-0 right-0 z-10">
+                // Inside the page's own scrolling area: fixed to the window it covered the site's
+                // header, with search and the account menu under it.
+                <div class="sticky -top-6 z-10 -mx-6 -mt-6 flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-card px-4 md:hidden">
                     {NAV.iter().map(|(href, label)| view! { <a href=*href class="shrink-0 px-3 py-3 text-xs font-medium text-muted-foreground hover:text-foreground whitespace-nowrap">{*label}</a> }).collect_view()}
                 </div>
-                <main class="flex-1 p-6 md:p-8 mt-0 md:mt-0 pt-14 md:pt-6 min-w-0">{children.with_value(|c| c())}</main>
+                <main class="flex-1 min-w-0 py-6 md:p-8 md:pt-6">{children.with_value(|c| c())}</main>
             </div>
         </AdminOnly>
     }
 }
 
 /// Load a JSON page once in the browser, as the reference's admin pages did.
-fn load_once(
-    path: impl Fn() -> String + Send + Sync + 'static,
-) -> LocalResource<Result<Value, api::ApiError>> {
-    LocalResource::new(move || api::get::<Value>(path()))
+fn load_once(path: impl Fn() -> String + Send + Sync + 'static) -> Fetched<Value> {
+    fetch_in_browser(path)
 }
 
 fn spinner() -> impl IntoView {
     icons::loader2("h-5 w-5 animate-spin text-muted-foreground")
-}
-
-fn pager(pages: i64, page: RwSignal<i64>, cap: i64) -> impl IntoView {
-    (pages > 1).then(|| view! {
-        <div class="flex justify-center gap-1">
-            {(1..=pages.min(cap)).map(|p| view! {
-                <button on:click=move |_| page.set(p) class=move || format!("rounded px-3 py-1 text-sm {}", if page.get() == p { "bg-primary text-primary-foreground" } else { "bg-muted hover:bg-muted/80" })>{p}</button>
-            }).collect_view()}
-        </div>
-    })
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -102,7 +95,7 @@ pub fn AdminHome() -> impl IntoView {
         <AdminLayout title="Overview">
             <Show when=move || data.get().is_some() fallback=spinner>
                 {move || data.get().map(|r| match r {
-                    Err(e) => view! { <crate::ui::ErrorNote message=e.to_string() /> }.into_any(),
+                    Err(e) => view! { <LoadError message=load_failed("the overview", &e) on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
                     Ok(d) => {
                         let most = d["mostWatched"].as_object().map(|m| m.get("series_title").and_then(Value::as_str).or_else(|| m.get("item_title").and_then(Value::as_str)).unwrap_or("—").to_owned()).unwrap_or_else(|| "—".into());
                         let stats = [
@@ -137,7 +130,7 @@ pub fn AdminHome() -> impl IntoView {
                                 {(!sessions.is_empty()).then(|| view! {
                                     <section>
                                         <h2 class="text-lg font-semibold text-foreground mb-3">{format!("Active Now ({})", sessions.len())}</h2>
-                                        <div class="rounded-xl border border-border bg-card overflow-hidden">
+                                        <div class="rounded-xl border border-border bg-card overflow-x-auto">
                                             <table class="w-full text-sm">
                                                 <thead><tr class="border-b border-border">
                                                     <th class="text-left px-4 py-2 text-muted-foreground font-medium">"User"</th>
@@ -159,7 +152,7 @@ pub fn AdminHome() -> impl IntoView {
                                 })}
                                 <section>
                                     <h2 class="text-lg font-semibold text-foreground mb-3">"Recent Activity"</h2>
-                                    <div class="rounded-xl border border-border bg-card overflow-hidden">
+                                    <div class="rounded-xl border border-border bg-card overflow-x-auto">
                                         <ul class="divide-y divide-border">
                                             {audit.iter().map(|e| {
                                                 let kind = s(e, "event_type");
@@ -211,8 +204,12 @@ pub fn Activity() -> impl IntoView {
                 </div>
                 <Show when=move || data.get().is_some() fallback=spinner>
                     {move || data.get().map(|r| {
-                        let d = r.unwrap_or_default();
+                        let d = match r {
+                            Ok(d) => d,
+                            Err(e) => return view! { <LoadError message=load_failed("the watch activity", &e) on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
+                        };
                         let events = d["events"].as_array().cloned().unwrap_or_default();
+                        let empty = events.is_empty();
                         view! {
                             <div class="rounded-xl border border-border bg-card overflow-x-auto">
                                 <table class="w-full text-sm min-w-[700px]">
@@ -239,11 +236,13 @@ pub fn Activity() -> impl IntoView {
                                                 </tr>
                                             }
                                         }).collect_view()}
+                                        {empty.then(|| view! { <tr><td colspan="8" class="px-4 py-8 text-center text-muted-foreground">"Nothing watched yet."</td></tr> })}
                                     </tbody>
                                 </table>
                             </div>
-                            {pager(n(&d, "pages") as i64, page, i64::MAX)}
+                            <Pager pages=n(&d, "pages") as i64 page=page />
                         }
+                            .into_any()
                     })}
                 </Show>
             </div>
@@ -265,10 +264,14 @@ pub fn Audit() -> impl IntoView {
                 </div>
                 <Show when=move || data.get().is_some() fallback=spinner>
                     {move || data.get().map(|r| {
-                        let d = r.unwrap_or_default();
+                        let d = match r {
+                            Ok(d) => d,
+                            Err(e) => return view! { <LoadError message=load_failed("the audit log", &e) on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
+                        };
                         let entries = d["entries"].as_array().cloned().unwrap_or_default();
+                        let empty = entries.is_empty();
                         view! {
-                            <div class="rounded-xl border border-border bg-card overflow-hidden">
+                            <div class="rounded-xl border border-border bg-card overflow-x-auto">
                                 <table class="w-full text-sm">
                                     <thead><tr class="border-b border-border">
                                         {["Timestamp", "Username", "Event", "IP", "Country", "Details"].into_iter().map(|h| view! { <th class="px-4 py-2 text-left text-muted-foreground font-medium">{h}</th> }).collect_view()}
@@ -294,11 +297,13 @@ pub fn Audit() -> impl IntoView {
                                                 })}
                                             }
                                         }).collect_view()}
+                                        {empty.then(|| view! { <tr><td colspan="6" class="px-4 py-8 text-center text-muted-foreground">"Nothing logged yet."</td></tr> })}
                                     </tbody>
                                 </table>
                             </div>
-                            {pager(n(&d, "pages") as i64, page, 10)}
+                            <Pager pages=n(&d, "pages") as i64 page=page />
                         }
+                            .into_any()
                     })}
                 </Show>
             </div>
@@ -329,14 +334,21 @@ pub fn Server() -> impl IntoView {
     let data = RwSignal::new(None::<Value>);
     let loading = RwSignal::new(true);
     let checked = RwSignal::new(None::<i64>);
+    let failed = RwSignal::new(None::<String>);
     let alive = StoredValue::new(true);
     on_cleanup(move || alive.set_value(false));
     let refresh = move || {
         loading.set(true);
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::get::<Value>("/api/admin/server-status").await {
-                let _ = data.try_set(Some(d));
-                let _ = checked.try_set(Some(crate::ui::now_ms()));
+            match api::get::<Value>("/api/admin/server-status").await {
+                Ok(d) => {
+                    let _ = data.try_set(Some(d));
+                    let _ = checked.try_set(Some(crate::ui::now_ms()));
+                    let _ = failed.try_set(None);
+                }
+                Err(e) => {
+                    let _ = failed.try_set(Some(load_failed("the server status", &e)));
+                }
             }
             let _ = loading.try_set(false);
         });
@@ -366,6 +378,7 @@ pub fn Server() -> impl IntoView {
                         <button on:click=move |_| refresh() class="rounded-lg bg-muted px-3 py-1.5 text-sm hover:bg-muted/80">"Refresh"</button>
                     </div>
                 </div>
+                {move || failed.get().map(|message| view! { <crate::ui::ErrorNote message=message /> })}
                 {move || match data.get() {
                     None if loading.get() => spinner().into_any(),
                     None => ().into_any(),
@@ -427,14 +440,23 @@ pub fn AdminSettings() -> impl IntoView {
     let saving = RwSignal::new(false);
     let saved = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    // Nothing to save over until the saved setting is known: the switch would read "off", and
+    // saving would turn it off.
+    let failed = RwSignal::new(None::<String>);
+    let load = move || {
+        loading.set(true);
+        failed.set(None);
+        leptos::task::spawn_local(async move {
+            match api::get::<Value>("/api/admin/settings").await {
+                Ok(d) => auto.set(d["auto_approve"].as_str() == Some("1")),
+                Err(e) => failed.set(Some(load_failed("the settings", &e))),
+            }
+            loading.set(false);
+        });
+    };
     Effect::new(move |started: Option<()>| {
         if started.is_none() {
-            leptos::task::spawn_local(async move {
-                if let Ok(d) = api::get::<Value>("/api/admin/settings").await {
-                    auto.set(d["auto_approve"].as_str() == Some("1"));
-                }
-                loading.set(false);
-            });
+            load();
         }
     });
     let save = move || {
@@ -468,6 +490,8 @@ pub fn AdminSettings() -> impl IntoView {
         <AdminLayout title="Settings">
             {move || if loading.get() {
                 view! { <div class="animate-pulse h-4 w-48 rounded bg-muted"></div> }.into_any()
+            } else if let Some(message) = failed.get() {
+                view! { <LoadError message=message on_retry=Callback::new(move |_| load()) /> }.into_any()
             } else {
                 view! {
                     <div class="max-w-2xl space-y-8">
@@ -487,21 +511,21 @@ pub fn AdminSettings() -> impl IntoView {
                                     <span class=move || format!("pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 {}", if auto.get() { "translate-x-5" } else { "translate-x-0" })></span>
                                 </button>
                             </div>
-                            <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 space-y-1.5">
-                                <p class="font-semibold text-amber-200">"Planned auto-approve limits (not yet enforced)"</p>
-                                <ul class="list-disc list-inside space-y-1 text-amber-300/80">
+                            <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 [[data-theme=light]_&]:text-amber-800 space-y-1.5">
+                                <p class="font-semibold text-amber-200 [[data-theme=light]_&]:text-amber-800">"Planned auto-approve limits (not yet enforced)"</p>
+                                <ul class="list-disc list-inside space-y-1 text-amber-300/80 [[data-theme=light]_&]:text-amber-800">
                                     <li>"TV shows: maximum 2 episodes auto-approved per request to control disk usage"</li>
                                     <li>"Movies: maximum 1 movie at a time"</li>
                                     <li>"Auto-approved content: scheduled for deletion after 24 hours to free space"</li>
                                 </ul>
-                                <p class="pt-1 text-amber-400/60">"These limits will be enforced in a future update once storage management and auto-deletion are implemented."</p>
+                                <p class="pt-1 text-amber-400/60 [[data-theme=light]_&]:text-amber-800">"These limits will be enforced in a future update once storage management and auto-deletion are implemented."</p>
                             </div>
                         </section>
                         <div class="flex items-center gap-3">
                             <button on:click=move |_| save() disabled=move || saving.get() class="rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition">{move || if saving.get() { "Saving…" } else { "Save Settings" }}</button>
                             <p aria-live="polite" class="text-sm">
-                                <Show when=move || saved.get()><span class="text-green-400">"Saved."</span></Show>
-                                {move || error.get().map(|e| view! { <span class="text-red-400">{e}</span> })}
+                                <Show when=move || saved.get()><span class="text-green-400 [[data-theme=light]_&]:text-green-700">"Saved."</span></Show>
+                                {move || error.get().map(|e| view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700">{e}</span> })}
                             </p>
                         </div>
                     </div>
@@ -531,14 +555,21 @@ pub fn Monitoring() -> impl IntoView {
     let filter = RwSignal::new("all");
     let revoking = RwSignal::new(false);
     let revoke_msg = RwSignal::new(None::<String>);
+    let failed = RwSignal::new(None::<String>);
+    let load = move || {
+        loading.set(true);
+        failed.set(None);
+        leptos::task::spawn_local(async move {
+            match api::get::<Value>("/api/admin/monitoring").await {
+                Ok(d) => users.set(d["users"].as_array().cloned().unwrap_or_default()),
+                Err(e) => failed.set(Some(load_failed("the users", &e))),
+            }
+            loading.set(false);
+        });
+    };
     Effect::new(move |started: Option<()>| {
         if started.is_none() {
-            leptos::task::spawn_local(async move {
-                if let Ok(d) = api::get::<Value>("/api/admin/monitoring").await {
-                    users.set(d["users"].as_array().cloned().unwrap_or_default());
-                }
-                loading.set(false);
-            });
+            load();
         }
     });
     let filtered = Memo::new(move |_| {
@@ -579,6 +610,8 @@ pub fn Monitoring() -> impl IntoView {
                 let _ = revoke_msg.try_set(None);
             });
             revoking.set(false);
+            // The session counts on screen have just changed.
+            load();
         });
     };
     let total = move |k: &'static str| {
@@ -624,6 +657,8 @@ pub fn Monitoring() -> impl IntoView {
                 </div>
                 {move || if loading.get() {
                     view! { <div class="flex justify-center py-12">{icons::loader2("h-6 w-6 animate-spin text-muted-foreground")}</div> }.into_any()
+                } else if let Some(message) = failed.get() {
+                    view! { <LoadError message=message on_retry=Callback::new(move |_| load()) /> }.into_any()
                 } else {
                     let list = filtered.get();
                     let empty = list.is_empty();
@@ -654,8 +689,8 @@ pub fn Monitoring() -> impl IntoView {
                                                 </td>
                                                 <td class="px-4 py-3">
                                                     <div class="flex flex-col gap-1">
-                                                        <span class=format!("inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400" } else { "bg-red-500/20 text-red-400" })>{if active { "Active" } else { "Suspended" }}</span>
-                                                        {(s(&u, "role") == "admin").then(|| view! { <span class="inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400">"Admin"</span> })}
+                                                        <span class=format!("inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span>
+                                                        {(s(&u, "role") == "admin").then(|| view! { <span class="inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700">"Admin"</span> })}
                                                     </div>
                                                 </td>
                                                 <td class="px-4 py-3">
@@ -665,7 +700,7 @@ pub fn Monitoring() -> impl IntoView {
                                                         view! { <div><code class="text-xs bg-muted px-1.5 py-0.5 rounded">{ip.clone()}</code>{(!country.is_empty()).then(|| view! { <div class="text-xs text-muted-foreground mt-0.5">{country.clone()}</div> })}</div> }.into_any()
                                                     }}
                                                 </td>
-                                                <td class="px-4 py-3 text-center"><span class=format!("text-sm font-medium {}", if sessions > 0 { "text-green-400" } else { "text-muted-foreground" })>{sessions}</span></td>
+                                                <td class="px-4 py-3 text-center"><span class=format!("text-sm font-medium {}", if sessions > 0 { "text-green-400 [[data-theme=light]_&]:text-green-700" } else { "text-muted-foreground" })>{sessions}</span></td>
                                                 <td class="px-4 py-3">
                                                     {if watch.is_empty() {
                                                         view! { <span class="text-muted-foreground text-xs">"Never"</span> }.into_any()
@@ -792,8 +827,9 @@ pub fn MediaServer() -> impl IntoView {
                     {move || if stats_loading.get() {
                         icons::loader2("mt-1 h-5 w-5 animate-spin text-muted-foreground").into_any()
                     } else {
-                        let v = stats.get().map(|d| n(&d, key) as i64).unwrap_or(0);
-                        view! { <p class="text-2xl font-bold text-foreground tabular-nums">{crate::pages::library::thousands(v)}</p> }.into_any()
+                        // A count that could not be read is not a count of none.
+                        let v = stats.get().map(|d| crate::pages::library::thousands(n(&d, key) as i64)).unwrap_or_else(|| "—".into());
+                        view! { <p class="text-2xl font-bold text-foreground tabular-nums">{v}</p> }.into_any()
                     }}
                 </div>
             </div>
@@ -810,13 +846,13 @@ pub fn MediaServer() -> impl IntoView {
                     </button>
                 </div>
                 {move || result.get().map(|r| view! {
-                    <div class="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/10 p-4 text-sm text-green-400">
+                    <div class="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/10 p-4 text-sm text-green-400 [[data-theme=light]_&]:text-green-700">
                         {icons::check_circle("mt-0.5 h-4 w-4 shrink-0")}
                         <span>"Scan complete — " <strong>{n(&r, "scanned") as i64}</strong> " files scanned, " <strong>{n(&r, "enriched") as i64}</strong> " enriched, " <strong>{n(&r, "failed") as i64}</strong> " failed."</span>
                     </div>
                 })}
                 {move || (!error.get().is_empty()).then(|| view! {
-                    <div class="flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400">
+                    <div class="flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">
                         {icons::alert_circle("mt-0.5 h-4 w-4 shrink-0")}
                         <span>{error.get()}</span>
                     </div>
@@ -834,7 +870,7 @@ pub fn MediaServer() -> impl IntoView {
                             <div class="flex items-start gap-3 rounded-lg border border-border bg-background p-4">
                                 <div class="mt-0.5 shrink-0">
                                     {if *required {
-                                        view! { <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-400 border border-amber-500/30">"required"</span> }.into_any()
+                                        view! { <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-400 [[data-theme=light]_&]:text-amber-800 border border-amber-500/30">"required"</span> }.into_any()
                                     } else {
                                         view! { <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-muted text-muted-foreground border border-border">"optional"</span> }.into_any()
                                     }}

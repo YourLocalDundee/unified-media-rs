@@ -8,7 +8,7 @@ use crate::api::{self, Method};
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
-use crate::ui::enc;
+use crate::ui::{action_failed, enc, load_failed};
 
 fn relative(ms: i64) -> String {
     let mins = (crate::ui::now_ms() - ms) / 60_000;
@@ -52,10 +52,9 @@ pub fn Collections() -> impl IntoView {
                     let _ = collections
                         .try_set(d["collections"].as_array().cloned().unwrap_or_default());
                 }
-                Err(e) if e.status == 0 => {
-                    let _ = error.try_set(Some("Failed to load collections".into()));
+                Err(e) => {
+                    let _ = error.try_set(Some(load_failed("the collections", &e)));
                 }
-                Err(_) => {}
             }
             let _ = loading.try_set(false);
         });
@@ -80,6 +79,7 @@ pub fn Collections() -> impl IntoView {
         });
         if value.trim().is_empty() {
             results.set(Vec::new());
+            searching.set(false);
             return;
         }
         crate::browser::after(400, move || {
@@ -98,7 +98,9 @@ pub fn Collections() -> impl IntoView {
                         let _ = results.try_set(list);
                     }
                 }
-                let _ = searching.try_set(false);
+                if generation.try_get_value() == mine {
+                    let _ = searching.try_set(false);
+                }
             });
         });
     };
@@ -136,12 +138,15 @@ pub fn Collections() -> impl IntoView {
     let toggle = move |id: i64, enabled: bool| {
         busy.set(Some(id));
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(
+            if let Err(e) = api::write::<Value>(
                 Method::Patch,
                 format!("/api/admin/collections/{id}"),
                 Some(json!({ "enabled": !enabled })),
             )
-            .await;
+            .await
+            {
+                error.set(Some(action_failed("change the collection", &e)));
+            }
             busy.set(None);
             fetch();
         });
@@ -183,9 +188,12 @@ pub fn Collections() -> impl IntoView {
         }
         busy.set(Some(id));
         leptos::task::spawn_local(async move {
-            let _ =
+            if let Err(e) =
                 api::write::<Value>(Method::Delete, format!("/api/admin/collections/{id}"), None)
-                    .await;
+                    .await
+            {
+                error.set(Some(action_failed("remove the collection", &e)));
+            }
             busy.set(None);
             fetch();
         });
@@ -197,7 +205,7 @@ pub fn Collections() -> impl IntoView {
                 <h1 class="text-2xl font-bold text-foreground">"Movie Collections"</h1>
                 <p class="text-sm text-muted-foreground -mt-6">"Monitor a TMDB franchise as a unit. Every film is auto-added to the want list, including future entries discovered by the daily re-sync."</p>
                 {move || error.get().map(|e| view! {
-                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">
                         {e}
                         <button on:click=move |_| error.set(None) class="ml-3 underline text-xs">"dismiss"</button>
                     </div>
@@ -266,12 +274,15 @@ pub fn Collections() -> impl IntoView {
                             return icons::loader2("h-5 w-5 animate-spin text-muted-foreground").into_any();
                         }
                         let list = collections.get();
+                        if list.is_empty() && error.get().is_some() {
+                            return ().into_any();
+                        }
                         if list.is_empty() {
                             return view! { <p class="text-sm text-muted-foreground">"No collections monitored yet. Search for a franchise above to get started."</p> }.into_any();
                         }
                         let profs = profiles.get();
                         view! {
-                            <div class="rounded-xl border border-border bg-card overflow-hidden">
+                            <div class="rounded-xl border border-border bg-card overflow-x-auto">
                                 <table class="w-full text-sm">
                                     <thead><tr class="border-b border-border">
                                         {["Collection", "TMDB ID", "Quality Profile", "Films Added", "Last Sync", "Enabled", "Actions"].into_iter().map(|h| view! { <th class="px-4 py-2 text-left text-muted-foreground font-medium">{h}</th> }).collect_view()}
@@ -290,7 +301,7 @@ pub fn Collections() -> impl IntoView {
                                                 <tr>
                                                     <td class="px-4 py-2 font-medium text-foreground">
                                                         {name.clone()}
-                                                        {err.map(|e| view! { <span class="ml-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium bg-red-500/20 text-red-400 border border-red-500/30" title=e>"error"</span> })}
+                                                        {err.map(|e| view! { <span class="ml-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 border border-red-500/30" title=e>"error"</span> })}
                                                     </td>
                                                     <td class="px-4 py-2 text-muted-foreground font-mono text-xs">{n(&c, "tmdb_collection_id") as i64}</td>
                                                     <td class="px-4 py-2 text-muted-foreground">{qp_name}</td>

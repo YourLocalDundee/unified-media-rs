@@ -16,7 +16,9 @@ use crate::dialog::focus_trap;
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
-use crate::ui::{enc, local_date, local_date_time, now_ms};
+use crate::ui::{
+    action_failed, enc, load_failed, local_date, local_date_time, now_ms, LoadError, Pager,
+};
 
 fn joined(ms: Option<i64>) -> String {
     match ms.filter(|m| *m != 0) {
@@ -52,8 +54,19 @@ pub fn Users() -> impl IntoView {
     let selected = RwSignal::new(BTreeSet::<String>::new());
     let busy = RwSignal::new(false);
     let temp = RwSignal::new(None::<String>);
+    let failed = RwSignal::new(None::<String>);
+    let error = RwSignal::new(None::<String>);
+    let newest = StoredValue::new(0u32);
     let fetch = move || {
+        // `None` once the page has been left.
+        let Some(mine) = newest.try_update_value(|n| {
+            *n += 1;
+            *n
+        }) else {
+            return;
+        };
         loading.set(true);
+        failed.set(None);
         let qs = format!(
             "page={}&search={}&role={}&status={}",
             page.get_untracked(),
@@ -62,10 +75,16 @@ pub fn Users() -> impl IntoView {
             enc(&status.get_untracked())
         );
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::get::<Value>(format!("/api/admin/users?{qs}")).await {
-                let _ = data.try_set(Some(d));
+            let answer = api::get::<Value>(format!("/api/admin/users?{qs}")).await;
+            // Typing sends one of these per letter, and they can come back out of order.
+            if newest.try_get_value() != Some(mine) {
+                return;
             }
-            let _ = loading.try_set(false);
+            match answer {
+                Ok(d) => data.set(Some(d)),
+                Err(e) => failed.set(Some(load_failed("the users", &e))),
+            }
+            loading.set(false);
         });
     };
     Effect::new(move |_| {
@@ -75,19 +94,32 @@ pub fn Users() -> impl IntoView {
         status.track();
         fetch();
     });
-    async fn action(id: String, act: &'static str, temp: RwSignal<Option<String>>) {
-        if let Ok(d) =
-            api::post::<Value>(format!("/api/admin/users/{}/{act}", enc(&id)), json!({})).await
-        {
-            if act == "reset-password" {
-                temp.set(d["tempPassword"].as_str().map(str::to_owned));
+    async fn action(
+        id: String,
+        act: &'static str,
+        temp: RwSignal<Option<String>>,
+        error: RwSignal<Option<String>>,
+    ) {
+        match api::post::<Value>(format!("/api/admin/users/{}/{act}", enc(&id)), json!({})).await {
+            Ok(d) if act == "reset-password" => {
+                temp.set(d["tempPassword"].as_str().map(str::to_owned))
             }
+            Ok(_) => {}
+            Err(e) => error.set(Some(action_failed(
+                match act {
+                    "reset-password" => "reset the password",
+                    "suspend" => "suspend the user",
+                    _ => "activate the user",
+                },
+                &e,
+            ))),
         }
     }
     let do_action = move |id: String, act: &'static str| {
         busy.set(true);
+        error.set(None);
         leptos::task::spawn_local(async move {
-            action(id, act, temp).await;
+            action(id, act, temp, error).await;
             busy.set(false);
             fetch();
         });
@@ -95,9 +127,10 @@ pub fn Users() -> impl IntoView {
     let bulk = move |act: &'static str| {
         let ids: Vec<String> = selected.get_untracked().into_iter().collect();
         busy.set(true);
+        error.set(None);
         leptos::task::spawn_local(async move {
             for id in ids {
-                action(id, act, temp).await;
+                action(id, act, temp, error).await;
             }
             selected.set(BTreeSet::new());
             busy.set(false);
@@ -108,11 +141,15 @@ pub fn Users() -> impl IntoView {
     let set_trusted = move |id: String, trusted: bool| {
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let _ = api::post::<Value>(
+            error.set(None);
+            if let Err(e) = api::post::<Value>(
                 format!("/api/admin/users/{}/trusted", enc(&id)),
                 json!({ "trusted": trusted }),
             )
-            .await;
+            .await
+            {
+                error.set(Some(action_failed("change the user", &e)));
+            }
             busy.set(false);
             fetch();
         });
@@ -123,12 +160,20 @@ pub fn Users() -> impl IntoView {
         }
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(
+            error.set(None);
+            match api::write::<Value>(
                 Method::Delete,
                 format!("/api/admin/users/{}", enc(&id)),
                 None,
             )
-            .await;
+            .await
+            {
+                // Gone, so no longer ticked either.
+                Ok(_) => selected.update(|s| {
+                    s.remove(&id);
+                }),
+                Err(e) => error.set(Some(action_failed("delete the user", &e))),
+            }
             busy.set(false);
             fetch();
         });
@@ -140,29 +185,33 @@ pub fn Users() -> impl IntoView {
             <div class="space-y-6">
                 <h1 class="text-2xl font-bold text-foreground">"Users"</h1>
                 {temp_password_dialog(temp)}
+                {move || error.get().map(|message| view! { <crate::ui::ErrorNote message=message /> })}
                 <div class="flex flex-wrap gap-2 items-center">
                     <div class="relative">
                         {icons::search("absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground")}
                         <input type="search" placeholder="Search username or email…" prop:value=move || search.get() on:input=move |ev| { search.set(event_target_value(&ev)); page.set(1); } class="rounded-lg border border-border bg-card pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary w-64" />
                     </div>
-                    <select on:change=move |ev| role.set(event_target_value(&ev)) class=filter_select>
+                    <select on:change=move |ev| { role.set(event_target_value(&ev)); page.set(1); } class=filter_select>
                         <option value="all">"All roles"</option><option value="admin">"Admin"</option><option value="user">"User"</option>
                     </select>
-                    <select on:change=move |ev| status.set(event_target_value(&ev)) class=filter_select>
+                    <select on:change=move |ev| { status.set(event_target_value(&ev)); page.set(1); } class=filter_select>
                         <option value="all">"All statuses"</option><option value="active">"Active"</option><option value="suspended">"Suspended"</option>
                     </select>
                     <Show when=move || !selected.get().is_empty()>
                         <div class="flex gap-2 ml-auto">
-                            <button on:click=move |_| bulk("suspend") class="rounded-lg bg-yellow-500/20 text-yellow-400 px-3 py-2 text-sm hover:bg-yellow-500/30">{move || format!("Suspend {}", selected.get().len())}</button>
-                            <button on:click=move |_| bulk("activate") class="rounded-lg bg-green-500/20 text-green-400 px-3 py-2 text-sm hover:bg-green-500/30">{move || format!("Activate {}", selected.get().len())}</button>
+                            <button on:click=move |_| bulk("suspend") disabled=move || busy.get() class="rounded-lg bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 px-3 py-2 text-sm hover:bg-yellow-500/30">{move || format!("Suspend {}", selected.get().len())}</button>
+                            <button on:click=move |_| bulk("activate") disabled=move || busy.get() class="rounded-lg bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 px-3 py-2 text-sm hover:bg-green-500/30">{move || format!("Activate {}", selected.get().len())}</button>
                         </div>
                     </Show>
                 </div>
-                {move || if loading.get() && data.get().is_none() {
+                {move || if let Some(message) = failed.get() {
+                    view! { <LoadError message=message on_retry=Callback::new(move |_| fetch()) /> }.into_any()
+                } else if loading.get() && data.get().is_none() {
                     view! { <div class="flex justify-center py-12">{icons::loader2("h-6 w-6 animate-spin text-muted-foreground")}</div> }.into_any()
                 } else {
                     let users = data.get().and_then(|d| d["users"].as_array().cloned()).unwrap_or_default();
                     let all_ids: Vec<String> = users.iter().map(|u| s(u, "id")).collect();
+                    let none = users.is_empty();
                     view! {
                         <div class="rounded-xl border border-border bg-card overflow-x-auto">
                             <table class="w-full text-sm min-w-[700px]">
@@ -183,10 +232,10 @@ pub fn Users() -> impl IntoView {
                                                 <td class="px-4 py-3"><input type="checkbox" prop:checked=move || selected.with(|x| x.contains(&i1)) on:change=move |ev| { let on = event_target_checked(&ev); let i = i2.clone(); selected.update(|x| { if on { x.insert(i); } else { x.remove(&i); } }); } /></td>
                                                 <td class="px-4 py-3 font-medium">{s(&u, "username")}</td>
                                                 <td class="px-4 py-3 text-muted-foreground">{u["email"].as_str().unwrap_or("—").to_owned()}</td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if is_admin { "bg-purple-500/20 text-purple-400" } else { "bg-muted text-muted-foreground" })>{s(&u, "role")}</span></td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400" } else { "bg-red-500/20 text-red-400" })>{if active { "Active" } else { "Suspended" }}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if is_admin { "bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700" } else { "bg-muted text-muted-foreground" })>{s(&u, "role")}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span></td>
                                                 <td class="px-4 py-3">
-                                                    <button on:click=move |_| set_trusted(i5.clone(), !trusted) disabled=move || busy.get() title="A trusted user's requests are approved right away" class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if trusted { "bg-green-500/20 text-green-400" } else { "bg-muted text-muted-foreground" })>{if trusted { "Trusted" } else { "Not trusted" }}</button>
+                                                    <button on:click=move |_| set_trusted(i5.clone(), !trusted) disabled=move || busy.get() title="A trusted user's requests are approved right away" class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if trusted { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-muted text-muted-foreground" })>{if trusted { "Trusted" } else { "Not trusted" }}</button>
                                                 </td>
                                                 <td class="px-4 py-3 text-muted-foreground">{joined(u["created_at"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-muted-foreground">{joined(u["last_login"].as_i64())}</td>
@@ -195,12 +244,13 @@ pub fn Users() -> impl IntoView {
                                                     <div class="flex gap-1">
                                                         <button on:click=move |_| do_action(i3.clone(), if active { "suspend" } else { "activate" }) disabled=move || busy.get() class="rounded px-2 py-1 text-xs bg-muted hover:bg-muted/80">{if active { "Suspend" } else { "Activate" }}</button>
                                                         <button on:click={let i = id.clone(); move |_| do_action(i.clone(), "reset-password")} disabled=move || busy.get() class="rounded px-2 py-1 text-xs bg-muted hover:bg-muted/80">"Reset PW"</button>
-                                                        <button on:click=move |_| delete(i4.clone()) disabled=move || busy.get() || is_admin class="rounded px-2 py-1 text-xs bg-red-500/20 text-red-400 hover:bg-red-500/30 disabled:opacity-40">"Delete"</button>
+                                                        <button on:click=move |_| delete(i4.clone()) disabled=move || busy.get() || is_admin class="rounded px-2 py-1 text-xs bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 hover:bg-red-500/30 disabled:opacity-40">"Delete"</button>
                                                     </div>
                                                 </td>
                                             </tr>
                                         }
                                     }).collect_view()}
+                                    {none.then(|| empty_row(10, "No users found."))}
                                 </tbody>
                             </table>
                         </div>
@@ -209,11 +259,7 @@ pub fn Users() -> impl IntoView {
                 }}
                 {move || {
                     let pages = data.get().map(|d| n(&d, "pages") as i64).unwrap_or(0);
-                    (pages > 1).then(|| view! {
-                        <div class="flex justify-center gap-1">
-                            {(1..=pages).map(|p| view! { <button on:click=move |_| page.set(p) class=move || format!("rounded px-3 py-1 text-sm {}", if page.get() == p { "bg-primary text-primary-foreground" } else { "bg-muted text-foreground hover:bg-muted/80" })>{p}</button> }).collect_view()}
-                        </div>
-                    })
+                    view! { <Pager pages=pages page=page /> }
                 }}
             </div>
         </AdminLayout>
@@ -266,15 +312,26 @@ pub fn UserDetail() -> impl IntoView {
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let temp = RwSignal::new(None::<String>);
+    let failed = RwSignal::new(None::<String>);
     let reload = move || {
-        let uid = id();
+        // `None` once the page has been left.
+        let Some(uid) = params.try_with_untracked(|p| p.get("id").unwrap_or_default()) else {
+            return;
+        };
         leptos::task::spawn_local(async move {
-            let d = api::get::<Value>(format!("/api/admin/users/{}/monitoring", enc(&uid)))
-                .await
-                .ok()
-                .filter(|d| d["user"].is_object());
-            let _ = data.try_set(d);
-            let _ = loading.try_set(false);
+            let answer =
+                api::get::<Value>(format!("/api/admin/users/{}/monitoring", enc(&uid))).await;
+            if params.try_with_untracked(|p| p.get("id").unwrap_or_default()) != Some(uid) {
+                return;
+            }
+            match answer {
+                Err(e) if e.status != 404 => failed.set(Some(load_failed("this user", &e))),
+                answer => {
+                    failed.set(None);
+                    data.set(answer.ok().filter(|d| d["user"].is_object()));
+                }
+            }
+            loading.set(false);
         });
     };
     Effect::new(move |_| {
@@ -356,6 +413,9 @@ pub fn UserDetail() -> impl IntoView {
                 if loading.get() {
                     return view! { <div class="flex justify-center py-16">{icons::loader2("h-6 w-6 animate-spin text-muted-foreground")}</div> }.into_any();
                 }
+                if let Some(message) = failed.get() {
+                    return view! { <LoadError message=message on_retry=Callback::new(move |_| reload()) /> }.into_any();
+                }
                 let Some(d) = data.get() else {
                     return view! { <div class="text-center py-16 text-muted-foreground">"User not found."</div> }.into_any();
                 };
@@ -393,7 +453,7 @@ pub fn UserDetail() -> impl IntoView {
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(x["created_at"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(x["last_seen"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(x["expires_at"].as_i64())}</td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if expired { "bg-muted text-muted-foreground" } else { "bg-green-500/20 text-green-400" })>{if expired { "Expired" } else { "Active" }}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if expired { "bg-muted text-muted-foreground" } else { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" })>{if expired { "Expired" } else { "Active" }}</span></td>
                                             </tr>
                                         }
                                     }).collect_view()}
@@ -463,7 +523,7 @@ pub fn UserDetail() -> impl IntoView {
                                         view! {
                                             <tr class="hover:bg-muted/20">
                                                 <td class="px-4 py-3"><code class="text-xs bg-muted px-1.5 py-0.5 rounded">{s(a, "ip_address")}</code></td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if ok { "bg-green-500/20 text-green-400" } else { "bg-red-500/20 text-red-400" })>{if ok { "Success" } else { "Failed" }}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if ok { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if ok { "Success" } else { "Failed" }}</span></td>
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(a["created_at"].as_i64())}</td>
                                             </tr>
                                         }
@@ -510,23 +570,23 @@ pub fn UserDetail() -> impl IntoView {
                                     <h1 class="text-2xl font-bold">{s(&user, "username")}</h1>
                                     {(!names.is_empty()).then(|| view! { <p class="text-sm text-muted-foreground">{names.join(" ")}</p> })}
                                 </div>
-                                <span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400" } else { "bg-red-500/20 text-red-400" })>{if active { "Active" } else { "Suspended" }}</span>
-                                {is_admin.then(|| view! { <span class="rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400">"Admin"</span> })}
+                                <span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span>
+                                {is_admin.then(|| view! { <span class="rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700">"Admin"</span> })}
                             </div>
                             <div class="flex flex-wrap gap-2">
-                                <button on:click=move |_| act(if active { "suspend" } else { "activate" }) disabled=move || busy.get() class=format!("{btn} {}", if active { "bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30" } else { "bg-green-500/20 text-green-400 hover:bg-green-500/30" })>{if active { "Suspend" } else { "Activate" }}</button>
+                                <button on:click=move |_| act(if active { "suspend" } else { "activate" }) disabled=move || busy.get() class=format!("{btn} {}", if active { "bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 hover:bg-yellow-500/30" } else { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 hover:bg-green-500/30" })>{if active { "Suspend" } else { "Activate" }}</button>
                                 <button on:click=move |_| act("reset-password") disabled=move || busy.get() class=format!("{btn} bg-muted hover:bg-muted/80")>"Reset Password"</button>
                                 <button on:click=move |_| act("force-pw-change") disabled=move || busy.get() class=format!("{btn} bg-muted hover:bg-muted/80")>"Force PW Change"</button>
                                 {if is_admin {
                                     view! { <button on:click=move |_| act("demote") disabled=move || busy.get() class=format!("{btn} bg-muted hover:bg-muted/80")>"Demote to User"</button> }.into_any()
                                 } else {
-                                    view! { <button on:click=move |_| act("promote") disabled=move || busy.get() class=format!("{btn} bg-purple-500/20 text-purple-400 hover:bg-purple-500/30")>"Promote to Admin"</button> }.into_any()
+                                    view! { <button on:click=move |_| act("promote") disabled=move || busy.get() class=format!("{btn} bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700 hover:bg-purple-500/30")>"Promote to Admin"</button> }.into_any()
                                 }}
-                                {(!is_admin).then(|| { view! { <button on:click=move |_| delete() disabled=move || busy.get() class=format!("{btn} bg-red-500/20 text-red-400 hover:bg-red-500/30")>"Delete Account"</button> } })}
+                                {(!is_admin).then(|| { view! { <button on:click=move |_| delete() disabled=move || busy.get() class=format!("{btn} bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 hover:bg-red-500/30")>"Delete Account"</button> } })}
                             </div>
                         </div>
                         <div aria-live="assertive" class="sr-only">{move || error.get().unwrap_or_default()}</div>
-                        {move || error.get().map(|e| view! { <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-400">{e}</div> })}
+                        {move || error.get().map(|e| view! { <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-400 [[data-theme=light]_&]:text-red-700">{e}</div> })}
                         <div class="flex gap-1 border-b border-border overflow-x-auto">
                             {tabs.into_iter().map(|(tid, label, icon)| view! {
                                 <button on:click=move |_| tab.set(tid) class=move || format!("flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors {}", if tab.get() == tid { "border-primary text-foreground" } else { "border-transparent text-muted-foreground hover:text-foreground" })>{icon}{label}</button>
