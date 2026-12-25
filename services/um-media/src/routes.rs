@@ -133,7 +133,7 @@ async fn hls(
         HlsResource::Manifest => {
             serve_manifest(&state, &req, std::path::Path::new(&file_path), &query).await
         }
-        HlsResource::Segment(_) => serve_segment(&state, &req).await,
+        HlsResource::Segment(ref name) => serve_segment(&state, &req, name.number()).await,
     }
 }
 
@@ -222,7 +222,9 @@ async fn serve_manifest(
 }
 
 /// Serve one segment, waiting for it if the transcode has not reached it yet.
-async fn serve_segment(state: &AppState, req: &HlsRequest) -> Response {
+async fn serve_segment(state: &AppState, req: &HlsRequest, number: usize) -> Response {
+    let key = req.session_key();
+    state.registry.segment_asked(&key, number);
     let path = resolve(&state.registry.config().cache_root, req);
 
     if !state.registry.wait_for_segment(&path).await {
@@ -251,7 +253,13 @@ async fn serve_segment(state: &AppState, req: &HlsRequest) -> Response {
     // Streamed rather than buffered: a segment is a few megabytes and there is no reason for it to
     // pass through the heap on the way out.
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
-    (headers_for(&req.resource, len), body).into_response()
+    let mut headers = headers_for(&req.resource, len);
+    if state.registry.is_active(&key).await {
+        // Played again from the browser's own cache it would not be asked for, and the transcode
+        // would look as if nobody were watching.
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    (headers, body).into_response()
 }
 
 /// A `<track>` body, cached for an hour.

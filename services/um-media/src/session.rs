@@ -62,6 +62,13 @@ pub struct TranscodeConfig {
     pub head_start_wait: Duration,
     /// Size the segment cache is trimmed back under before a new transcode starts.
     pub max_cache_bytes: u64,
+    /// How long a viewer may go without asking for a segment before the transcode can be stopped,
+    /// if somebody else needs its slot.
+    ///
+    /// The player fetches segments until it holds two minutes (five for a small stream) and then
+    /// one more every few seconds as it plays, so somebody watching is never silent this long. A
+    /// paused player is: it only reloads the playlist. See [`TranscodeRegistry::make_room`].
+    pub idle_limit: Duration,
 }
 
 impl Default for TranscodeConfig {
@@ -79,6 +86,7 @@ impl Default for TranscodeConfig {
             head_start_segments: 8,
             head_start_wait: Duration::from_secs(20),
             max_cache_bytes: 4096 * 1024 * 1024,
+            idle_limit: Duration::from_secs(150),
         }
     }
 }
@@ -169,6 +177,8 @@ impl SessionKey {
 #[derive(Debug)]
 struct Job {
     abort: tokio::task::AbortHandle,
+    /// Set once it has a slot; until then it is waiting for one.
+    running: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
 }
 
@@ -192,7 +202,22 @@ impl Job {
     fn is_finished(&self) -> bool {
         self.finished.load(Ordering::SeqCst)
     }
+
+    fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
 }
+
+/// The last sign of somebody watching a track.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    at: tokio::time::Instant,
+    /// The number of the last segment asked for.
+    segment: usize,
+}
+
+/// How long [`Asked`] is remembered for a track with nothing encoding it.
+const FORGET_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Why a caller did not get a manifest.
 #[derive(Debug, thiserror::Error)]
@@ -230,6 +255,7 @@ pub struct TranscodeRegistry {
     /// Encodes begun again because an earlier one was cut short. Once each: a file ffmpeg gives up
     /// on part-way plays as far as it got, and must not be encoded afresh at every playlist reload.
     restarted: std::sync::Mutex<HashSet<SessionKey>>,
+    asked: std::sync::Mutex<HashMap<SessionKey, Asked>>,
 }
 
 impl TranscodeRegistry {
@@ -240,6 +266,7 @@ impl TranscodeRegistry {
             slots,
             jobs: Arc::new(Mutex::new(HashMap::new())),
             restarted: std::sync::Mutex::default(),
+            asked: std::sync::Mutex::default(),
         }
     }
 
@@ -269,6 +296,101 @@ impl TranscodeRegistry {
         self.jobs.lock().await.remove(key).is_some()
     }
 
+    /// A viewer asked for this segment, so somebody is watching.
+    pub fn segment_asked(&self, key: &SessionKey, segment: usize) {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                key.clone(),
+                Asked {
+                    at: tokio::time::Instant::now(),
+                    segment,
+                },
+            );
+    }
+
+    /// A viewer is waiting for this track to get further, so it counts as watched.
+    fn waited_for(&self, key: &SessionKey) {
+        let now = tokio::time::Instant::now();
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.clone())
+            .and_modify(|asked| asked.at = now)
+            .or_insert(Asked {
+                at: now,
+                segment: 0,
+            });
+    }
+
+    /// A playlist is about to be handed over. A reload alone does not count as watching, because a
+    /// paused player does it too, unless the player has had every segment there is.
+    async fn playlist_asked(&self, key: &SessionKey, manifest: &Path) {
+        let last = self
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .map(|asked| asked.segment);
+        let at_the_end = match last {
+            None => true,
+            Some(last) => tokio::fs::read_to_string(manifest)
+                .await
+                .is_ok_and(|text| last + 2 >= listed_segments(&text)),
+        };
+        if at_the_end {
+            self.waited_for(key);
+        }
+    }
+
+    /// When this track is waiting for a slot and there is none, stop the transcode nobody has
+    /// asked a segment of for the longest, if that is longer than [`TranscodeConfig::idle_limit`].
+    ///
+    /// Its viewer can come back: the playlist and the segments stay, and the next playlist reload
+    /// queues it again ([`Self::ensure_hls`]).
+    async fn make_room(&self, key: &SessionKey) {
+        let mut jobs = self.jobs.lock().await;
+        reap(&mut jobs);
+        if jobs.get(key).is_none_or(Job::is_running) {
+            return;
+        }
+        let idle: HashMap<SessionKey, Duration> = {
+            let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            jobs.keys()
+                .filter_map(|k| Some((k.clone(), asked.get(k)?.at.elapsed())))
+                .filter(|(_, idle)| *idle >= self.cfg.idle_limit)
+                .collect()
+        };
+        // Only for somebody who is watching.
+        if idle.contains_key(key) {
+            return;
+        }
+        // Those still in the queue would be given the slot first.
+        jobs.retain(|k, job| job.is_running() || !idle.contains_key(k));
+        if jobs.values().filter(|job| job.is_running()).count() < self.cfg.max_concurrent.max(1) {
+            return;
+        }
+        let Some((longest, idle)) = idle
+            .into_iter()
+            .filter(|(k, _)| jobs.contains_key(k))
+            .max_by_key(|(_, idle)| *idle)
+        else {
+            return;
+        };
+        tracing::info!(
+            media_id = %longest.media_id,
+            audio_idx = longest.audio_idx,
+            idle_secs = idle.as_secs(),
+            "stopping a transcode nobody is watching; another viewer needs the slot"
+        );
+        jobs.remove(&longest);
+        self.restarted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&longest);
+    }
+
     /// End every transcode.
     pub async fn stop_all(&self) {
         self.jobs.lock().await.clear();
@@ -292,7 +414,9 @@ impl TranscodeRegistry {
     /// Make sure an HLS manifest exists for this track, and return its path.
     ///
     /// A cached manifest comes back immediately, unless the encode that wrote it was killed before
-    /// the end of the film: that one stops there for good, so it is encoded again, once.
+    /// the end of the film: that one stops there for good, so it is encoded again, once. Until the
+    /// new encode has got as far, players are given the old playlist, whose segments are all still
+    /// there: one that shrank would throw out a viewer in the middle of the film.
     ///
     /// Otherwise a transcode starts if one is not
     /// already running, and this waits for ffmpeg to write the manifest, which it does after the
@@ -315,8 +439,13 @@ impl TranscodeRegistry {
         if tokio::fs::try_exists(&manifest).await.unwrap_or(false)
             && !self.was_cut_short(key, &manifest).await
         {
+            if let Some(earlier) = self.earlier_if_longer(key).await {
+                self.playlist_asked(key, &earlier).await;
+                return Ok(earlier);
+            }
             // Cached, but it may belong to a transcode that has only just begun.
             self.wait_for_head_start(key).await;
+            self.playlist_asked(key, &manifest).await;
             return Ok(manifest);
         }
 
@@ -342,24 +471,35 @@ impl TranscodeRegistry {
                 in_use.push(key.media_id.clone());
                 // The leftover of a cut-short encode, which the new one would otherwise be taken
                 // for until it writes its own.
-                if tokio::fs::remove_file(&manifest).await.is_ok() {
+                let again = self.set_aside(key, &manifest).await;
+                if again {
                     self.restarted
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(key.clone());
                 }
                 evict_lru(&self.cfg.cache_root, self.cfg.max_cache_bytes, &in_use).await;
-                let job = self.spawn(key, file_path, tier).await.map_err(|source| {
-                    TranscodeError::Spawn {
+                let job = self
+                    .spawn(key, file_path, tier, again)
+                    .await
+                    .map_err(|source| TranscodeError::Spawn {
                         media_id: key.media_id.clone(),
                         audio_idx: key.audio_idx,
                         source,
-                    }
-                })?;
+                    })?;
                 jobs.insert(key.clone(), job);
+                self.asked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .retain(|k, asked| jobs.contains_key(k) || asked.at.elapsed() < FORGET_AFTER);
             }
         }
 
+        if let Some(earlier) = self.earlier_if_longer(key).await {
+            self.playlist_asked(key, &earlier).await;
+            self.make_room(key).await;
+            return Ok(earlier);
+        }
         let manifest = self.wait_for_manifest(key, &manifest, tier).await?;
         self.wait_for_head_start(key).await;
         Ok(manifest)
@@ -382,6 +522,40 @@ impl TranscodeRegistry {
             && tokio::fs::read_to_string(manifest)
                 .await
                 .is_ok_and(|text| !text.contains("#EXT-X-ENDLIST"))
+    }
+
+    /// Where the playlist of a cut-short encode is kept while the film is encoded again.
+    fn earlier_path(&self, key: &SessionKey) -> PathBuf {
+        self.cache_dir_for(key).join("earlier.m3u8")
+    }
+
+    /// Move a cut-short playlist out of the new encode's way. Whether there was one.
+    async fn set_aside(&self, key: &SessionKey, manifest: &Path) -> bool {
+        let Ok(text) = tokio::fs::read_to_string(manifest).await else {
+            return false;
+        };
+        let earlier = self.earlier_path(key);
+        let kept = tokio::fs::read_to_string(&earlier)
+            .await
+            .map_or(0, |text| listed_segments(&text));
+        // The encode that is cut short twice may have got less far the second time.
+        let moved = if listed_segments(&text) > kept {
+            tokio::fs::rename(manifest, &earlier).await
+        } else {
+            tokio::fs::remove_file(manifest).await
+        };
+        moved.is_ok()
+    }
+
+    /// The set-aside playlist, while it lists more than the new encode's does.
+    async fn earlier_if_longer(&self, key: &SessionKey) -> Option<PathBuf> {
+        let path = self.earlier_path(key);
+        let earlier = tokio::fs::read_to_string(&path).await.ok()?;
+        let new = tokio::fs::read_to_string(self.manifest_path(key))
+            .await
+            .unwrap_or_default();
+        (!new.contains("#EXT-X-ENDLIST") && listed_segments(&new) < listed_segments(&earlier))
+            .then_some(path)
     }
 
     /// Hold a player back until the transcode has [`TranscodeConfig::head_start_segments`] on disk.
@@ -423,6 +597,8 @@ impl TranscodeRegistry {
                     waited: self.cfg.manifest_wait,
                 });
             }
+            self.waited_for(key);
+            self.make_room(key).await;
             tokio::time::sleep(self.cfg.poll_interval).await;
 
             // ffmpeg exiting without a manifest is a failure that will not fix itself, so say so
@@ -465,11 +641,12 @@ impl TranscodeRegistry {
         key: &SessionKey,
         file_path: &Path,
         tier: TranscodeTier,
+        again: bool,
     ) -> std::io::Result<Job> {
         let dir = self.cache_dir_for(key);
         tokio::fs::create_dir_all(&dir).await?;
 
-        let args = build_args(
+        let mut args = build_args(
             &TranscodeRequest {
                 input_path: file_path,
                 cache_dir: &dir,
@@ -481,6 +658,12 @@ impl TranscodeRegistry {
             },
             &self.cfg.ffmpeg,
         );
+        if again {
+            // The same segments are written over ones a player may be fetching, so each is put in
+            // place whole.
+            let at = args.len() - 1;
+            args.splice(at..at, ["-hls_flags".into(), "temp_file".into()]);
+        }
 
         tracing::info!(
             tier = tier.as_str(),
@@ -500,6 +683,8 @@ impl TranscodeRegistry {
         let vaapi_device = self.cfg.ffmpeg.vaapi_device.clone();
         let finished = Arc::new(AtomicBool::new(false));
         let finished_task = Arc::clone(&finished);
+        let running = Arc::new(AtomicBool::new(false));
+        let running_task = Arc::clone(&running);
 
         let task = tokio::spawn(async move {
             // Marks the job reapable however this task leaves, including the spawn failing.
@@ -509,6 +694,7 @@ impl TranscodeRegistry {
                 Ok(p) => p,
                 Err(_) => return,
             };
+            running_task.store(true, Ordering::SeqCst);
 
             let mut cmd = tokio::process::Command::new(&bin);
             cmd.args(&args)
@@ -585,6 +771,7 @@ impl TranscodeRegistry {
 
         Ok(Job {
             abort: task.abort_handle(),
+            running,
             finished,
         })
     }
@@ -607,6 +794,11 @@ impl Drop for TranscodeRegistry {
 /// interval, so a finished job is reaped within one poll of exiting rather than on a timer.
 fn reap(jobs: &mut HashMap<SessionKey, Job>) {
     jobs.retain(|_, job| !job.is_finished());
+}
+
+/// How many segments a playlist lists.
+fn listed_segments(playlist: &str) -> usize {
+    playlist.matches("#EXTINF").count()
 }
 
 /// How many segments are in a track's cache directory. None when it cannot be read.
@@ -1108,6 +1300,126 @@ mod tests {
             }
         }
         assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+    }
+
+    /// Two segments, then it hangs: an encode still going.
+    const ENDLESS: &str = r#"echo x >> "$0.runs"
+printf '#EXTM3U\n#EXTINF:4,\nseg00000.ts\n#EXTINF:4,\nseg00001.ts\n' > "$manifest"
+exec sleep 60"#;
+
+    async fn ask(reg: &TranscodeRegistry, key: &SessionKey) -> Result<PathBuf, TranscodeError> {
+        reg.ensure_hls(
+            key,
+            Path::new("/media/film.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+    }
+
+    fn one_slot(tmp: &Path, body: &str) -> TranscodeRegistry {
+        let mut cfg = config(&tmp.join("cache"), fake_ffmpeg(tmp, "enc", body));
+        cfg.max_concurrent = 1;
+        cfg.idle_limit = Duration::from_millis(400);
+        cfg.manifest_wait = Duration::from_secs(3);
+        TranscodeRegistry::new(cfg)
+    }
+
+    #[tokio::test]
+    async fn a_new_viewer_gets_the_slot_of_one_who_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = one_slot(tmp.path(), ENDLESS);
+        let (left, new) = (SessionKey::new("left", 0), SessionKey::new("new", 0));
+        ask(&reg, &left).await.expect("the first viewer");
+        reg.segment_asked(&left, 0);
+
+        ask(&reg, &new).await.expect("the second viewer");
+        assert!(reg.is_active(&new).await);
+        assert!(!reg.is_active(&left).await);
+    }
+
+    #[tokio::test]
+    async fn a_viewer_who_is_watching_keeps_the_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = one_slot(tmp.path(), ENDLESS);
+        let (watched, new) = (SessionKey::new("watched", 0), SessionKey::new("new", 0));
+        ask(&reg, &watched).await.expect("the first viewer");
+        let watching = async {
+            loop {
+                reg.segment_asked(&watched, 0);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::select! {
+            got = ask(&reg, &new) => {
+                assert!(matches!(got, Err(TranscodeError::TimedOut { .. })), "{got:?}");
+            }
+            () = watching => {}
+        }
+        assert!(reg.is_active(&watched).await);
+    }
+
+    /// Nobody else wants the slot, so an encode goes on however long the viewer is away.
+    #[tokio::test]
+    async fn an_idle_encode_is_left_alone_while_nobody_needs_its_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = one_slot(tmp.path(), ENDLESS);
+        let key = SessionKey::new("film", 0);
+        ask(&reg, &key).await.expect("manifest");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        ask(&reg, &key).await.expect("manifest");
+        assert!(reg.is_active(&key).await);
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("enc.runs")).unwrap(),
+            "x\n"
+        );
+    }
+
+    /// A paused player reloads the playlist: it must not get a shorter one than it had, it must
+    /// not take the slot back while paused, and once it plays on the film is encoded again.
+    #[tokio::test]
+    async fn a_paused_viewer_can_play_on_after_losing_the_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The first run lists five segments, every later one two.
+        let reg = one_slot(
+            tmp.path(),
+            r#"echo x >> "$0.runs"
+n=2; [ "$(wc -l < "$0.runs")" -eq 1 ] && n=5
+{ echo '#EXTM3U'; while [ $n -gt 0 ]; do echo '#EXTINF:4,'; n=$((n-1)); done; } > "$manifest"
+exec sleep 60"#,
+        );
+        let (paused, new) = (SessionKey::new("paused", 0), SessionKey::new("new", 0));
+        ask(&reg, &paused).await.expect("the first viewer");
+        reg.segment_asked(&paused, 1);
+        ask(&reg, &new).await.expect("the second viewer");
+        assert!(!reg.is_active(&paused).await, "stopped");
+
+        // Reloads while paused, with the other viewer watching.
+        for _ in 0..4 {
+            reg.segment_asked(&new, 0);
+            let playlist = ask(&reg, &paused).await.expect("the playlist it had");
+            let text = std::fs::read_to_string(playlist).unwrap();
+            assert_eq!(listed_segments(&text), 5);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(reg.is_active(&new).await, "the slot was not taken back");
+
+        // It plays on, and the other one has gone.
+        reg.stop(&new).await;
+        reg.segment_asked(&paused, 2);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let playlist = ask(&reg, &paused).await.expect("the playlist it had");
+        assert_eq!(
+            listed_segments(&std::fs::read_to_string(playlist).unwrap()),
+            5,
+            "until the new encode has got as far"
+        );
+        assert_eq!(
+            listed_segments(&std::fs::read_to_string(reg.manifest_path(&paused)).unwrap()),
+            2,
+            "it is being encoded again"
+        );
     }
 
     #[tokio::test]

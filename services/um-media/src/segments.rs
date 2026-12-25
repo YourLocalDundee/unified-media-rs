@@ -143,6 +143,15 @@ impl SegmentName {
         Ok(Self(raw.to_string()))
     }
 
+    /// Its place in the film, counted from 0.
+    pub fn number(&self) -> usize {
+        self.0
+            .trim_start_matches("seg")
+            .trim_end_matches(".ts")
+            .parse()
+            .unwrap_or(0)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

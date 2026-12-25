@@ -238,33 +238,37 @@ async fn a_url_with_no_audio_track_is_track_zero() {
     assert!(h.cache.join(MEDIA_ID).join("a0").exists());
 }
 
+/// A finished segment never changes, so a scrub backwards should not fetch it again. While the
+/// transcode runs it has to be asked for each time: that is how somebody watching is told from
+/// somebody who left.
 #[tokio::test]
-async fn a_segment_is_served_from_the_cache_and_may_be_cached_forever() {
+async fn a_segment_may_be_cached_forever_once_the_transcode_is_over() {
     let h = Harness::start().await;
     let client = Harness::client();
+    let segment = h.url(&format!("/hls/{MEDIA_ID}/a0/seg00000.ts"));
 
-    // The manifest request is what starts the transcode that writes the segment.
-    client
-        .get(h.url(&format!("/hls/{MEDIA_ID}/a0/master.m3u8")))
-        .send()
-        .await
-        .unwrap();
-
-    let res = client
-        .get(h.url(&format!("/hls/{MEDIA_ID}/a0/seg00000.ts")))
-        .send()
-        .await
-        .unwrap();
-
+    let dir = h.cache.join(MEDIA_ID).join("a0");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("seg00000.ts"), "segment-bytes").unwrap();
+    let res = client.get(&segment).send().await.unwrap();
     assert_eq!(res.status(), 200);
     assert_eq!(res.headers()["content-type"], "video/mp2t");
-    // Segments never change once written, so a scrub backwards should not re-fetch one.
     assert!(res.headers()["cache-control"]
         .to_str()
         .unwrap()
         .contains("immutable"));
     assert_eq!(res.headers()["content-length"], "13");
     assert_eq!(res.text().await.unwrap(), "segment-bytes");
+
+    // The manifest request is what starts a transcode.
+    client
+        .get(h.url(&format!("/hls/{MEDIA_ID}/a0/master.m3u8")))
+        .send()
+        .await
+        .unwrap();
+    let res = client.get(&segment).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.headers()["cache-control"], "no-store");
 }
 
 #[tokio::test]
