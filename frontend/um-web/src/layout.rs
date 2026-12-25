@@ -1,7 +1,7 @@
 //! The app shell: the reference's `AppLayout`, `Sidebar`, `Header` and `MobileNav`.
 //!
-//! The watch and play pages get no shell, and nor do the sign-up, forgot-password and
-//! change-password pages, as in the reference's `ConditionalLayout`.
+//! The watch and play pages get no shell, and nor do the sign-up, forgot-password,
+//! reset-password and change-password pages, as in the reference's `ConditionalLayout`.
 
 use leptos::prelude::*;
 use leptos_router::hooks::use_location;
@@ -66,7 +66,12 @@ fn is_active(pathname: &str, href: &str) -> bool {
     }
 }
 
-const BARE_PATHS: [&str; 3] = ["/register", "/forgot", "/change-password"];
+const BARE_PATHS: [&str; 4] = [
+    "/register",
+    "/forgot",
+    "/reset-password",
+    "/change-password",
+];
 
 /// Wraps every page, choosing whether it gets the shell.
 #[component]
@@ -369,5 +374,24 @@ fn LoginWidget() -> impl IntoView {
                 </div>
             </Show>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BARE_PATHS;
+
+    /// The account pages are for someone who is not signed in, so none may show the menus.
+    #[test]
+    fn every_account_page_stands_alone() {
+        let pages: Vec<&str> = include_str!("app.rs")
+            .lines()
+            .filter(|line| line.contains("pages::account::"))
+            .filter_map(|line| line.split('"').nth(1))
+            .collect();
+        assert!(!pages.is_empty());
+        for page in pages {
+            assert!(BARE_PATHS.contains(&page), "{page} is drawn in the shell");
+        }
     }
 }
