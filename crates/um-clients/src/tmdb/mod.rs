@@ -44,6 +44,14 @@ pub enum TmdbError {
     MissingToken,
 }
 
+/// Text that TMDB may send as `null`, read as empty. `#[serde(default)]` alone covers a field that
+/// is missing, and would let one null overview fail the whole page it is on.
+fn text_or_null<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// A movie, as both `/search/movie` and `/movie/{id}` return it.
 ///
 /// The two shapes differ, and the optional fields below come **only** from the detail endpoint.
@@ -53,13 +61,13 @@ pub enum TmdbError {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Movie {
     pub id: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub original_title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub overview: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub release_date: String,
     #[serde(default)]
     pub popularity: f64,
@@ -87,13 +95,13 @@ pub struct Movie {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TvShow {
     pub id: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub original_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub overview: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     pub first_air_date: String,
     #[serde(default)]
     pub popularity: f64,

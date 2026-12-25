@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{urlencode, Result, TmdbClient};
+use super::{text_or_null, urlencode, Result, TmdbClient};
 
 /// One row of a browse feed, normalized across `/search/movie`, `/search/tv` and the trending
 /// endpoints.
@@ -151,7 +151,7 @@ struct ListItem {
     release_date: Option<String>,
     #[serde(default)]
     first_air_date: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_null")]
     overview: String,
     #[serde(default)]
     poster_path: Option<String>,
