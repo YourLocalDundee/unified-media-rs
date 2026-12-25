@@ -10,13 +10,11 @@
 //!
 //! ## Persistence seam
 //!
-//! On the old app this state lives in the `indexers` row (`consecutive_failures`,
-//! `disabled_until`, `health_status`, `last_health_check`) and `getSearchableIndexers()` filters
-//! on it in SQL. Here it is process-local, seeded from the row on first sight
-//! ([`CircuitBreaker::seed`]) so a restart inherits whatever the old app last wrote, and readable
-//! back out with [`CircuitBreaker::snapshot`]. Writing it back needs an `um-db` update query that
-//! does not exist yet; until it does, the service does not write to the database at all and
-//! backoff resets on restart.
+//! The state also lives in the `indexers` row (`consecutive_failures`, `disabled_until`,
+//! `health_status`, `last_health_check`), where the admin list reads it and
+//! `um_db::queries::indexers::searchable` filters on it. Here it is process-local, seeded from the
+//! row on first sight ([`CircuitBreaker::seed`]) so a restart inherits it, and the fan-out writes it
+//! back after every search.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures::stream::{self, StreamExt};
+use sqlx::SqlitePool;
 use tracing::{debug, info, warn};
 use um_clients::indexer::{
     dedupe_and_sort, ClientRegistry, DedupeMode, IndexerError, ReleaseRanker, SearchParams,
@@ -26,7 +27,7 @@ use um_clients::indexer::{
 };
 use um_models::Indexer;
 
-use crate::breaker::{now_ms, CircuitBreaker, RateLimiter};
+use crate::breaker::{now_ms, BreakerState, CircuitBreaker, RateLimiter};
 use crate::metrics;
 
 /// Matches `createLimit(3)` in the old app fan-out.
@@ -85,6 +86,8 @@ pub struct FanOut {
     limiter: RateLimiter,
     concurrency: usize,
     dedupe_mode: DedupeMode,
+    /// Where the daily query allowance is counted and each search's outcome is recorded.
+    database: Option<SqlitePool>,
     /// The ranking stage a plain [`FanOut::search`] uses. [`SeederRanker`] by default, which is
     /// TS-identical; a caller that wants quality ordering passes its own to
     /// [`FanOut::search_with_ranker`] rather than changing this.
@@ -99,12 +102,20 @@ impl FanOut {
             limiter: RateLimiter::new(),
             concurrency: DEFAULT_CONCURRENCY,
             dedupe_mode: DedupeMode::default(),
+            database: None,
             ranker: Arc::new(SeederRanker),
         }
     }
 
     pub fn with_concurrency(mut self, n: usize) -> Self {
         self.concurrency = n.max(1);
+        self
+    }
+
+    /// Count daily queries in, and record each search's outcome on, the `indexers` rows of this
+    /// database. Without it neither happens.
+    pub fn with_database(mut self, pool: SqlitePool) -> Self {
+        self.database = Some(pool);
         self
     }
 
@@ -269,6 +280,41 @@ impl FanOut {
         }
     }
 
+    /// Take one search from the indexer's daily allowance. `false` when there is none left.
+    async fn take_daily_query(&self, indexer: &Indexer, now: i64) -> bool {
+        let Some(pool) = &self.database else {
+            return true;
+        };
+        match um_db::writes::indexers::take_daily_query(pool, indexer.id, now).await {
+            Ok(taken) => taken,
+            Err(err) => {
+                warn!(indexer = %indexer.name, error = %err, "could not count a query");
+                // An indexer with a limit is one whose account can be banned for going over it, so
+                // a query that cannot be counted is not made. Without a limit nothing is at stake.
+                indexer.rate_limit_queries_per_day == 0
+            }
+        }
+    }
+
+    /// Write an outcome to the indexer's row, for the admin list and for the next start.
+    async fn record(&self, indexer: &Indexer, state: BreakerState, status: &str) {
+        let Some(pool) = &self.database else {
+            return;
+        };
+        if let Err(err) = um_db::writes::indexers::record_search_health(
+            pool,
+            indexer.id,
+            state.consecutive_failures,
+            state.disabled_until,
+            status,
+            now_ms(),
+        )
+        .await
+        {
+            warn!(indexer = %indexer.name, error = %err, "could not record the indexer's health");
+        }
+    }
+
     async fn search_one(
         &self,
         indexer: &Indexer,
@@ -338,6 +384,22 @@ impl FanOut {
             }
         };
 
+        // The daily allowance, counted last so a search that is not made does not spend one.
+        // Skipping is not a failure.
+        if !self.take_daily_query(indexer, now).await {
+            debug!(indexer = %indexer.name, "skipped: daily query limit reached");
+            metrics::record_skipped(&indexer.name, "daily_limit");
+            return (
+                report(
+                    IndexerOutcome::Skipped {
+                        reason: "daily_limit",
+                    },
+                    started,
+                ),
+                Vec::new(),
+            );
+        }
+
         let timeout = client.timeout();
         let outcome = match tokio::time::timeout(timeout, client.search(params)).await {
             Ok(Ok(results)) => Ok(results),
@@ -351,7 +413,8 @@ impl FanOut {
         let elapsed = started.elapsed();
         match outcome {
             Ok(results) => {
-                self.breaker.record_success(indexer.id);
+                let state = self.breaker.record_success(indexer.id);
+                self.record(indexer, state, "ok").await;
                 metrics::set_circuit_open(&indexer.name, false);
                 metrics::record_success(
                     &indexer.name,
@@ -368,6 +431,7 @@ impl FanOut {
             }
             Err(err) => {
                 let (state, just_opened) = self.breaker.record_failure(indexer.id, now);
+                self.record(indexer, state, "error").await;
                 metrics::record_failure(&indexer.name, &indexer.search_type, elapsed, err.kind());
                 metrics::set_circuit_open(&indexer.name, state.is_open_at(now));
                 if just_opened {

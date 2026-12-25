@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE indexers SET\n            daily_query_count =\n                CASE WHEN daily_stats_date = date(?1 / 1000, 'unixepoch')\n                    THEN daily_query_count ELSE 0 END + 1,\n            daily_grab_count =\n                CASE WHEN daily_stats_date = date(?1 / 1000, 'unixepoch')\n                    THEN daily_grab_count ELSE 0 END,\n            daily_stats_date = date(?1 / 1000, 'unixepoch')\n        WHERE id = ?2\n          AND (rate_limit_queries_per_day = 0\n               OR daily_query_count < rate_limit_queries_per_day\n               OR daily_stats_date <> date(?1 / 1000, 'unixepoch'))\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5a339bd4214bdd35e660084e2c60c42d6a9b817f3c5d29c466895f5318b9df9d"
+}

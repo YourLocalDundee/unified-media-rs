@@ -55,16 +55,9 @@ async fn main() -> anyhow::Result<()> {
 
     let metrics_handle = metrics::init().context("installing the Prometheus recorder")?;
 
-    // The old app owns the schema and every write for the whole conversion, so this service opens
-    // the database read-only and it is enforced by SQLite, not by convention: a stray write here
-    // would be a write to a table another process owns. No migration is run and no assertion is
-    // made about migration state.
-    //
-    // Read-only is not the same as needing no filesystem access. The database runs in WAL mode, and
-    // attaching to a WAL database means reading and updating its `-shm` index, so the process still
-    // needs write permission on the *directory* holding it. The container documents the uid that
-    // has to own it.
-    let pool = um_db::connect(&um_db::DbConfig::from_env().read_only(true))
+    // The only writes are to `indexers`: the daily query count and how each search went. No
+    // migration is run and no assertion is made about migration state.
+    let pool = um_db::connect(&um_db::DbConfig::from_env())
         .await
         .context("connecting to the database")?;
 
@@ -84,8 +77,10 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(DEFAULT_CONCURRENCY);
 
     let state = Arc::new(AppState {
+        fanout: FanOut::new(registry)
+            .with_concurrency(concurrency)
+            .with_database(pool.clone()),
         pool,
-        fanout: FanOut::new(registry).with_concurrency(concurrency),
         metrics: metrics_handle,
     });
 
