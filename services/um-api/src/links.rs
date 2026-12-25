@@ -4,7 +4,8 @@
 //! signed-in user. So a link leaves this service as a reference (`release:` and a number nobody can
 //! guess) and is put back when the pick comes in again: the page sends what it was given.
 //!
-//! Magnet links are passed as they are. The references are kept in memory, for a day: after that,
+//! Magnet links are the same: a private tracker puts the account's passkey in the tracker address
+//! inside one. The references are kept in memory, for a day: after that,
 //! or after a restart, the pick is refused and the user searches again.
 
 use std::collections::HashMap;
@@ -61,11 +62,6 @@ impl Default for Links {
     }
 }
 
-fn is_magnet(url: &str) -> bool {
-    url.get(..7)
-        .is_some_and(|start| start.eq_ignore_ascii_case("magnet:"))
-}
-
 impl Links {
     fn reference(&self, url: &str) -> String {
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
@@ -120,7 +116,7 @@ impl Links {
                 for (key, field) in fields.iter_mut() {
                     match field {
                         Value::String(text) if LINKS.contains(&key.as_str()) => {
-                            if !text.is_empty() && !is_magnet(text) && !text.starts_with(PREFIX) {
+                            if !text.is_empty() && !text.starts_with(PREFIX) {
                                 *text = self.reference(text);
                             }
                         }
@@ -190,12 +186,14 @@ mod tests {
     }
 
     #[test]
-    fn a_magnet_is_left_alone_and_a_made_up_reference_is_refused() {
+    fn a_magnet_is_sealed_too_and_a_made_up_reference_is_refused() {
         let links = Links::default();
-        let mut magnet = json!({ "magnetUrl": "magnet:?xt=urn:btih:abc" });
-        let before = magnet.clone();
+        let url = "magnet:?xt=urn:btih:abc&tr=https%3A%2F%2Ftracker.test%2Fsekrit%2Fannounce";
+        let mut magnet = json!({ "magnetUrl": url });
         links.seal(&mut magnet);
-        assert_eq!(magnet, before);
+        assert!(!magnet.to_string().contains("sekrit"), "{magnet}");
+        assert_eq!(links.open(&mut magnet), Ok(()));
+        assert_eq!(magnet["magnetUrl"], url);
         assert_eq!(links.open_url("release:0123"), Err(Expired));
         // Another process, or this one after a restart.
         let theirs = Links::default().reference("https://x.test/1");

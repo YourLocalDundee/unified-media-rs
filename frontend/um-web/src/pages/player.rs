@@ -105,6 +105,9 @@ pub struct Playback {
     pub season_episode: Option<String>,
     pub resume_position_ticks: i64,
     pub chapters: Vec<Chapter>,
+    /// Where the opening is, in seconds, when the server knows.
+    pub intro_start: Option<f64>,
+    pub intro_end: Option<f64>,
     pub native_width: i64,
     pub native_height: i64,
     pub available_qualities: Vec<Quality>,
@@ -206,6 +209,11 @@ fn aspect_css(mode: &str) -> String {
          object-fit: cover; width: 100vw; height: {high:.3}vw; \
          max-width: {wide:.3}vh; max-width: {wide:.3}dvh; max-height: 100vh; max-height: 100dvh;"
     )
+}
+
+/// Whether `t` is in the opening, with enough of it left to be worth a jump.
+fn in_intro(t: f64, start: f64, end: f64) -> bool {
+    t >= start && t < end - 2.0
 }
 
 #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
@@ -1592,6 +1600,29 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         v.set_time(t);
         current.set(t);
     };
+    // Past the opening, for a viewer who asked for that in Settings. Once: going back to it after
+    // that is somebody who wants to see it.
+    let intro = data.intro_start.zip(data.intro_end);
+    let intro_done = StoredValue::new(false);
+    let skip_intro = move || {
+        let Some((start, end)) = intro else { return };
+        if intro_done.get_value()
+            || v.paused()
+            || scrubbing.get_value()
+            || pending_seek.get_value().is_some()
+            || resume_target.get_value().is_some()
+            || !prefs.playback.get_untracked().skip_intro
+        {
+            return;
+        }
+        let t = v.time();
+        if t >= end {
+            intro_done.set_value(true);
+        } else if in_intro(t, start, end) {
+            intro_done.set_value(true);
+            seek_to(end);
+        }
+    };
     let toggle_mute = move || {
         if muted.get_untracked() {
             v.set_muted(false);
@@ -2026,6 +2057,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     moved();
                     if is_alive() && !scrubbing.get_value() {
                         current.set(v.time());
+                        skip_intro();
                     }
                 }
                 on:durationchange=move |_| {
@@ -2622,6 +2654,15 @@ fn SubtitleSearch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_opening_is_skipped_only_from_inside_it() {
+        assert!(!in_intro(43.0, 44.0, 120.0));
+        assert!(in_intro(44.0, 44.0, 120.0));
+        assert!(in_intro(100.0, 44.0, 120.0));
+        assert!(!in_intro(119.0, 44.0, 120.0));
+        assert!(!in_intro(130.0, 44.0, 120.0));
+    }
 
     #[test]
     fn times() {

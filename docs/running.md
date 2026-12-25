@@ -144,9 +144,10 @@ both binaries it needs, ffmpeg to transcode and ffprobe to read streams, plus th
   `?hw=software` plays without the device at all.
 * **The transcode cache needs a real volume.** In the container's writable layer it is lost on every
   recreate, and the whole library gets re-transcoded.
-* **`OPENSUBTITLES_API_KEY` decides whether the database is opened for writing.** Serving playback
-  only reads; the subtitle jobs create `subtitle_wants` rows and append to `job_runs`. The startup
-  log says which it did.
+* **The database is opened for writing.** Serving playback only reads; the jobs write. `intro-scan`
+  looks at new episodes at 45 minutes past every hour and keeps where each opening is in
+  `media_intros`; the subtitle jobs, which need `OPENSUBTITLES_API_KEY`, create `subtitle_wants`
+  rows. Both append to `job_runs`.
 * **Without OpenSubtitles credentials, downloads draw on an anonymous bucket** of roughly 100 a day
   rather than the account's 1000 — so it looks like it works and starts failing in the evening.
 * **`SUBTITLE_MEDIA_ROOT` is an on/off switch, not a path.** Its value is never used; the subtitle
@@ -191,7 +192,8 @@ Worth knowing when comparing behaviour, because these are choices rather than dr
   `127.0.0.1`, `::1`). `SMTP_PORT` 465 is TLS from the start; on any other port the server has to
   offer STARTTLS, and when it does not, nothing is sent and um-api logs `could not send mail` with
   the reason.
-* **An indexer's download link stays in um-api**, because it can hold the account's API key. The
+* **An indexer's download or magnet link stays in um-api**, because it can hold the account's API
+  key or passkey. The
   browser gets `release:` and a number in its place, which um-api turns back into the link when the
   release is picked. They last a day and not past a restart; an older one answers 410 and the
   search has to be made again.

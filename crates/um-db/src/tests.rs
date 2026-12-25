@@ -21,8 +21,9 @@ async fn baseline_migration_creates_the_production_schema() {
     .unwrap();
 
     // 34 tables in the live database as of the snapshot the baseline was taken from, plus
-    // `job_runs` and `book_requests`, which this app owns and the old app knows nothing about.
-    assert_eq!(tables.len(), 36, "tables: {tables:?}");
+    // `job_runs`, `book_requests` and `media_intros`, which this app owns and the old app knows
+    // nothing about.
+    assert_eq!(tables.len(), 37, "tables: {tables:?}");
     assert!(tables.iter().any(|name| name == "job_runs"));
     assert!(tables.iter().any(|name| name == "book_requests"));
     for expected in [

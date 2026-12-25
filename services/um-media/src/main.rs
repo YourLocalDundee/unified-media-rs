@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
 use um_jobs::{Job, JobHistory, Schedule, Scheduler, Weekday};
+use um_media::intros::Listener;
 use um_media::probe::Prober;
 use um_media::routes::{router, AppState};
 use um_media::session::{TranscodeConfig, TranscodeRegistry};
@@ -48,14 +49,15 @@ async fn health_check() -> anyhow::Result<()> {
 /// scan runs, and the scan creates any new wants before the download pass goes looking. Run them
 /// the other way round and a reset want waits a whole day for its second look.
 ///
-/// `None` when there is no OpenSubtitles API key, because every pass would then be a no-op that
+/// Nothing when there is no OpenSubtitles API key, because every pass would then be a no-op that
 /// logged a failure once a day.
-fn subtitle_scheduler(
+fn subtitle_jobs(
+    scheduler: &mut Scheduler,
     pool: &um_db::SqlitePool,
     config: um_clients::opensubtitles::Config,
-) -> Option<Scheduler> {
+) {
     if !subtitle_jobs_wanted(&config) {
-        return None;
+        return;
     }
     let languages = languages_from_env();
 
@@ -81,8 +83,6 @@ fn subtitle_scheduler(
         languages,
         write_enabled,
     ));
-
-    let mut scheduler = Scheduler::with_history(JobHistory::persisted(pool.clone()));
 
     let recheck = Arc::clone(&service);
     scheduler.register(Job::new(
@@ -117,16 +117,22 @@ fn subtitle_scheduler(
             }
         },
     ));
-
-    Some(scheduler)
 }
 
-/// Whether the subtitle jobs would register, which is also what decides whether the database is
-/// opened for writing.
-///
-/// Asked before the pool is built and again when the scheduler is, so the two cannot disagree —
-/// a read-only pool with the jobs registered would fail the first scan, and the failure would be
-/// a permissions error rather than anything that names the real cause.
+/// Every hour, find the openings of the episodes that are new since the last time.
+fn intro_job(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, listener: Listener) {
+    let pool = pool.clone();
+    scheduler.register(Job::new(
+        "intro-scan",
+        Schedule::every_hours_at(1, 45),
+        move || {
+            let (pool, listener) = (pool.clone(), listener.clone());
+            async move { um_media::intros::scan(&pool, &listener, now_ms()).await }
+        },
+    ));
+}
+
+/// Whether there is anything to run the subtitle jobs with.
 fn subtitle_jobs_wanted(config: &um_clients::opensubtitles::Config) -> bool {
     if config.api_key.is_none() {
         tracing::warn!("OPENSUBTITLES_API_KEY is not set; the subtitle jobs are not registered");
@@ -160,23 +166,11 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    // Whether this deployment writes decides how the database is opened, so read-only stays
-    // enforced by SQLite rather than by convention wherever it still applies.
-    //
-    // Serving playback is pure reading: look up which file an id names, and write segments to the
-    // transcode cache, which is not the database. The subtitle jobs are the exception — they
-    // create and update `subtitle_wants` and record their runs to `job_runs` — so a deployment
-    // that registers them needs write access and one that does not should not have it.
-    //
-    // Either way the process needs write permission on the *directory*, because attaching to a WAL
-    // database updates its `-shm` index. That is the same uid requirement um-indexer's container
-    // documents.
-    let subtitle_config = um_clients::opensubtitles::Config::from_env();
-    let writes = subtitle_jobs_wanted(&subtitle_config);
-    let pool = um_db::connect(&um_db::DbConfig::from_env().read_only(!writes))
+    // Opened for writing: the jobs keep what they find (`media_intros`, `subtitle_wants`) and their
+    // runs (`job_runs`). Serving playback only reads.
+    let pool = um_db::connect(&um_db::DbConfig::from_env())
         .await
         .context("connecting to the database")?;
-    tracing::info!(writes, "database opened");
 
     let cfg = TranscodeConfig::from_env();
     let ffprobe = std::env::var("FFPROBE_PATH").unwrap_or_else(|_| "ffprobe".to_string());
@@ -191,12 +185,21 @@ async fn main() -> anyhow::Result<()> {
 
     let subtitles = SubtitleExtractor::new(cfg.ffmpeg_bin.clone(), &cfg.cache_root);
 
-    // Registration is conditional, the same way um-automation's is: a deployment missing a key
-    // runs everything it can and says once what it is not running, rather than failing every tick
-    // or refusing to start.
-    let scheduler = subtitle_scheduler(&pool, subtitle_config);
-    let jobs = scheduler.as_ref().map(|s| s.history());
-    let _tasks = scheduler.as_ref().map(|s| s.spawn_all());
+    let mut scheduler = Scheduler::with_history(JobHistory::persisted(pool.clone()));
+    let listener = Listener {
+        ffmpeg: cfg.ffmpeg_bin.clone(),
+        ffprobe: ffprobe.clone().into(),
+    };
+    intro_job(&mut scheduler, &pool, listener);
+    // Conditional, the same way um-automation's are: a deployment missing a key runs everything it
+    // can and says once what it is not running, rather than failing every tick.
+    subtitle_jobs(
+        &mut scheduler,
+        &pool,
+        um_clients::opensubtitles::Config::from_env(),
+    );
+    let jobs = Some(scheduler.history());
+    let _tasks = scheduler.spawn_all();
 
     let state = Arc::new(AppState {
         pool,
