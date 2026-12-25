@@ -125,10 +125,12 @@ pub fn RequestOptions(
                     ));
                     kind.set(Some(ret.to_owned()));
                     ui.set("idle");
-                    if let Some(item_id) = answer["itemId"].as_i64() {
+                    if let (Some(item_id), Some(target)) =
+                        (answer["itemId"].as_i64(), target.try_get_value())
+                    {
                         grab_target.set(Some(GrabTarget {
                             item_id: Some(item_id),
-                            ..target.get_value()
+                            ..target
                         }));
                     }
                 }
@@ -175,7 +177,7 @@ pub fn RequestOptions(
         )
     };
 
-    move || {
+    let body = move || {
         if let Some(st) = status.get().filter(|s| s != "declined" && s != "expired") {
             let (label, colour) = match st.as_str() {
                 "approved" => ("Approved", "bg-blue-900/60 text-blue-300"),
@@ -209,7 +211,6 @@ pub fn RequestOptions(
                 .into_any();
         }
         view! {
-            {move || grab_target.get().map(|t| view! { <GrabConfirm target=t on_close=Callback::new(move |_| grab_target.set(None)) /> })}
             {move || (ui.get() == "scoping").then(|| view! {
                 <SeriesScope
                     tmdb_id=tmdb_id
@@ -233,7 +234,7 @@ pub fn RequestOptions(
                     {(!compact).then(|| view! { <span class="text-[10px] text-zinc-500 uppercase tracking-wider">"Retention"</span> })}
                     <div class="flex gap-1">
                         {is_old.then(|| view! {
-                            <button on:click=move |_| retention.set("quick") disabled=loading class=move || toggle(retention.get() == "quick", "bg-amber-800/60 text-amber-300 ring-1 ring-amber-600") title="Auto-deleted 48h after it appears in your library.">"48hr"</button>
+                            <button on:click=move |_| retention.set("quick") disabled=loading class=move || toggle(retention.get() == "quick", "bg-amber-900 text-amber-300 ring-1 ring-amber-600") title="Auto-deleted 48h after it appears in your library.">"48hr"</button>
                         })}
                         <button on:click=move |_| retention.set("longterm") disabled=loading class=move || toggle(retention.get() == "longterm", "bg-blue-900/60 text-blue-300 ring-1 ring-blue-700") title="Stays until manually removed.">
                             {if is_old { "Long-term" } else { "+ Request" }}
@@ -304,13 +305,19 @@ pub fn RequestOptions(
                     }
                 })}
                 {(!compact).then(|| view! {
-                    <span class="text-[10px] text-zinc-600">
+                    <span class="text-[10px] text-zinc-500">
                         {move || if retention.get() == "quick" { "48hr + auto-grab = immediate · Pick release always queues" } else { "Long-term always needs admin approval" }}
                     </span>
                 })}
             </div>
         }
             .into_any()
+    };
+    // Beside the body, not inside it: a request that was just made turns the body into its status
+    // badge, and the confirmation has to outlive that.
+    view! {
+        {move || grab_target.get().map(|t| view! { <GrabConfirm target=t on_close=Callback::new(move |_| grab_target.set(None)) /> })}
+        {body}
     }
 }
 
@@ -393,21 +400,27 @@ pub fn SeriesScope(
             });
         }
     });
-    let load_episodes = move |season: i64| {
+    let episodes_error = RwSignal::new(None::<i64>);
+    let load_episodes = move |season: i64, tick_all: bool| {
         if episode_cache.with_untracked(|c| c.contains_key(&season)) {
             return;
         }
         episodes_loading.set(true);
+        episodes_error.set(None);
         leptos::task::spawn_local(async move {
-            if let Ok(d) =
-                api::get::<Value>(format!("/api/tmdb/tv/{tmdb_id}/season/{season}")).await
-            {
-                episode_cache.update(|c| {
-                    c.insert(
-                        season,
-                        d["episodes"].as_array().cloned().unwrap_or_default(),
-                    );
-                });
+            match api::get::<Value>(format!("/api/tmdb/tv/{tmdb_id}/season/{season}")).await {
+                Ok(d) => {
+                    let list = d["episodes"].as_array().cloned().unwrap_or_default();
+                    if tick_all {
+                        chosen_eps.update(|c| {
+                            c.extend(list.iter().map(|e| (season, n(e, "episodeNumber") as i64)))
+                        });
+                    }
+                    episode_cache.update(|c| {
+                        c.insert(season, list);
+                    });
+                }
+                Err(_) => episodes_error.set(Some(season)),
             }
             episodes_loading.set(false);
         });
@@ -559,7 +572,7 @@ pub fn SeriesScope(
                                             view! {
                                                 <div class="rounded-lg border border-zinc-800 overflow-hidden">
                                                     <button
-                                                        on:click=move |_| if expanded.get_untracked() == Some(number) { expanded.set(None) } else { expanded.set(Some(number)); load_episodes(number); }
+                                                        on:click=move |_| if expanded.get_untracked() == Some(number) { expanded.set(None) } else { expanded.set(Some(number)); load_episodes(number, false); }
                                                         class="w-full flex items-center justify-between px-3 py-2.5 bg-zinc-800/50 hover:bg-zinc-800 transition-colors text-left"
                                                     >
                                                         <div class="flex items-center gap-2">
@@ -576,6 +589,11 @@ pub fn SeriesScope(
                                                                         } else {
                                                                             chosen_eps.update(|c| for e in &eps { c.insert((number, *e)); });
                                                                         }
+                                                                    } else {
+                                                                        // Not opened yet, so its episodes are not known:
+                                                                        // open it, and tick them once they are.
+                                                                        expanded.set(Some(number));
+                                                                        load_episodes(number, true);
                                                                     }
                                                                 }
                                                             >
@@ -598,6 +616,12 @@ pub fn SeriesScope(
                                                         <div class="px-3 py-2 space-y-1.5 bg-zinc-900">
                                                             <Show when=move || episodes_loading.get() && !episode_cache.with(|c| c.contains_key(&number))>
                                                                 <div class="flex items-center gap-2 text-xs text-zinc-500 py-1">{small_spinner()} " Loading episodes..."</div>
+                                                            </Show>
+                                                            <Show when=move || episodes_error.get() == Some(number)>
+                                                                <div class="flex items-center gap-2 py-1 text-xs text-red-400">
+                                                                    "Could not load the episodes."
+                                                                    <button type="button" on:click=move |_| load_episodes(number, false) class="rounded bg-zinc-800 px-2 py-0.5 text-zinc-300 hover:bg-zinc-700">"Try again"</button>
+                                                                </div>
                                                             </Show>
                                                             {move || episode_cache.with(|c| c.get(&number).cloned()).unwrap_or_default().into_iter().map(|ep| {
                                                                 let e = n(&ep, "episodeNumber") as i64;

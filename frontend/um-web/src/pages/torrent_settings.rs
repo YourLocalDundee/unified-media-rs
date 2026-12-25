@@ -1175,7 +1175,7 @@ pub fn toggle(checked: bool, set: impl Fn(bool) + 'static) -> impl IntoView {
 
 pub fn setting_row(label: &'static str, desc: &'static str, control: AnyView) -> impl IntoView {
     view! {
-        <div class="flex items-center justify-between py-3 border-b border-border last:border-0">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 border-b border-border last:border-0">
             <div class="mr-4 min-w-0">
                 <span class="text-sm font-medium">{label}</span>
                 {(!desc.is_empty()).then(|| view! { <p class="text-xs text-muted-foreground mt-0.5">{desc}</p> })}
@@ -1263,13 +1263,13 @@ fn control(row: Row, current: RwSignal<Option<Value>>, show_password: RwSignal<b
             .into_any(),
         Kind::Select(options) => view! {
             <select prop:value=shown on:change=move |ev| { if let Ok(n) = event_target_value(&ev).parse::<i64>() { set(json!(n)) } } class=CONTROL>
-                {options.iter().map(|(v, l)| view! { <option value=v.to_string()>{*l}</option> }).collect_view()}
+                {options.iter().map(|(v, l)| view! { <option value=v.to_string() selected=move || shown() == v.to_string()>{*l}</option> }).collect_view()}
             </select>
         }
             .into_any(),
         Kind::SelectText(options) => view! {
             <select prop:value=shown on:change=move |ev| set(json!(event_target_value(&ev))) class=CONTROL>
-                {options.iter().map(|(v, l)| view! { <option value=*v>{*l}</option> }).collect_view()}
+                {options.iter().map(|(v, l)| view! { <option value=*v selected=move || shown() == *v>{*l}</option> }).collect_view()}
             </select>
         }
             .into_any(),
@@ -1365,7 +1365,7 @@ fn default_ui() -> Value {
     json!({
         "visibleColumns": ["name", "state", "size", "progress", "dlspeed", "upspeed", "eta", "ratio"],
         "columnOrder": COLUMNS.iter().map(|c| c.0).collect::<Vec<_>>(),
-        "sortColumn": "added_on", "sortReverse": true, "rowsPerPage": 50, "refreshInterval": 5000,
+        "sortColumn": "added_on", "sortReverse": true, "rowsPerPage": 50, "refreshInterval": 2000,
         "confirmDelete": true, "confirmDeleteFiles": true, "showSpeedInToolbar": true,
         "dateFormat": "relative", "defaultFilter": "all", "sidebarCollapsed": false,
     })
@@ -1444,7 +1444,7 @@ fn interface_tab(ui: RwSignal<Value>) -> impl IntoView {
                 }.into_any())}
                 {section_card("Display", view! {
                     {setting_row("Rows per page", "", select("rowsPerPage", opts(&[("25", "25"), ("50", "50"), ("100", "100"), ("all", "All")]), rows, |v| if v == "all" { json!("all") } else { json!(v.parse::<i64>().unwrap_or(50)) }))}
-                    {setting_row("Refresh interval", "", select("refreshInterval", opts(&[("1000", "1 second"), ("2000", "2 seconds"), ("5000", "5 seconds"), ("10000", "10 seconds")]), u["refreshInterval"].as_i64().unwrap_or(5000).to_string(), |v| json!(v.parse::<i64>().unwrap_or(5000))))}
+                    {setting_row("Refresh interval", "", select("refreshInterval", opts(&[("1000", "1 second"), ("2000", "2 seconds"), ("5000", "5 seconds"), ("10000", "10 seconds")]), u["refreshInterval"].as_i64().unwrap_or(2000).to_string(), |v| json!(v.parse::<i64>().unwrap_or(5000))))}
                     {setting_row("Date format", "", select("dateFormat", opts(&[("relative", "Relative (2 hours ago)"), ("absolute", "Absolute (2026-05-25 14:30)")]), u["dateFormat"].as_str().unwrap_or("relative").to_owned(), |v| json!(v)))}
                     {setting_row("Show speed in toolbar", "", toggle(u["showSpeedInToolbar"].as_bool().unwrap_or(true), move |b| patch("showSpeedInToolbar", json!(b))).into_any())}
                 }.into_any())}
@@ -1497,6 +1497,18 @@ pub fn TorrentSettings() -> impl IntoView {
             fetch();
         }
     });
+    // Saved in another tab: take it over, unless this one has changes waiting to be saved.
+    #[cfg(feature = "hydrate")]
+    {
+        let handle = window_event_listener_untyped("storage", move |_| {
+            let loaded = load_ui();
+            if ui.get_untracked() == ui_saved.get_untracked() {
+                ui.set(loaded.clone());
+            }
+            ui_saved.set(loaded);
+        });
+        on_cleanup(move || handle.remove());
+    }
 
     let dirty = move |id: &str| -> bool {
         if id == "interface" {
@@ -1620,7 +1632,7 @@ pub fn TorrentSettings() -> impl IntoView {
                 let id = tab.get();
                 if loading.get() && id != "interface" {
                     return section_card("", (0..8).map(|_| view! {
-                        <div class="flex items-center justify-between py-3 border-b border-border last:border-0">
+                        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 border-b border-border last:border-0">
                             <div class="h-4 w-48 rounded bg-muted animate-pulse"></div>
                             <div class="h-6 w-11 rounded-full bg-muted animate-pulse"></div>
                         </div>

@@ -75,6 +75,15 @@ fn load_prefs() -> UiPrefs {
     p
 }
 
+/// Why the list is empty: the client could not be asked, it has nothing, or the view has nothing.
+fn empty_text(total: usize, failed: bool, tab: &str) -> String {
+    match (total, failed) {
+        (0, true) => "The torrents could not be loaded.".into(),
+        (0, false) => "No torrents. Add one above.".into(),
+        _ => format!("No torrents in \"{tab}\" view."),
+    }
+}
+
 fn save_sort(column: &str, reverse: bool) {
     let mut v = crate::browser::load(PREFS_KEY)
         .and_then(|r| serde_json::from_str::<Value>(&r).ok())
@@ -250,10 +259,19 @@ fn DownloadsPage() -> impl IntoView {
     let busy = RwSignal::new(false);
     on_cleanup(move || alive.set_value(false));
 
+    // One question at a time: each answer builds on the last, and a slow client would otherwise
+    // have several on the way at once.
+    let asking = StoredValue::new(false);
     let poll = move || {
+        if asking.get_value() {
+            return;
+        }
+        asking.set_value(true);
         leptos::task::spawn_local(async move {
             let since = rid.get_value();
-            match api::get::<Value>(format!("/api/qbit/sync/maindata?rid={since}")).await {
+            let answer = api::get::<Value>(format!("/api/qbit/sync/maindata?rid={since}")).await;
+            asking.set_value(false);
+            match answer {
                 Ok(data) => {
                     rid.set_value(data["rid"].as_i64().unwrap_or(0));
                     raw.update(|map| {
@@ -277,6 +295,22 @@ fn DownloadsPage() -> impl IntoView {
                             }
                         }
                     });
+                    // A torrent that is gone cannot stay ticked: the count and the next bulk
+                    // action would still include it.
+                    let gone = raw
+                        .try_with_untracked(|map| {
+                            selected.try_with_untracked(|s| {
+                                s.iter()
+                                    .filter(|h| !map.contains_key(*h))
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                            })
+                        })
+                        .flatten()
+                        .unwrap_or_default();
+                    if !gone.is_empty() {
+                        selected.update(|s| s.retain(|h| !gone.contains(h)));
+                    }
                     if data["server_state"].is_object() {
                         let mut state = transfer
                             .try_get_untracked()
@@ -312,7 +346,11 @@ fn DownloadsPage() -> impl IntoView {
             }
         });
     };
-    fn tick(poll: impl Fn() + Copy + 'static, alive: StoredValue<bool>, interval: u32) {
+    fn tick(poll: impl Fn() + Copy + 'static, alive: StoredValue<bool>, prefs: RwSignal<UiPrefs>) {
+        // Read afresh each time, so a changed refresh interval counts from the next one on.
+        let Some(interval) = prefs.try_with_untracked(|p| p.refresh_ms) else {
+            return;
+        };
         crate::browser::after(interval, move || {
             if !alive.try_get_value().unwrap_or(false) {
                 return;
@@ -321,18 +359,35 @@ fn DownloadsPage() -> impl IntoView {
             if !document_hidden() {
                 poll();
             }
-            tick(poll, alive, interval);
+            tick(poll, alive, prefs);
         });
     }
     Effect::new(move |started: Option<()>| {
         if started.is_none() {
-            let p = load_prefs();
-            let interval = p.refresh_ms;
-            prefs.set(p);
+            prefs.set(load_prefs());
             poll();
-            tick(poll, alive, interval);
+            tick(poll, alive, prefs);
         }
     });
+    // Saved elsewhere: in the settings drawer over this page, or in another tab.
+    let reread = move || {
+        let now = load_prefs();
+        if prefs.with_untracked(|p| *p != now) {
+            prefs.set(now);
+        }
+    };
+    Effect::new(move |opened: Option<bool>| {
+        let open = show_settings.get();
+        if opened == Some(true) && !open {
+            reread();
+        }
+        open
+    });
+    #[cfg(feature = "hydrate")]
+    {
+        let handle = window_event_listener_untyped("storage", move |_| reread());
+        on_cleanup(move || handle.remove());
+    }
 
     let torrents = Memo::new(move |_| {
         raw.with(|map| {
@@ -388,6 +443,9 @@ fn DownloadsPage() -> impl IntoView {
                 action_error.set(Some(failure.into()));
             }
             busy.set(false);
+            if alive.try_get_value() == Some(true) {
+                poll();
+            }
         });
     };
     let delete = move |hashes: Vec<String>, files: bool, failure: &'static str| {
@@ -407,6 +465,9 @@ fn DownloadsPage() -> impl IntoView {
                 action_error.set(Some(failure.into()));
             }
             busy.set(false);
+            if alive.try_get_value() == Some(true) {
+                poll();
+            }
         });
     };
     let request_delete = move |hash: String, name: String| {
@@ -567,7 +628,7 @@ fn DownloadsPage() -> impl IntoView {
                                         return skeleton_rows().into_any();
                                     }
                                     if visible_empty.get() {
-                                        let text = if torrents.with(Vec::is_empty) { "No torrents. Add one above.".to_owned() } else { format!("No torrents in \"{}\" view.", tab.get()) };
+                                        let text = empty_text(torrents.with(Vec::len), error.with(Option::is_some), tab.get());
                                         return view! { <tr><td colspan="8" class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-400">{text}</td></tr> }.into_any();
                                     }
                                     let row_keys = move || visible.get().into_iter().map(|(t, _)| (t.hash.clone(), t.name.clone())).collect::<Vec<_>>();
@@ -612,7 +673,7 @@ fn DownloadsPage() -> impl IntoView {
                         }
                         let list = visible.get();
                         if list.is_empty() {
-                            let text = if torrents.with(Vec::is_empty) { "No torrents. Add one above.".to_owned() } else { format!("No torrents in \"{}\" view.", tab.get()) };
+                            let text = empty_text(torrents.with(Vec::len), error.with(Option::is_some), tab.get());
                             return view! { <p class="py-12 text-center text-sm text-gray-500 dark:text-gray-400">{text}</p> }.into_any();
                         }
                         list.into_iter().map(|(t, _)| {
@@ -928,6 +989,8 @@ fn SpeedLimit() -> impl IntoView {
 
 const FIELD: &str = "w-full rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100";
 const LABEL: &str = "mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300";
+/// The same on a dialog, which follows the theme.
+const CARD_LABEL: &str = "mb-1 block text-xs font-medium text-foreground";
 const BTN_GREY: &str = "rounded-md border border-gray-300 bg-white px-4 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2";
 const BTN_BLUE: &str = "rounded-md bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2";
 
@@ -1116,7 +1179,7 @@ fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoV
     let set_priority = move |index: i64, priority: i64| {
         let h = hash.get_value();
         leptos::task::spawn_local(async move {
-            let _ = api::post_form(
+            let sent = api::post_form(
                 "/api/qbit/torrents/filePrio",
                 vec![
                     ("hash", h),
@@ -1127,7 +1190,8 @@ fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoV
             .await;
             files.update(|l| {
                 for f in l.iter_mut() {
-                    if f["index"].as_i64() == Some(index) {
+                    // Refused: the list is still drawn afresh, which puts the menu back.
+                    if sent.is_ok() && f["index"].as_i64() == Some(index) {
                         f["priority"] = json!(priority);
                     }
                 }
@@ -1527,7 +1591,7 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
         view! { <span class=format!("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {c}")>{text}</span> }
     };
     let checkbox = "h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500";
-    let check_label = "flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer select-none";
+    let check_label = "flex items-center gap-2 text-sm text-foreground cursor-pointer select-none";
     view! {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
             <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="create-torrent-title" class="flex max-h-[90vh] w-full max-w-lg flex-col rounded-xl border border-border bg-card shadow-xl">
@@ -1541,12 +1605,12 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
                         fallback=move || view! {
                             <form class="space-y-4" on:submit=move |ev| { ev.prevent_default(); submit(); }>
                                 <div>
-                                    <label for="ct-source-path" class=LABEL>"Source file or folder path " <span class="text-red-500">"*"</span></label>
+                                    <label for="ct-source-path" class=CARD_LABEL>"Source file or folder path " <span class="text-red-500">"*"</span></label>
                                     <input id="ct-source-path" type="text" bind:value=source_path placeholder="/data/media/Movies/My.Movie.2026" class=FIELD autofocus />
-                                    <p class="mt-1 text-xs text-gray-400">"A path the download client itself can read — not a path in this browser."</p>
+                                    <p class="mt-1 text-xs text-muted-foreground">"A path the download client itself can read — not a path in this browser."</p>
                                 </div>
                                 <div>
-                                    <label for="ct-trackers" class=LABEL>"Tracker URLs (one per line)"</label>
+                                    <label for="ct-trackers" class=CARD_LABEL>"Tracker URLs (one per line)"</label>
                                     <textarea id="ct-trackers" rows="3" placeholder="udp://tracker.example.org:1337/announce" class=format!("{FIELD} font-mono") prop:value=move || trackers.get() on:input=move |ev| trackers.set(event_target_value(&ev))></textarea>
                                 </div>
                                 <div class="grid grid-cols-2 gap-3">
@@ -1555,22 +1619,22 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
                                 </div>
                                 <div class="grid grid-cols-2 gap-3">
                                     <div>
-                                        <label for="ct-piece-size" class=LABEL>"Piece size"</label>
+                                        <label for="ct-piece-size" class=CARD_LABEL>"Piece size"</label>
                                         <select id="ct-piece-size" on:change=move |ev| piece_size.set(event_target_value(&ev).parse().unwrap_or(0)) class=FIELD>
                                             {sizes.clone().into_iter().map(|(l, v)| view! { <option value=v selected=move || piece_size.get() == v>{l}</option> }).collect_view()}
                                         </select>
                                     </div>
                                     <div>
-                                        <label for="ct-source" class=LABEL>"Source (optional)"</label>
+                                        <label for="ct-source" class=CARD_LABEL>"Source (optional)"</label>
                                         <input id="ct-source" type="text" bind:value=source placeholder="e.g. tracker tag" class=FIELD />
                                     </div>
                                 </div>
                                 <div>
-                                    <label for="ct-comment" class=LABEL>"Comment (optional)"</label>
+                                    <label for="ct-comment" class=CARD_LABEL>"Comment (optional)"</label>
                                     <input id="ct-comment" type="text" bind:value=comment class=FIELD />
                                 </div>
                                 <div>
-                                    <label for="ct-url-seeds" class=LABEL>"URL seeds (optional, one per line)"</label>
+                                    <label for="ct-url-seeds" class=CARD_LABEL>"URL seeds (optional, one per line)"</label>
                                     <textarea id="ct-url-seeds" rows="2" placeholder="https://example.org/files/my.movie.2026/" class=format!("{FIELD} font-mono") prop:value=move || url_seeds.get() on:input=move |ev| url_seeds.set(event_target_value(&ev))></textarea>
                                 </div>
                                 {move || validation.get().or_else(|| submit_error.get().filter(|_| status.get() == "error")).map(|e| view! { <p role="alert" class="text-xs font-medium text-red-600 dark:text-red-400">{e}</p> })}
@@ -1598,7 +1662,7 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
                                         <div class="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
                                             <div class=format!("h-1.5 rounded-full bg-blue-500 transition-all {}", if p.is_none() { "w-1/3 animate-pulse" } else { "" }) style=p.map(|p| format!("width: {}%", (p * 100.0).clamp(0.0, 100.0))).unwrap_or_default()></div>
                                         </div>
-                                        <p class="text-xs text-gray-500 dark:text-gray-400">
+                                        <p class="text-xs text-muted-foreground">
                                             {match p { Some(p) => format!("Hashing… {:.0}%", p * 100.0), None => "Waiting for the download client to start hashing…".into() }}
                                             " You can close this dialog — creation continues in the background."
                                         </p>
@@ -1630,5 +1694,17 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
                 </div>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_load_is_not_an_empty_list() {
+        assert!(empty_text(0, true, "all").contains("could not be loaded"));
+        assert!(empty_text(0, false, "all").starts_with("No torrents. Add"));
+        assert!(empty_text(3, true, "paused").contains("paused"));
     }
 }

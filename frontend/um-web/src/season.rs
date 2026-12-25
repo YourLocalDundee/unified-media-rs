@@ -56,6 +56,15 @@ fn sort_candidates(list: &mut [Value]) {
     });
 }
 
+/// What an empty list of releases says: still looking, or nothing there.
+fn no_candidates(searching: bool) -> &'static str {
+    if searching {
+        "Searching indexers…"
+    } else {
+        "No releases found. Try a manual search."
+    }
+}
+
 /// One row per info hash, the best-seeded; rows without a hash kept as they are.
 fn dedupe(list: Vec<Value>) -> Vec<Value> {
     let mut best: Vec<Value> = Vec::new();
@@ -93,6 +102,7 @@ pub fn SeasonGrab(
     let ui = RwSignal::new("idle");
     let msg = RwSignal::new(String::new());
     let candidates = RwSignal::new(Vec::<Value>::new());
+    let auto_searching = RwSignal::new(false);
     let grabbing_key = RwSignal::new(None::<String>);
     let tab = RwSignal::new("auto");
     let manual_query = RwSignal::new(String::new());
@@ -179,12 +189,15 @@ pub fn SeasonGrab(
                 Ok(d)
                     if d["result"].as_str() == Some("pending_confirm") && d["itemId"].is_i64() =>
                 {
+                    let Some(title) = title.try_get_value() else {
+                        return;
+                    };
                     open.set(false);
                     grab_target.set(Some(GrabTarget {
                         item_id: d["itemId"].as_i64(),
                         tmdb_id,
                         media_type: "tv".into(),
-                        title: title.get_value(),
+                        title,
                         year,
                         poster_path: None,
                         overview: None,
@@ -246,6 +259,7 @@ pub fn SeasonGrab(
         ui.set("choosing");
         msg.set(String::new());
         candidates.set(Vec::new());
+        auto_searching.set(true);
         tab.set("auto");
         let q = query_text.get_value();
         leptos::task::spawn_local(async move {
@@ -257,6 +271,7 @@ pub fn SeasonGrab(
                 }
                 Err(e) => fail(e),
             }
+            auto_searching.set(false);
         });
     };
     let run_manual = move || {
@@ -343,7 +358,6 @@ pub fn SeasonGrab(
                             let audio_mode = s(&c, "audioMode");
                             let upscale = s(&c, "upscaleWarning");
                             let seeds = n(&c, "seeders") as i64;
-                            let busy_key = key.clone();
                             let busy_key2 = key.clone();
                             let c2 = c.clone();
                             view! {
@@ -365,7 +379,7 @@ pub fn SeasonGrab(
                                     <td class="py-1.5 px-2 text-right">
                                         <button
                                             on:click=move |_| grab_chosen(c2.clone())
-                                            disabled=move || grabbing_key.get().as_deref() == Some(busy_key.as_str())
+                                            disabled=move || grabbing_key.get().is_some()
                                             class="rounded bg-sky-700 px-2 py-0.5 text-xs font-medium text-white hover:bg-sky-600 disabled:opacity-50"
                                         >
                                             {move || if grabbing_key.get().as_deref() == Some(busy_key2.as_str()) { "…" } else { "Grab" }}
@@ -451,7 +465,13 @@ pub fn SeasonGrab(
                         {move || match ui.get() {
                             "grabbed" => view! { <p class="flex items-start gap-1.5 rounded-md bg-green-900/40 px-3 py-2 text-xs text-green-300">{icons::check("mt-0.5 h-3.5 w-3.5 shrink-0")} {format!(" Sent to your download client — downloading now. {}", msg.get())}</p> }.into_any(),
                             "queued" => view! { <p class="rounded-md bg-sky-900/40 px-3 py-2 text-xs text-sky-300">{msg.get()}</p> }.into_any(),
-                            "error" => view! { <p class="rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{let m = msg.get(); if m.is_empty() { "Something went wrong.".to_owned() } else { m }}</p> }.into_any(),
+                            "error" => view! {
+                                <div class="flex flex-col gap-2">
+                                    <p class="rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{let m = msg.get(); if m.is_empty() { "Something went wrong.".to_owned() } else { m }}</p>
+                                    <button type="button" on:click=move |_| ui.set("idle") class="w-full rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-600">"Try again"</button>
+                                </div>
+                            }
+                                .into_any(),
                             "choosing" => view! {
                                 <div class="flex flex-col gap-2">
                                     <div class="flex gap-1 rounded-md bg-zinc-800 p-0.5 text-xs">
@@ -464,7 +484,7 @@ pub fn SeasonGrab(
                                     </div>
                                     {move || if tab.get() == "auto" {
                                         let list = candidates.get();
-                                        if list.is_empty() { view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">"Searching indexers…"</p> }.into_any() } else { table(list, false).into_any() }
+                                        if list.is_empty() { view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">{no_candidates(auto_searching.get())}</p> }.into_any() } else { table(list, false).into_any() }
                                     } else {
                                         view! {
                                             <div class="flex flex-col gap-2">
@@ -480,7 +500,7 @@ pub fn SeasonGrab(
                                                     view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">"Searching indexers…"</p> }.into_any()
                                                 } else if manual_searched.get() {
                                                     let list = manual.get();
-                                                    if list.is_empty() { view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">{format!("No releases found for “{}”.", manual_query.get())}</p> }.into_any() } else { table(list, true).into_any() }
+                                                    if list.is_empty() { view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">{format!("No releases found for “{}”.", manual_query.get_untracked())}</p> }.into_any() } else { table(list, true).into_any() }
                                                 } else {
                                                     view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">"Type a query and search to find releases the auto list missed."</p> }.into_any()
                                                 }}
@@ -734,5 +754,16 @@ pub fn ArcCard(
                 </div>
             </Show>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_answer_does_not_say_it_is_still_searching() {
+        assert!(no_candidates(true).starts_with("Searching"));
+        assert!(no_candidates(false).starts_with("No releases found"));
     }
 }

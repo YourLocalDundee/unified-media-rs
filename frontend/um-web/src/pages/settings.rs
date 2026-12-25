@@ -12,6 +12,7 @@ use crate::pages::torrent_settings::{toggle, TorrentSettings};
 use crate::pages::{AdminOnly, SignedIn};
 use crate::prefs::use_prefs;
 use crate::theme::{self, CustomTheme, ThemeColors, BUILTIN_THEMES};
+use crate::ui::{action_failed, fetch_in_browser, load_failed, LoadError};
 
 const NAV: [(&str, &str); 7] = [
     ("/settings/profile", "Profile"),
@@ -40,7 +41,7 @@ fn Layout(title: &'static str, children: ChildrenFn) -> impl IntoView {
                         {move || auth.is_admin().then(|| view! {
                             <a href="/settings/torrent" class=NAV_LINK>"Torrent"</a>
                             <div class="hidden md:block h-px bg-border my-1"></div>
-                            <a href="/admin" class="flex-shrink-0 rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground transition-colors text-purple-400 hover:text-purple-300">"Admin Panel"</a>
+                            <a href="/admin" class="flex-shrink-0 rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground transition-colors text-purple-400 [[data-theme=light]_&]:text-purple-700 hover:text-purple-300">"Admin Panel"</a>
                         })}
                     </nav>
                     <div class="flex-1 min-w-0">{children.with_value(|c| c())}</div>
@@ -217,13 +218,13 @@ impl SaveState {
 
 #[component]
 pub fn Profile() -> impl IntoView {
-    let data = LocalResource::new(|| api::get::<Value>("/api/auth/profile"));
+    let data = fetch_in_browser::<Value>(|| "/api/auth/profile".to_owned());
     view! {
         <Layout title="Profile">
             <Show when=move || data.get().is_some() fallback=|| view! { <p class="text-sm text-muted-foreground">"Loading…"</p> }>
                 {move || data.get().map(|r| match r {
                     Ok(p) => view! { <ProfileForm p=p /> }.into_any(),
-                    Err(e) => view! { <crate::ui::ErrorNote message=e.to_string() /> }.into_any(),
+                    Err(e) => view! { <LoadError message=load_failed("your profile", &e) on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
                 })}
             </Show>
         </Layout>
@@ -316,7 +317,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                         <button on:click=move |_| name_save.run(Method::Patch, "/api/auth/profile/display-name", json!({ "displayName": display.get_untracked() }), 2500) disabled=move || name_save.status.get() == "saving" class=PRIMARY>{save_label(name_save)}</button>
                     </div>
                     {move || (!name_save.error.get().is_empty()).then(|| view! { <p class="text-xs text-destructive">{name_save.error.get()}</p> })}
-                    <Show when=move || name_save.status.get() == "saved"><p class="text-xs text-green-500">"Display name updated."</p></Show>
+                    <Show when=move || name_save.status.get() == "saved"><p class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"Display name updated."</p></Show>
                     <p class="text-xs text-muted-foreground">{move || format!("{}/64", display.get().encode_utf16().count())}</p>
                 </div>
                 <div class="flex flex-col gap-1">
@@ -326,7 +327,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                         <button on:click=move |_| email_save.run(Method::Patch, "/api/auth/profile/email", json!({ "email": email.get_untracked() }), 2500) disabled=move || email_save.status.get() == "saving" class=PRIMARY>{save_label(email_save)}</button>
                     </div>
                     {move || (!email_save.error.get().is_empty()).then(|| view! { <p class="text-xs text-destructive">{email_save.error.get()}</p> })}
-                    <Show when=move || email_save.status.get() == "saved"><p class="text-xs text-green-500">"Email updated."</p></Show>
+                    <Show when=move || email_save.status.get() == "saved"><p class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"Email updated."</p></Show>
                 </div>
             </section>
 
@@ -338,7 +339,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     {move || (!new_pw.get().is_empty()).then(|| view! {
                         <ul class="space-y-1 pl-1">
                             {password_rules(&new_pw.get(), &user.get_value()).into_iter().map(|(ok, text)| view! {
-                                <li class=format!("flex items-center gap-1.5 text-xs {}", if ok { "text-green-500" } else { "text-muted-foreground" })>
+                                <li class=format!("flex items-center gap-1.5 text-xs {}", if ok { "text-green-500 [[data-theme=light]_&]:text-green-700" } else { "text-muted-foreground" })>
                                     <span class="text-base leading-none">{if ok { "✓" } else { "○" }}</span>{text}
                                 </li>
                             }).collect_view()}
@@ -348,7 +349,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     <Show when=move || !confirm_pw.get().is_empty() && new_pw.get() != confirm_pw.get()><p class="text-xs text-destructive">"Passwords do not match."</p></Show>
                     {move || (!pw_error.get().is_empty()).then(|| view! { <p class="text-sm text-destructive">{pw_error.get()}</p> })}
                     {move || (!pw_errors.get().is_empty()).then(|| view! { <ul class="space-y-1">{pw_errors.get().into_iter().map(|e| view! { <li class="text-xs text-destructive">{e}</li> }).collect_view()}</ul> })}
-                    <Show when=move || pw_status.get() == "saved"><p class="text-sm text-green-500">"Password changed. All other sessions have been signed out."</p></Show>
+                    <Show when=move || pw_status.get() == "saved"><p class="text-sm text-green-500 [[data-theme=light]_&]:text-green-700">"Password changed. All other sessions have been signed out."</p></Show>
                     <button type="submit" disabled=move || pw_status.get() == "saving" class=PRIMARY>{move || if pw_status.get() == "saving" { "Saving…" } else { "Change Password" }}</button>
                 </form>
             </section>
@@ -375,7 +376,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     <p class="text-xs text-muted-foreground">{move || format!("{}/256", bio.get().encode_utf16().count())}</p>
                 </div>
                 {move || (!demo_save.error.get().is_empty()).then(|| view! { <p class="text-xs text-destructive">{demo_save.error.get()}</p> })}
-                <Show when=move || demo_save.status.get() == "saved"><p class="text-xs text-green-500">"Profile updated."</p></Show>
+                <Show when=move || demo_save.status.get() == "saved"><p class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"Profile updated."</p></Show>
                 <button
                     on:click=move |_| demo_save.run(Method::Patch, "/api/auth/profile/demographics", json!({ "firstName": first.get_untracked(), "lastName": last.get_untracked(), "bio": bio.get_untracked(), "location": location.get_untracked() }), 2500)
                     disabled=move || demo_save.status.get() == "saving"
@@ -438,8 +439,8 @@ fn Sessions(current: String) -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/auth/profile/sessions/revoke-others", json!({})).await {
                 Ok(_) => {
-                    let me = current.get_value();
-                    sessions.update(|l| l.retain(|s| s["id"].as_str() == Some(me.as_str())));
+                    let me = current.try_get_value();
+                    sessions.update(|l| l.retain(|s| s["id"].as_str() == me.as_deref()));
                 }
                 Err(e) if e.status == 0 => error.set("Network error".into()),
                 Err(_) => error.set("Failed to revoke sessions".into()),
@@ -734,8 +735,8 @@ fn ThemeSection() -> impl IntoView {
                                     let share = share.clone();
                                     leptos::task::spawn_local(async move {
                                         if crate::browser::copy_text(&share).await {
-                                            copied.set(Some(id.get_value()));
-                                            crate::browser::after(1800, move || { let _ = copied.try_update(|c| if c.as_deref() == Some(id.get_value().as_str()) { *c = None }); });
+                                            copied.set(id.try_get_value());
+                                            crate::browser::after(1800, move || { let _ = copied.try_update(|c| if *c == id.try_get_value() { *c = None }); });
                                         } else {
                                             flash_error("Could not copy to clipboard");
                                         }
@@ -899,7 +900,7 @@ pub fn condition_editor(conditions: RwSignal<Vec<Value>>) -> impl IntoView {
                         <label class="flex items-center gap-1 cursor-pointer text-xs text-zinc-300">
                             <input type="checkbox" prop:checked=c["negate"].as_bool().unwrap_or(false) on:change=move |ev| set("negate", json!(event_target_checked(&ev))) />"Exclude"
                         </label>
-                        <button on:click=move |_| conditions.update(|l| { l.remove(i); }) class="ml-auto text-zinc-600 hover:text-red-400 text-xs px-1">"✕"</button>
+                        <button on:click=move |_| conditions.update(|l| { l.remove(i); }) class="ml-auto text-zinc-500 hover:text-red-400 text-xs px-1">"✕"</button>
                     </div>
                 }
             }).collect_view()}
@@ -963,7 +964,7 @@ fn ProfileEditor(
                 <p class="text-xs text-muted-foreground mb-2">"Conditions — Required + Exclude = hard-reject. Required = must match. Not required = scoring bonus."</p>
                 {condition_editor(conditions)}
             </div>
-            {move || (!err.get().is_empty()).then(|| view! { <p class="text-xs text-red-400">{err.get()}</p> })}
+            {move || (!err.get().is_empty()).then(|| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{err.get()}</p> })}
             <div class="flex gap-2">
                 <button
                     on:click=move |_| {
@@ -992,11 +993,16 @@ pub fn Quality() -> impl IntoView {
     let editing = RwSignal::new(None::<i64>);
     let saving_default = RwSignal::new(false);
     let msg = RwSignal::new(String::new());
+    let failed = RwSignal::new(None::<String>);
     let load = move || {
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::get::<Value>("/api/automation/profiles").await {
-                default_id.set(d["defaultProfileId"].as_i64());
-                data.set(Some(d));
+            match api::get::<Value>("/api/automation/profiles").await {
+                Ok(d) => {
+                    default_id.set(d["defaultProfileId"].as_i64());
+                    data.set(Some(d));
+                    failed.set(None);
+                }
+                Err(e) => failed.set(Some(load_failed("the quality profiles", &e))),
             }
         });
     };
@@ -1070,10 +1076,14 @@ pub fn Quality() -> impl IntoView {
             return;
         }
         leptos::task::spawn_local(async move {
-            let _ =
+            if let Err(e) =
                 api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None)
-                    .await;
-            if default_id.get_untracked() == Some(id) {
+                    .await
+            {
+                failed.set(Some(action_failed("delete the profile", &e)));
+                return;
+            }
+            if default_id.try_get_untracked().flatten() == Some(id) {
                 set_default(None);
             }
             load();
@@ -1082,7 +1092,10 @@ pub fn Quality() -> impl IntoView {
     view! {
         <Layout title="Quality">
             {move || match data.get() {
-                None => view! { <div class="text-sm text-muted-foreground">"Loading…"</div> }.into_any(),
+                None => match failed.get() {
+                    Some(message) => view! { <LoadError message=message on_retry=Callback::new(move |_| load()) /> }.into_any(),
+                    None => view! { <div class="text-sm text-muted-foreground">"Loading…"</div> }.into_any(),
+                },
                 Some(d) => {
                     let profiles = d["profiles"].as_array().cloned().unwrap_or_default();
                     let (shared, mine): (Vec<Value>, Vec<Value>) = profiles.into_iter().partition(|p| p["user_id"].is_null());
@@ -1090,6 +1103,7 @@ pub fn Quality() -> impl IntoView {
                     let opt = |p: &Value| { let id = p["id"].as_i64().unwrap_or(0); view! { <option value=id.to_string() selected=now == Some(id)>{s(p, "name")}</option> } };
                     view! {
                         <div class="space-y-8 max-w-2xl">
+                            {move || failed.get().map(|message| view! { <crate::ui::ErrorNote message=message /> })}
                             <div>
                                 <h2 class="text-lg font-semibold mb-1">"Quality Profiles"</h2>
                                 <p class="text-sm text-muted-foreground">"Set a default profile that pre-fills the quality selector when you request content. You can also build your own profiles."</p>
@@ -1103,7 +1117,7 @@ pub fn Quality() -> impl IntoView {
                                         {(!shared.is_empty()).then(|| view! { <optgroup label="Shared">{shared.iter().map(opt).collect_view()}</optgroup> })}
                                         {(!mine.is_empty()).then(|| view! { <optgroup label="My Profiles">{mine.iter().map(opt).collect_view()}</optgroup> })}
                                     </select>
-                                    {move || (!msg.get().is_empty()).then(|| view! { <span class="text-xs text-green-400">{msg.get()}</span> })}
+                                    {move || (!msg.get().is_empty()).then(|| view! { <span class=if msg.get().starts_with("Failed") { "text-xs text-destructive" } else { "text-xs text-green-500 [[data-theme=light]_&]:text-green-700" }>{msg.get()}</span> })}
                                 </div>
                             </section>
                             <section class="space-y-3">
@@ -1137,7 +1151,7 @@ pub fn Quality() -> impl IntoView {
                                                 </div>
                                                 <div class="flex items-center gap-2 shrink-0">
                                                     <button on:click=move |_| { editing.set(Some(id)); creating.set(false); } class="rounded px-2 py-1 text-xs hover:bg-muted text-muted-foreground">"Edit"</button>
-                                                    <button on:click=move |_| delete(id, n2.clone()) class="rounded px-2 py-1 text-xs hover:bg-red-500/10 text-red-400">"Delete"</button>
+                                                    <button on:click=move |_| delete(id, n2.clone()) class="rounded px-2 py-1 text-xs hover:bg-red-500/10 text-red-400 [[data-theme=light]_&]:text-red-700">"Delete"</button>
                                                 </div>
                                             </div>
                                         </div>
@@ -1176,8 +1190,8 @@ pub fn Advanced() -> impl IntoView {
         <Layout title="Advanced">
             <div class="space-y-6">
                 <div class="flex items-start gap-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-4">
-                    {crate::icons::alert_triangle("h-5 w-5 text-yellow-500 flex-shrink-0 mt-0.5")}
-                    <p class="text-sm text-yellow-200">"Advanced settings are intended for debugging. Incorrect values may break functionality."</p>
+                    {crate::icons::alert_triangle("h-5 w-5 text-yellow-500 [[data-theme=light]_&]:text-yellow-800 flex-shrink-0 mt-0.5")}
+                    <p class="text-sm text-yellow-200 [[data-theme=light]_&]:text-yellow-800">"Advanced settings are intended for debugging. Incorrect values may break functionality."</p>
                 </div>
                 <section class="rounded-lg border border-border bg-card p-6 space-y-3">
                     <h2 class="text-lg font-semibold">"Download Client"</h2>
@@ -1189,7 +1203,7 @@ pub fn Advanced() -> impl IntoView {
                 </section>
                 <section class="rounded-lg border border-destructive/40 bg-card p-6 space-y-3">
                     <h2 class="text-lg font-semibold text-destructive">"Danger Zone"</h2>
-                    <div class="flex items-center justify-between">
+                    <div class="flex items-center justify-between gap-4">
                         <div>
                             <p class="text-sm font-medium">"Clear All Preferences"</p>
                             <p class="text-xs text-muted-foreground mt-0.5">"Resets all playback, display, and theme settings to defaults."</p>

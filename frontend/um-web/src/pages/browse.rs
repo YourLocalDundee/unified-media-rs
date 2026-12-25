@@ -288,7 +288,7 @@ pub fn Browse() -> impl IntoView {
                                 {[("discover", "✦ Browse"), ("movies", "Movies"), ("shows", "TV Shows")].into_iter().map(|(v, label)| {
                                     let href = f.href(|x| { x.item_type = v.into(); x.genre = None; x.page = 1; });
                                     view! {
-                                        <a href=href class=format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if f.item_type == v { "bg-white text-black" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" })>{label}</a>
+                                        <a href=href class=format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if f.item_type == v { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" })>{label}</a>
                                     }
                                 }).collect_view()}
                             </div>
@@ -303,7 +303,7 @@ pub fn Browse() -> impl IntoView {
                         };
                         let f = f.get();
                         let fg = f.clone();
-                        let chip = |active: bool| format!("rounded-full px-3 py-1 text-xs font-medium transition-colors {}", if active { "bg-white text-black" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" });
+                        let chip = |active: bool| format!("rounded-full px-3 py-1 text-xs font-medium transition-colors {}", if active { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" });
                         view! {
                             <div class="flex flex-col gap-6">
                                 {move || genres.get().filter(|g| !g.is_empty()).map(|list| {
@@ -319,7 +319,7 @@ pub fn Browse() -> impl IntoView {
                                     }
                                 })}
                                 {f.query.clone().filter(|_| !d.items.is_empty()).map(|q| view! {
-                                    <p class="text-sm text-zinc-400">
+                                    <p class="text-sm text-muted-foreground">
                                         {result_count(d.total_results, &q)}
                                         {(f.year.is_some() || f.min_rating.is_some() || f.sort != "popularity").then_some(" (sort/filters applied to this page)")}
                                     </p>
@@ -328,7 +328,7 @@ pub fn Browse() -> impl IntoView {
                                 {(d.total_pages > 1).then(|| view! {
                                     <nav class="flex items-center justify-center gap-3">
                                         {(f.page > 1).then(|| view! { <a href=f.href(|x| x.page -= 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Prev"</a> })}
-                                        <span class="text-sm text-zinc-400">{format!("Page {} of {}", f.page, d.total_pages)}</span>
+                                        <span class="text-sm text-muted-foreground">{format!("Page {} of {}", f.page, d.total_pages)}</span>
                                         {(f.page < d.total_pages).then(|| view! { <a href=f.href(|x| x.page += 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Next"</a> })}
                                     </nav>
                                 })}
@@ -422,7 +422,7 @@ fn RescanButton() -> impl IntoView {
                         class=move || format!("flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed {}", match state.get() {
                             "done" => "border-green-600 bg-green-950 text-green-400",
                             "error" => "border-red-600 bg-red-950 text-red-400",
-                            _ => "border-zinc-700 bg-transparent text-zinc-400 hover:border-zinc-500 hover:text-zinc-200",
+                            _ => "border-zinc-700 bg-transparent text-muted-foreground hover:border-zinc-500 hover:text-foreground",
                         })
                         title="Rescan media library"
                     >
@@ -522,7 +522,7 @@ pub fn Discover() -> impl IntoView {
 
 fn star_rating(rating: Option<f64>) -> impl IntoView {
     rating.filter(|r| *r > 0.0).map(|r| view! {
-        <span class="flex items-center gap-1 text-yellow-400">
+        <span class="flex items-center gap-1 text-yellow-400 [[data-theme=light]_&]:text-yellow-700">
             <svg class="h-4 w-4 fill-current" viewBox="0 0 20 20">
                 <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
             </svg>
@@ -575,7 +575,7 @@ fn discover_page(
             })}
             <div class="mx-auto max-w-screen-xl px-4 sm:px-6 lg:px-8">
                 <div class=format!("{} pb-2", if has_backdrop { "-mt-8" } else { "pt-8" })>
-                    <a href="/browse?type=discover" class="text-sm text-zinc-400 hover:text-white transition">"← Back to Discover"</a>
+                    <a href="/browse?type=discover" class="text-sm text-muted-foreground hover:text-foreground transition">"← Back to Discover"</a>
                 </div>
                 <div class="flex flex-col gap-6 sm:flex-row sm:gap-8 pb-10">
                     {poster.map(|src| view! {
@@ -589,9 +589,9 @@ fn discover_page(
                         <div>
                             <h1 class="text-3xl font-bold tracking-tight leading-tight">
                                 {title.clone()}
-                                {year.map(|y| view! { <span class="ml-2 text-xl font-normal text-zinc-400">{format!("({y})")}</span> })}
+                                {year.map(|y| view! { <span class="ml-2 text-xl font-normal text-muted-foreground">{format!("({y})")}</span> })}
                             </h1>
-                            {detail["tagline"].as_str().filter(|tl| !tl.is_empty()).map(|tl| view! { <p class="mt-1 text-base italic text-zinc-400">{tl.to_owned()}</p> })}
+                            {detail["tagline"].as_str().filter(|tl| !tl.is_empty()).map(|tl| view! { <p class="mt-1 text-base italic text-muted-foreground">{tl.to_owned()}</p> })}
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             {star_rating(detail["voteAverage"].as_f64())}
@@ -601,7 +601,7 @@ fn discover_page(
                             {detail["status"].as_str().filter(|st| !st.is_empty()).map(|st| view! { <span class=pill>{st.to_owned()}</span> })}
                             {detail["genres"].as_array().cloned().unwrap_or_default().into_iter().take(4).map(|g| view! { <span class=pill>{s(&g, "name")}</span> }).collect_view()}
                         </div>
-                        {overview.clone().map(|o| view! { <p class="text-sm text-zinc-300 leading-relaxed max-w-2xl">{o}</p> })}
+                        {overview.clone().map(|o| view! { <p class="text-sm text-foreground/80 leading-relaxed max-w-2xl">{o}</p> })}
                         {{
                             let crew = detail["crew"].as_array().cloned().unwrap_or_default();
                             (!crew.is_empty()).then(|| view! {
@@ -616,7 +616,7 @@ fn discover_page(
                             })
                         }}
                         {detail["networks"].as_array().filter(|l| !l.is_empty()).map(|l| view! {
-                            <p class="text-xs text-zinc-400">{l.iter().map(|x| s(x, "name")).collect::<Vec<_>>().join(" · ")}</p>
+                            <p class="text-xs text-muted-foreground">{l.iter().map(|x| s(x, "name")).collect::<Vec<_>>().join(" · ")}</p>
                         })}
                         <div class="mt-2">
                             {match library_id {

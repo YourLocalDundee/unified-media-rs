@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::api;
 use crate::auth::use_auth;
 use crate::discover::{annotate, DiscoverItem, DiscoverResults, TmdbResult};
-use crate::ui::{enc, Loading};
+use crate::ui::{enc, load_failed, LoadError, Loading};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -18,11 +18,31 @@ struct SearchPage {
     total_pages: i64,
 }
 
+/// One answer, with what was asked: the address may already name the next search.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Found {
+    q: String,
+    page: i64,
+    kind: String,
     items: Vec<DiscoverItem>,
     total_results: i64,
     total_pages: i64,
+}
+
+/// The address of a search, keeping the chosen type.
+fn address(q: &str, kind: &str) -> String {
+    let mut parts = Vec::new();
+    if !q.is_empty() {
+        parts.push(format!("q={}", enc(q)));
+    }
+    if kind != "all" {
+        parts.push(format!("type={kind}"));
+    }
+    if parts.is_empty() {
+        "/search".to_owned()
+    } else {
+        format!("/search?{}", parts.join("&"))
+    }
 }
 
 #[component]
@@ -54,12 +74,17 @@ pub fn Search() -> impl IntoView {
                 "/api/search?q={}&type={kind}&page={page}",
                 enc(&q)
             ))
-            .await
-            .unwrap_or_default();
-            Some(Found {
-                total_results: data.total_results,
-                total_pages: data.total_pages,
-                items: annotate(data.results, auth).await,
+            .await;
+            Some(match data {
+                Ok(data) => Ok(Found {
+                    total_results: data.total_results,
+                    total_pages: data.total_pages,
+                    items: annotate(data.results, auth).await,
+                    q,
+                    page,
+                    kind,
+                }),
+                Err(err) => Err(err),
             })
         },
     );
@@ -67,15 +92,21 @@ pub fn Search() -> impl IntoView {
     // The reference's SearchInput: typing navigates after 300 ms, Enter at once.
     let navigate = use_navigate();
     let value = RwSignal::new(params.get_untracked().0);
-    Effect::new(move |_| value.set(params.get().0));
+    // The box follows the address (the back button, a link), but not a search it sent itself: by
+    // then it may hold more typing, or the space before the next word.
+    let sent = StoredValue::new(params.get_untracked().0);
+    Effect::new(move |_| {
+        let q = params.get().0;
+        if sent.get_value() != q {
+            sent.set_value(q.clone());
+            value.set(q);
+        }
+    });
     let generation = StoredValue::new(0u32);
     let go = move |q: String| {
         let trimmed = q.trim().to_owned();
-        let target = if trimmed.is_empty() {
-            "/search".to_owned()
-        } else {
-            format!("/search?q={}", enc(&trimmed))
-        };
+        let target = address(&trimmed, &params.get_untracked().2);
+        sent.set_value(trimmed);
         navigate(&target, Default::default());
     };
     let go = StoredValue::new(go);
@@ -104,7 +135,8 @@ pub fn Search() -> impl IntoView {
                                     generation.update_value(|g| *g += 1);
                                     let mine = generation.get_value();
                                     crate::browser::after(300, move || {
-                                        if generation.get_value() == mine {
+                                        // `None` once the page has been left.
+                                        if generation.try_get_value() == Some(mine) {
                                             go.with_value(|g| g(next));
                                         }
                                     });
@@ -119,8 +151,8 @@ pub fn Search() -> impl IntoView {
                     <div class="flex gap-1">
                         {[("all", "All"), ("movie", "Movies"), ("tv", "TV Shows")].into_iter().map(|(v, label)| view! {
                             <a
-                                href=move || { let q = params.get().0; if q.is_empty() { format!("/search?type={v}") } else { format!("/search?q={}&type={v}", enc(&q)) } }
-                                class=move || format!("rounded px-3 py-1.5 text-sm font-medium transition {}", if params.get().2 == v { "bg-white text-black" } else { "text-zinc-400 hover:bg-zinc-800 hover:text-white" })
+                                href=move || address(&params.get().0, v)
+                                class=move || format!("rounded px-3 py-1.5 text-sm font-medium transition {}", if params.get().2 == v { "bg-white text-black ring-1 ring-zinc-400" } else { "text-muted-foreground hover:bg-zinc-800 hover:text-white" })
                             >
                                 {label}
                             </a>
@@ -128,7 +160,7 @@ pub fn Search() -> impl IntoView {
                     </div>
                 </div>
                 <Suspense fallback=|| view! { <Loading /> }>
-                    {move || found.get().map(|found| match found {
+                    {move || found.get().map(|answer| match answer {
                         None => view! {
                             <div class="flex h-64 flex-col items-center justify-center gap-4 text-zinc-500">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
@@ -138,18 +170,19 @@ pub fn Search() -> impl IntoView {
                             </div>
                         }
                             .into_any(),
-                        Some(f) => {
-                            let (q, page, kind) = params.get();
+                        Some(Err(err)) => view! { <LoadError message=load_failed("search results", &err) on_retry=Callback::new(move |_| found.refetch()) /> }.into_any(),
+                        Some(Ok(f)) => {
+                            let (q, page, kind) = (f.q, f.page, f.kind);
                             let link = |p: i64| format!("/search?q={}&type={kind}&page={p}", enc(&q));
                             view! {
                                 {(!f.items.is_empty()).then(|| view! {
-                                    <p class="mb-4 text-sm text-zinc-400">{format!("{} result{} for “{}”", f.total_results, if f.total_results == 1 { "" } else { "s" }, q)}</p>
+                                    <p class="mb-4 text-sm text-muted-foreground">{format!("{} result{} for “{}”", f.total_results, if f.total_results == 1 { "" } else { "s" }, q)}</p>
                                 })}
                                 <DiscoverResults items=f.items query=q.clone() />
                                 {(f.total_pages > 1).then(|| view! {
                                     <div class="mt-8 flex items-center justify-center gap-3">
                                         {(page > 1).then(|| view! { <a href=link(page - 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Prev"</a> })}
-                                        <span class="text-sm text-zinc-400">{format!("Page {page} of {}", f.total_pages)}</span>
+                                        <span class="text-sm text-muted-foreground">{format!("Page {page} of {}", f.total_pages)}</span>
                                         {(page < f.total_pages).then(|| view! { <a href=link(page + 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Next"</a> })}
                                     </div>
                                 })}
@@ -160,5 +193,18 @@ pub fn Search() -> impl IntoView {
                 </Suspense>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_keeps_the_chosen_type() {
+        assert_eq!(address("star wars", "tv"), "/search?q=star%20wars&type=tv");
+        assert_eq!(address("star", "all"), "/search?q=star");
+        assert_eq!(address("", "movie"), "/search?type=movie");
+        assert_eq!(address("", "all"), "/search");
     }
 }

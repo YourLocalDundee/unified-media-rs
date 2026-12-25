@@ -14,7 +14,7 @@ use crate::icons;
 use crate::media::MediaCard;
 use crate::models::MediaItem;
 use crate::prefs::use_prefs;
-use crate::ui::{button, runtime, tmdb_image, Loading};
+use crate::ui::{button, load_failed, runtime, tmdb_image, LoadError, Loading};
 
 const SORTS: [(&str, &str); 6] = [
     ("title_asc", "Title A–Z"),
@@ -194,7 +194,7 @@ pub fn Library() -> impl IntoView {
                                 {[("all", "All"), ("movies", "Movies"), ("shows", "TV Shows")]
                                     .into_iter()
                                     .map(|(value, label)| {
-                                        let class = if q.kind == value { "bg-white text-black" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" };
+                                        let class = if q.kind == value { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" };
                                         view! {
                                             <a
                                                 href=format!("/library?type={value}&sort={}&count={}&view={}", q.sort, q.count, q.view)
@@ -212,19 +212,19 @@ pub fn Library() -> impl IntoView {
 
                 <Suspense fallback=grid_skeleton>
                     {move || page.get().map(|result| match result {
-                        Err(err) => view! { <crate::ui::ErrorNote message=err.to_string() /> }.into_any(),
+                        Err(err) => view! { <LoadError message=load_failed("the library", &err) on_retry=Callback::new(move |_| page.refetch()) /> }.into_any(),
                         Ok(data) => {
                             let q = q.get();
                             let total_pages = ((data.total + q.count - 1) / q.count).max(1);
                             view! {
                                 <div class="flex flex-col gap-6">
-                                    <p class="text-sm text-zinc-400">{format!("{} item{}", thousands(data.total), if data.total == 1 { "" } else { "s" })}</p>
+                                    <p class="text-sm text-muted-foreground">{format!("{} item{}", thousands(data.total), if data.total == 1 { "" } else { "s" })}</p>
                                     {if data.items.is_empty() {
-                                        view! { <div class="flex h-40 items-center justify-center text-zinc-500">"Nothing in library yet."</div> }.into_any()
+                                        view! { <div class="flex h-40 items-center justify-center text-zinc-500">{nothing_here(data.total, q.kind != "all" || q.year.is_some())}</div> }.into_any()
                                     } else {
                                         view! { <LibraryItems items=data.items list=q.view == "list" /> }.into_any()
                                     }}
-                                    {(total_pages > 1).then(|| pagination(&q, total_pages))}
+                                    {(total_pages > 1 || q.page > total_pages).then(|| pagination(&q, total_pages))}
                                 </div>
                             }
                                 .into_any()
@@ -233,6 +233,17 @@ pub fn Library() -> impl IntoView {
                 </Suspense>
             </div>
         </div>
+    }
+}
+
+/// Why the grid is empty: a page past the last one, a filter nothing matches, or no library.
+fn nothing_here(total: i64, filtered: bool) -> &'static str {
+    if total > 0 {
+        "There is nothing on this page."
+    } else if filtered {
+        "Nothing in the library matches."
+    } else {
+        "Nothing in library yet."
     }
 }
 
@@ -285,7 +296,7 @@ fn pagination(q: &LibraryQuery, total: i64) -> impl IntoView {
                 .enumerate()
                 .map(|(i, p)| {
                     let gap = i > 0 && p - pages[i - 1] > 1;
-                    let class = if *p == current { "rounded px-3 py-1.5 text-sm bg-white text-black font-semibold" } else { "rounded px-3 py-1.5 text-sm bg-zinc-800 text-white hover:bg-zinc-700" };
+                    let class = if *p == current { "rounded px-3 py-1.5 text-sm bg-white text-black ring-1 ring-zinc-400 font-semibold" } else { "rounded px-3 py-1.5 text-sm bg-zinc-800 text-white hover:bg-zinc-700" };
                     view! {
                         <span class="flex items-center gap-1">
                             {gap.then(|| view! { <span class="px-1 text-zinc-500">"…"</span> })}
@@ -328,8 +339,8 @@ fn LibraryItems(items: Vec<MediaItem>, list: bool) -> impl IntoView {
                                 None => view! { <div class="h-14 w-10 flex-shrink-0 rounded bg-zinc-700"></div> }.into_any(),
                             }}
                             <div class="min-w-0 flex-1">
-                                <p class="truncate text-sm font-medium text-white">{item.title.clone()}</p>
-                                <p class="text-xs text-zinc-400">{format!("{}{}", kind(&item), item.year.map(|y| format!(" · {y}")).unwrap_or_default())}</p>
+                                <p class="truncate text-sm font-medium text-foreground">{item.title.clone()}</p>
+                                <p class="text-xs text-muted-foreground">{format!("{}{}", kind(&item), item.year.map(|y| format!(" · {y}")).unwrap_or_default())}</p>
                             </div>
                         </a>
                     })
@@ -370,10 +381,10 @@ fn LibraryItems(items: Vec<MediaItem>, list: bool) -> impl IntoView {
                                 </Show>
                             </div>
                             <div>
-                                <p class="truncate text-sm font-medium text-white leading-tight">{item.title.clone()}</p>
+                                <p class="truncate text-sm font-medium text-foreground leading-tight">{item.title.clone()}</p>
                                 {year.map(|y| view! {
                                     <Show when=move || prefs.display.get().show_year>
-                                        <p class="text-xs text-zinc-400">{y}</p>
+                                        <p class="text-xs text-muted-foreground">{y}</p>
                                     </Show>
                                 })}
                             </div>
@@ -420,7 +431,7 @@ pub fn ItemDetail(browse: bool) -> impl IntoView {
         <Suspense fallback=|| view! { <Loading /> }>
             {move || page.get().map(|result| match result {
                 Err(err) if err.status == 404 => view! { <crate::pages::NotFound /> }.into_any(),
-                Err(err) => view! { <div class="p-6"><crate::ui::ErrorNote message=err.to_string() /></div> }.into_any(),
+                Err(err) => view! { <LoadError message=load_failed("this title", &err) on_retry=Callback::new(move |_| page.refetch()) /> }.into_any(),
                 Ok(data) => detail(data, auth, similar, browse).into_any(),
             })}
         </Suspense>
@@ -460,7 +471,7 @@ fn detail(
                 </div>
             })}
             <div class="container mx-auto px-6 pt-20 pb-12">
-                <div class="flex gap-8">
+                <div class="flex flex-col gap-6 sm:flex-row sm:gap-8">
                     <div class="flex-shrink-0 w-48 h-72 rounded-lg overflow-hidden bg-zinc-900">
                         {match poster {
                             Some(src) => view! { <img src=src alt=item.title.clone() class="h-full w-full object-cover" /> }.into_any(),
@@ -468,19 +479,19 @@ fn detail(
                         }}
                     </div>
                     <div class="flex-1 min-w-0">
-                        <h1 class="text-3xl font-bold text-white mb-2">{item.title.clone()}</h1>
-                        <div class="flex items-center gap-2 text-zinc-400 text-sm mb-4 flex-wrap">
+                        <h1 class="text-3xl font-bold text-foreground mb-2">{item.title.clone()}</h1>
+                        <div class="flex items-center gap-2 text-muted-foreground text-sm mb-4 flex-wrap">
                             {item.year.map(|y| view! { <span>{y}</span> })}
                             {run.map(|r| view! {
                                 {item.year.is_some().then(|| view! { <span class="text-zinc-600">"·"</span> })}
                                 <span>{r}</span>
                             })}
                         </div>
-                        {item.overview.clone().filter(|o| !o.is_empty()).map(|o| view! { <p class="text-zinc-300 leading-relaxed mb-6 max-w-2xl">{o}</p> })}
+                        {item.overview.clone().filter(|o| !o.is_empty()).map(|o| view! { <p class="text-foreground/80 leading-relaxed mb-6 max-w-2xl">{o}</p> })}
                         <div class="flex items-center gap-3 flex-wrap">
                             {watch_now.map(|href| view! { <a href=href class=button("default", "md")>"▶ Watch Now"</a> })}
                             {(data.position_ticks > 0).then(|| view! {
-                                <span class="text-zinc-400 text-sm">{format!("Continue from {}", runtime(data.position_ticks))}</span>
+                                <span class="text-muted-foreground text-sm">{format!("Continue from {}", runtime(data.position_ticks))}</span>
                             })}
                             {request_slot}
                         </div>
@@ -488,7 +499,7 @@ fn detail(
                 </div>
                 {(is_series && !data.episodes.is_empty()).then(|| view! {
                     <section class="mt-12">
-                        <h2 class="text-xl font-semibold text-white mb-4">"Episodes"</h2>
+                        <h2 class="text-xl font-semibold text-foreground mb-4">"Episodes"</h2>
                         <SeasonEpisodeList episodes=data.episodes />
                     </section>
                 })}
@@ -496,7 +507,7 @@ fn detail(
                     <Suspense fallback=|| ()>
                         {move || similar.get().and_then(|r| r.ok()).filter(|s| !s.is_empty()).map(|list| view! {
                             <section class="mt-12">
-                                <h2 class="text-xl font-semibold text-white mb-4">"More Like This"</h2>
+                                <h2 class="text-xl font-semibold text-foreground mb-4">"More Like This"</h2>
                                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
                                     {list.into_iter().map(|s| {
                                         let href = if browse || s.kind == "series" { format!("/library/{}", s.id) } else { format!("/play/{}", s.id) };
@@ -547,9 +558,9 @@ fn SeasonEpisodeList(episodes: Vec<MediaItem>) -> impl IntoView {
                         type="button"
                         on:click=move |_| open.update(|o| if let Some(i) = o.iter().position(|n| *n == number) { o.remove(i); } else { o.push(number); })
                         aria-expanded=move || is_open().to_string()
-                        class="flex w-full items-center justify-between rounded-lg px-1 py-2 text-left hover:bg-zinc-900/50 transition-colors"
+                        class="flex w-full items-center justify-between rounded-lg px-1 py-2 text-left hover:bg-muted/50 transition-colors"
                     >
-                        <h3 class="text-lg font-medium text-zinc-300">
+                        <h3 class="text-lg font-medium text-foreground">
                             {if number == 0 { "Specials".to_owned() } else { format!("Season {number}") }}
                             <span class="ml-2 text-sm text-zinc-500">{format!("({count})")}</span>
                         </h3>
@@ -663,5 +674,17 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
                 </Portal>
             </Show>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_grid_says_why() {
+        assert_eq!(nothing_here(0, false), "Nothing in library yet.");
+        assert_eq!(nothing_here(0, true), "Nothing in the library matches.");
+        assert_eq!(nothing_here(40, false), "There is nothing on this page.");
     }
 }

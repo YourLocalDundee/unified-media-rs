@@ -67,10 +67,14 @@ fn ContinueWatching() -> impl IntoView {
             <Suspense fallback=|| skeleton("Continue Watching")>
                 {move || items.get().map(|result| {
                     let body = match result {
-                        // Signed out: the reference showed the empty state, having no viewer to look up.
+                        // Signed out: nothing in progress, having no viewer to look up.
                         Err(err) if err.status == 401 => Ok(Vec::new()),
                         other => other,
                     };
+                    // Nothing in progress takes no room, as an empty Recently Added does not.
+                    if matches!(&body, Ok(list) if list.is_empty()) {
+                        return ().into_any();
+                    }
                     view! {
                         <section>
                             <SectionHeading title="Continue Watching" view_all="/history" />
@@ -79,20 +83,17 @@ fn ContinueWatching() -> impl IntoView {
                                 Ok(list) => {
                                     let limit = match prefs.display.get().carousel_limit { 0 => list.len(), n => n };
                                     let visible: Vec<_> = list.into_iter().take(limit).collect();
-                                    if visible.is_empty() {
-                                        unavailable("Nothing in progress — start watching something to resume here.").into_any()
-                                    } else {
-                                        view! {
-                                            <div class="flex gap-4 overflow-x-auto pb-2">
-                                                {visible.into_iter().map(continue_card).collect_view()}
-                                            </div>
-                                        }
-                                            .into_any()
+                                    view! {
+                                        <div class="flex gap-4 overflow-x-auto pb-2">
+                                            {visible.into_iter().map(continue_card).collect_view()}
+                                        </div>
                                     }
+                                        .into_any()
                                 }
                             }}
                         </section>
                     }
+                        .into_any()
                 })}
             </Suspense>
         </Show>
@@ -139,7 +140,7 @@ fn continue_card(item: MediaItem) -> impl IntoView {
                 show_type_badge=p.show_type_badge
                 show_year=p.show_year
             />
-            {subtitle.map(|s| view! { <p class="text-xs text-zinc-500 mt-1 truncate max-w-[120px] sm:max-w-[160px]">{s}</p> })}
+            {subtitle.map(|s| view! { <p class="text-xs text-zinc-500 mt-1 truncate max-w-[213px] sm:max-w-[284px]">{s}</p> })}
         </div>
     }
 }

@@ -6,10 +6,10 @@ use leptos::prelude::*;
 /// `Badge` variants, as class strings.
 pub fn badge(variant: &str) -> String {
     let colours = match variant {
-        "success" => "bg-green-500/20 text-green-400 border-green-500/30",
-        "warning" => "bg-yellow-500/20 text-yellow-400 border-yellow-500/30",
-        "error" => "bg-red-500/20 text-red-400 border-red-500/30",
-        "info" => "bg-blue-500/20 text-blue-400 border-blue-500/30",
+        "success" => "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 border-green-500/30",
+        "warning" => "bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 border-yellow-500/30",
+        "error" => "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 border-red-500/30",
+        "info" => "bg-blue-500/20 text-blue-400 [[data-theme=light]_&]:text-blue-700 border-blue-500/30",
         "outline" => "border-border text-foreground",
         _ => "bg-primary/20 text-primary border-primary/30",
     };
@@ -84,7 +84,7 @@ pub fn Loading() -> impl IntoView {
 #[component]
 pub fn ErrorNote(#[prop(into)] message: String) -> impl IntoView {
     view! {
-        <p class="rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-400">{message}</p>
+        <p class="rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{message}</p>
     }
 }
 
@@ -98,6 +98,15 @@ pub fn load_failed(what: &str, err: &crate::api::ApiError) -> String {
     }
 }
 
+/// "Could not approve the request: not found": the same for something that was asked for.
+pub fn action_failed(what: &str, err: &crate::api::ApiError) -> String {
+    if err.status == 0 || err.message.is_empty() {
+        format!("Could not {what}.")
+    } else {
+        format!("Could not {what}: {}", err.message)
+    }
+}
+
 /// A list or page that failed to load, with a way to ask again.
 #[component]
 pub fn LoadError(#[prop(into)] message: String, on_retry: Callback<()>) -> impl IntoView {
@@ -106,6 +115,87 @@ pub fn LoadError(#[prop(into)] message: String, on_retry: Callback<()>) -> impl 
             <ErrorNote message=message />
             <button on:click=move |_| on_retry.run(()) class=button("secondary", "sm")>"Try again"</button>
         </div>
+    }
+}
+
+/// Data a page asks for in the browser only: nothing in the server's page, then the answer.
+///
+/// Not Leptos's own `LocalResource`. Read inside a gate (`SignedIn`, `AdminOnly`), that one tells
+/// the browser the gate's placeholder is still on the page; when the viewer was known before the
+/// first render there is no placeholder, and the whole page died on start-up.
+pub struct Fetched<T: Send + Sync + 'static> {
+    answer: RwSignal<Option<Result<T, crate::api::ApiError>>>,
+    asked: RwSignal<u32>,
+}
+
+impl<T: Send + Sync + 'static> Clone for Fetched<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Send + Sync + 'static> Copy for Fetched<T> {}
+
+impl<T: Clone + Send + Sync + 'static> Fetched<T> {
+    /// The latest answer, once there is one.
+    pub fn get(&self) -> Option<Result<T, crate::api::ApiError>> {
+        self.answer.get()
+    }
+
+    pub fn refetch(&self) {
+        self.asked.update(|n| *n += 1);
+    }
+}
+
+/// Load `path` in the browser, and again whenever a signal it reads changes.
+pub fn fetch_in_browser<T>(path: impl Fn() -> String + 'static) -> Fetched<T>
+where
+    T: serde::de::DeserializeOwned + Send + Sync + 'static,
+{
+    let answer = RwSignal::new(None);
+    let asked = RwSignal::new(0u32);
+    let newest = StoredValue::new(0u32);
+    Effect::new(move |_| {
+        asked.track();
+        let path = path();
+        newest.update_value(|n| *n += 1);
+        let mine = newest.get_value();
+        leptos::task::spawn_local(async move {
+            let got = crate::api::get::<T>(path).await;
+            // The page was left, or something newer was asked for meanwhile.
+            if newest.try_get_value() == Some(mine) {
+                answer.set(Some(got));
+            }
+        });
+    });
+    Fetched { answer, asked }
+}
+
+/// The page numbers a pager shows: the first, the last, and two either side of the current one.
+fn page_window(current: i64, total: i64) -> Vec<i64> {
+    (1..=total)
+        .filter(|p| *p == 1 || *p == total || (*p >= current - 2 && *p <= current + 2))
+        .collect()
+}
+
+/// Numbered page buttons; nothing for a single page.
+#[component]
+pub fn Pager(pages: i64, page: RwSignal<i64>) -> impl IntoView {
+    move || {
+        let current = page.get();
+        let shown = page_window(current, pages);
+        (pages > 1).then(|| view! {
+            <nav class="flex flex-wrap justify-center gap-1" aria-label="Pagination">
+                {shown.iter().enumerate().map(|(i, p)| {
+                    let p = *p;
+                    let gap = i > 0 && p - shown[i - 1] > 1;
+                    view! {
+                        {gap.then(|| view! { <span class="px-1 py-1 text-sm text-muted-foreground">"…"</span> })}
+                        <button on:click=move |_| page.set(p) class=if p == current { "rounded px-3 py-1 text-sm bg-primary text-primary-foreground" } else { "rounded px-3 py-1 text-sm bg-muted text-foreground hover:bg-muted/80" }>{p}</button>
+                    }
+                }).collect_view()}
+            </nav>
+        })
     }
 }
 
@@ -363,5 +453,32 @@ mod tests {
         assert_eq!(date(1_795_824_000_000), "Nov 28, 2026");
         assert_eq!(ago(0, 7_200_000), "2 hours ago");
         assert_eq!(enc("a b&c"), "a%20b%26c");
+    }
+
+    #[test]
+    fn a_pager_reaches_every_page() {
+        assert_eq!(page_window(1, 3), [1, 2, 3]);
+        assert_eq!(page_window(1, 40), [1, 2, 3, 40]);
+        assert_eq!(page_window(20, 40), [1, 18, 19, 20, 21, 22, 40]);
+        // From any page the next one is always on offer.
+        for p in 1..40 {
+            assert!(page_window(p, 40).contains(&(p + 1)));
+        }
+    }
+
+    #[test]
+    fn a_failed_action_says_why_when_the_server_did() {
+        let err = |status, message: &str| crate::api::ApiError {
+            status,
+            message: message.to_owned(),
+        };
+        assert_eq!(
+            action_failed("delete it", &err(500, "database is locked")),
+            "Could not delete it: database is locked"
+        );
+        assert_eq!(
+            action_failed("delete it", &err(0, "NetworkError")),
+            "Could not delete it."
+        );
     }
 }

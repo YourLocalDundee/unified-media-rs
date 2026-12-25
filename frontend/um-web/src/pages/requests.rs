@@ -12,7 +12,7 @@ use crate::auth::{use_auth, AuthUser};
 use crate::grab::{n, s, torrent_search, GrabConfirm, GrabTarget};
 use crate::models::Request;
 use crate::pages::SignedIn;
-use crate::ui::{date, Loading};
+use crate::ui::{action_failed, date, load_failed, LoadError, Loading};
 
 // A finished request is not listed: it removes itself once its download is in the library, quick
 // ones included (their 48-hour window still runs from the row, which stays in the database).
@@ -27,10 +27,22 @@ const QUICK_TV: usize = 2;
 
 fn status_badge(status: &str) -> (&'static str, &'static str) {
     match status {
-        "pending" => ("Pending", "bg-yellow-600/30 text-yellow-300"),
-        "approved" => ("Approved", "bg-blue-600/30 text-blue-300"),
-        "declined" => ("Declined", "bg-red-600/30 text-red-300"),
-        "available" => ("Available", "bg-green-600/30 text-green-300"),
+        "pending" => (
+            "Pending",
+            "bg-yellow-600/30 text-yellow-300 [[data-theme=light]_&]:text-yellow-800",
+        ),
+        "approved" => (
+            "Approved",
+            "bg-blue-600/30 text-blue-300 [[data-theme=light]_&]:text-blue-700",
+        ),
+        "declined" => (
+            "Declined",
+            "bg-red-600/30 text-red-300 [[data-theme=light]_&]:text-red-700",
+        ),
+        "available" => (
+            "Available",
+            "bg-green-600/30 text-green-300 [[data-theme=light]_&]:text-green-700",
+        ),
         "expired" => ("Expired", "bg-zinc-600/30 text-zinc-400"),
         _ => ("Unknown", "bg-zinc-600/30 text-zinc-400"),
     }
@@ -164,7 +176,7 @@ fn RequestsPage(all: Resource<Result<Vec<Request>, api::ApiError>>) -> impl Into
                 <div class="mb-8"><h1 class="text-3xl font-bold tracking-tight">"Requests"</h1></div>
                 <Suspense fallback=|| view! { <Loading /> }>
                     {move || all.get().map(|result| match result {
-                        Err(err) => view! { <crate::ui::ErrorNote message=err.to_string() /> }.into_any(),
+                        Err(err) => view! { <LoadError message=load_failed("requests", &err) on_retry=Callback::new(move |_| all.refetch()) /> }.into_any(),
                         Ok(rows) => {
                             let user = auth.current().unwrap_or(AuthUser { user_id: String::new(), username: String::new(), display_name: None, role: String::new(), requires_password_change: false });
                             view! { <RequestsBody rows=rows filter=filter user=user /> }.into_any()
@@ -185,6 +197,9 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
     let busy = RwSignal::new(Vec::<i64>::new());
     let expanded = RwSignal::new(None::<i64>);
     let grab_target = RwSignal::new(None::<GrabTarget>);
+    // What an action had to say, kept above the list: the row it came from is redrawn, or gone,
+    // once the action has worked.
+    let note = RwSignal::new(None::<String>);
     Effect::new(move |_| {
         if is_admin
             && crate::browser::load("unified-requests-admin-mode").as_deref() == Some("true")
@@ -222,22 +237,27 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
 
     let approve = move |id: i64| {
         set_busy(id, true);
+        note.set(None);
         leptos::task::spawn_local(async move {
-            if let Ok(answer) = api::write::<Value>(
+            match api::write::<Value>(
                 api::Method::Post,
                 format!("/api/requests/{id}/approve"),
                 None,
             )
             .await
             {
-                set_status(id, "approved");
-                if let Some(item_id) = answer["itemId"].as_i64() {
-                    if let Some(req) =
-                        all_rows.with_untracked(|r| r.iter().find(|r| r.id == id).cloned())
-                    {
-                        grab_target.set(Some(target_of(&req, Some(item_id))));
+                Ok(answer) => {
+                    set_status(id, "approved");
+                    if let Some(item_id) = answer["itemId"].as_i64() {
+                        if let Some(req) = all_rows
+                            .try_with_untracked(|r| r.iter().find(|r| r.id == id).cloned())
+                            .flatten()
+                        {
+                            grab_target.set(Some(target_of(&req, Some(item_id))));
+                        }
                     }
                 }
+                Err(e) => note.set(Some(action_failed("approve the request", &e))),
             }
             set_busy(id, false);
         });
@@ -247,16 +267,17 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
             return;
         }
         set_busy(id, true);
+        note.set(None);
         leptos::task::spawn_local(async move {
-            if api::write::<Value>(
+            match api::write::<Value>(
                 api::Method::Post,
                 format!("/api/requests/{id}/decline"),
                 None,
             )
             .await
-            .is_ok()
             {
-                set_status(id, "declined");
+                Ok(_) => set_status(id, "declined"),
+                Err(e) => note.set(Some(action_failed("decline the request", &e))),
             }
             set_busy(id, false);
         });
@@ -267,25 +288,39 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
                 return;
             }
             set_busy(id, true);
+            note.set(None);
             leptos::task::spawn_local(async move {
-                if api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None)
+                match api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None)
                     .await
-                    .is_ok()
                 {
-                    all_rows.update(|r| r.retain(|x| x.id != id));
-                    if expanded.get_untracked() == Some(id) {
-                        expanded.set(None);
+                    Ok(_) => {
+                        all_rows.update(|r| r.retain(|x| x.id != id));
+                        expanded.update(|e| *e = e.filter(|e| *e != id));
                     }
+                    Err(e) => note.set(Some(action_failed("delete the request", &e))),
                 }
                 set_busy(id, false);
             });
         } else {
-            // Optimistic, as the reference: the row goes now and the delete is fire-and-forget.
-            all_rows.update(|r| r.retain(|x| x.id != id));
+            // Optimistic, as the reference: the row goes now, and comes back if the delete fails.
+            let Some(at) = all_rows.with_untracked(|r| r.iter().position(|x| x.id == id)) else {
+                return;
+            };
+            let Some(row) = all_rows.try_update(|r| r.remove(at)) else {
+                return;
+            };
+            note.set(None);
             leptos::task::spawn_local(async move {
-                let _ =
-                    api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None)
-                        .await;
+                match api::write::<Value>(api::Method::Delete, format!("/api/requests/{id}"), None)
+                    .await
+                {
+                    // Already gone is what was asked for.
+                    Err(e) if e.status != 404 => {
+                        all_rows.update(|r| r.insert(at.min(r.len()), row));
+                        note.set(Some(action_failed("delete the request", &e)));
+                    }
+                    _ => {}
+                }
             });
         }
     };
@@ -323,18 +358,24 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
             {FILTERS.iter().map(|(value, label)| view! {
                 <a
                     href=format!("/requests?filter={value}")
-                    class=move || if filter.get() == *value { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-white text-black" } else { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" }
+                    class=move || if filter.get() == *value { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-white text-black ring-1 ring-zinc-400" } else { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" }
                 >
                     {*label}
                 </a>
             }).collect_view()}
         </div>
         {move || grab_target.get().map(|t| view! { <GrabConfirm target=t on_close=Callback::new(move |_| grab_target.set(None)) /> })}
+        {move || note.get().map(|message| view! {
+            <div class="mb-4 flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm text-foreground" role="status">
+                <span>{message}</span>
+                <button on:click=move |_| note.set(None) aria-label="Dismiss" class="shrink-0 text-muted-foreground hover:text-foreground">"✕"</button>
+            </div>
+        })}
         <div class="mb-4 flex items-start gap-4 flex-wrap">
             <Show when=show_meter.clone()>
-                <div class="flex gap-3 flex-1 min-w-0">
-                    {slot_meter("Quick Movies", slots.clone()("movie"), QUICK_MOVIES)}
-                    {slot_meter("Quick TV Shows", slots.clone()("tv"), QUICK_TV)}
+                <div class="flex w-full min-w-0 gap-3 sm:w-auto sm:flex-1">
+                    {let used = slots.clone(); move || slot_meter("Quick Movies", used("movie"), QUICK_MOVIES)}
+                    {let used = slots.clone(); move || slot_meter("Quick TV Shows", used("tv"), QUICK_TV)}
                 </div>
             </Show>
             {is_admin.then(|| view! {
@@ -345,7 +386,7 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
                         crate::browser::save("unified-requests-admin-mode", if next { "true" } else { "false" });
                         if !next { expanded.set(None); }
                     }
-                    class=move || if admin_mode.get() { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-purple-600/30 text-purple-300 hover:bg-purple-600/40 border border-purple-700/50" } else { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-300 border border-zinc-700" }
+                    class=move || if admin_mode.get() { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-purple-600/30 text-purple-300 [[data-theme=light]_&]:text-purple-700 hover:bg-purple-600/40 border border-purple-700/50" } else { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-300 border border-zinc-700" }
                 >
                     <span class=move || format!("relative inline-flex h-4 w-7 items-center rounded-full transition-colors {}", if admin_mode.get() { "bg-purple-500" } else { "bg-zinc-600" })>
                         <span class=move || format!("absolute inline-block h-3 w-3 rounded-full bg-white shadow transition-transform {}", if admin_mode.get() { "translate-x-3.5" } else { "translate-x-0.5" })></span>
@@ -397,6 +438,8 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
                                         on_decline=Callback::new(move |_| decline(id))
                                         on_delete=Callback::new(move |_| delete(id))
                                         on_status=Callback::new(move |status: String| set_status(id, &status))
+                                        on_grab=Callback::new(move |target: GrabTarget| grab_target.set(Some(target)))
+                                        on_note=Callback::new(move |message: String| note.set(Some(message)))
                                     />
                                 }
                             }).collect_view()}
@@ -446,6 +489,8 @@ fn RequestRow(
     on_decline: Callback<()>,
     on_delete: Callback<()>,
     on_status: Callback<String>,
+    on_grab: Callback<GrabTarget>,
+    on_note: Callback<String>,
 ) -> impl IntoView {
     let preferred: Option<Value> = req
         .preferred_release
@@ -477,7 +522,7 @@ fn RequestRow(
     let shows_results = status == "approved" || status == "available";
     view! {
         <tr
-            class=move || format!("border-b border-zinc-800 transition-colors {} {}", if can_expand() { "cursor-pointer hover:bg-zinc-900/50" } else { "hover:bg-zinc-900/50" }, if expanded.get() { "bg-zinc-900/30" } else { "" })
+            class=move || format!("border-b border-zinc-800 transition-colors {} {}", if can_expand() { "cursor-pointer hover:bg-muted/50" } else { "hover:bg-muted/50" }, if expanded.get() { "bg-muted/30" } else { "" })
             on:click=move |_| if can_expand2() { on_toggle.run(()) }
         >
             <td class="py-3 pl-4 pr-3 w-14">
@@ -487,7 +532,7 @@ fn RequestRow(
                 }}
             </td>
             <td class="py-3 px-3">
-                <p class="font-medium text-white leading-tight">{req.title.clone()}</p>
+                <p class="font-medium text-foreground leading-tight">{req.title.clone()}</p>
                 {req.year.map(|y| view! { <p class="text-xs text-zinc-500 mt-0.5">{y}</p> })}
                 {scope_text.map(|s| view! { <span class="text-[10px] text-zinc-500 font-mono">{s}</span> })}
                 <Show when=move || admin_mode.get()>
@@ -503,25 +548,25 @@ fn RequestRow(
                             (false, true) => "▼ view pick",
                             (false, false) => "▼ show results",
                         };
-                        view! { <p class="text-xs text-zinc-600 mt-0.5">{text}</p> }
+                        view! { <p class="text-xs text-muted-foreground mt-0.5">{text}</p> }
                     })
                 }
                 {move || (!admin_mode.get() && is_approved).then(|| view! { <DownloadProgress request_id=req_store.with_value(|r| r.id) /> })}
             </td>
             <td class="py-3 px-3 hidden sm:table-cell">
-                <span class="text-sm text-zinc-400">{if req.media_type == "movie" { "Movie" } else { "TV Show" }}</span>
+                <span class="text-sm text-muted-foreground">{if req.media_type == "movie" { "Movie" } else { "TV Show" }}</span>
             </td>
             <td class="py-3 px-3">
                 <span class=format!("inline-flex rounded px-2 py-0.5 text-xs font-semibold {badge_class}")>{label}</span>
             </td>
             <td class="py-3 px-3 hidden sm:table-cell">
                 <div class="flex flex-col gap-0.5">
-                    <span class=format!("inline-flex rounded px-2 py-0.5 text-xs font-semibold {}", if quick { "bg-amber-900/40 text-amber-300" } else { "bg-blue-900/30 text-blue-400" })>
+                    <span class=format!("inline-flex rounded px-2 py-0.5 text-xs font-semibold {}", if quick { "bg-amber-900/40 text-amber-300 [[data-theme=light]_&]:text-amber-800" } else { "bg-blue-900/30 text-blue-400 [[data-theme=light]_&]:text-blue-700" })>
                         {if quick { "Quick (48h)" } else { "Long-term" }}
                     </span>
                     <Show when=move || admin_mode.get()>
                         <span class="text-[10px] text-zinc-500">{if interactive { "Interactive pick" } else { "Auto-pick" }}</span>
-                        {language.clone().map(|l| view! { <span class="text-[10px] text-zinc-600 uppercase">{l}</span> })}
+                        {language.clone().map(|l| view! { <span class="text-[10px] text-muted-foreground uppercase">{l}</span> })}
                     </Show>
                 </div>
             </td>
@@ -537,7 +582,7 @@ fn RequestRow(
                         </button>
                     </Show>
                     {(is_owner || is_admin).then(|| view! {
-                        <button on:click=move |_| on_delete.run(()) disabled=move || busy.get() title=delete_title class="rounded bg-red-600/20 px-2.5 py-1 text-xs font-medium text-red-400 hover:bg-red-600/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                        <button on:click=move |_| on_delete.run(()) disabled=move || busy.get() title=delete_title class="rounded bg-red-600/20 px-2.5 py-1 text-xs font-medium text-red-400 [[data-theme=light]_&]:text-red-700 hover:bg-red-600/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                             {move || if busy.get() { "…" } else { "Delete" }}
                         </button>
                     })}
@@ -545,7 +590,7 @@ fn RequestRow(
             </td>
         </tr>
         {move || (expanded.get() && admin_mode.get() && is_pending).then(|| preferred.get_value().map(|release| view! {
-            <PreferredPanel release=release req=req_store.get_value() scope_label=scope_store.get_value() on_status=on_status />
+            <PreferredPanel release=release req=req_store.get_value() scope_label=scope_store.get_value() on_status=on_status on_grab=on_grab on_note=on_note />
         }))}
         {move || (expanded.get() && admin_mode.get() && shows_results).then(|| view! {
             <GrabResults req=req_store.get_value() />
@@ -567,7 +612,11 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
     fn poll(id: i64, interval: u32, data: RwSignal<Option<Value>>, complete: fn(&Value) -> bool) {
         leptos::task::spawn_local(async move {
             let mut done = false;
-            if let Ok(d) = api::get::<Value>(format!("/api/requests/{id}/progress")).await {
+            let answer = api::get::<Value>(format!("/api/requests/{id}/progress")).await;
+            if data.try_get_untracked().is_none() {
+                return;
+            }
+            if let Ok(d) = answer {
                 done = complete(&d);
                 // The row may be gone (deleted) by the time an answer lands.
                 if data.try_set(Some(d)).is_some() {
@@ -589,11 +638,11 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
         match data.get() {
         None => view! { <p class="text-xs text-zinc-500 mt-1 animate-pulse">"Loading…"</p> }.into_any(),
         Some(d) if d["grabbed"].as_bool() != Some(true) => view! { <p class="text-xs text-zinc-500 mt-1">"Searching…"</p> }.into_any(),
-        Some(d) if d["progress"].is_null() && d["state"].is_null() => view! { <p class="text-xs text-zinc-400 mt-1">"Grabbed — awaiting queue"</p> }.into_any(),
+        Some(d) if d["progress"].is_null() && d["state"].is_null() => view! { <p class="text-xs text-muted-foreground mt-1">"Grabbed — awaiting queue"</p> }.into_any(),
         Some(d) if complete(&d) => view! {
             <div class="mt-1.5 flex items-center gap-1.5">
                 <div class="h-1 flex-1 rounded-full bg-zinc-700"><div class="h-full w-full rounded-full bg-green-500"></div></div>
-                <span class="text-xs font-medium text-green-400 whitespace-nowrap">"Complete"</span>
+                <span class="text-xs font-medium text-green-400 [[data-theme=light]_&]:text-green-700 whitespace-nowrap">"Complete"</span>
             </div>
         }
             .into_any(),
@@ -609,11 +658,11 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
                         <div class="h-1 flex-1 rounded-full bg-zinc-700">
                             <div class=format!("h-full rounded-full transition-all duration-500 {}", if stalled { "bg-yellow-500" } else { "bg-blue-500" }) style=format!("width: {pct}%")></div>
                         </div>
-                        <span class="text-xs text-zinc-400 tabular-nums w-8 text-right">{format!("{pct}%")}</span>
+                        <span class="text-xs text-muted-foreground tabular-nums w-8 text-right">{format!("{pct}%")}</span>
                     </div>
                     <div class="flex items-center gap-2 text-xs text-zinc-500">
-                        <span class=if stalled { "text-yellow-500" } else { "text-zinc-400" }>{if state.is_empty() { "Unknown".to_owned() } else { friendly_state(&state) }}</span>
-                        {speed.map(|s| view! { <span class="text-blue-400">{format!("{:.1} MB/s", s / 1_048_576.0)}</span> })}
+                        <span class=if stalled { "text-yellow-500 [[data-theme=light]_&]:text-yellow-800" } else { "text-muted-foreground" }>{if state.is_empty() { "Unknown".to_owned() } else { friendly_state(&state) }}</span>
+                        {speed.map(|s| view! { <span class="text-blue-400 [[data-theme=light]_&]:text-blue-700">{format!("{:.1} MB/s", s / 1_048_576.0)}</span> })}
                         {eta.map(|e| {
                             let (m, sec) = (e / 60, e % 60);
                             view! { <span class="text-zinc-500">{if m == 0 { format!("ETA {sec}s") } else { format!("ETA {m}m {sec}s") }}</span> }
@@ -663,15 +712,16 @@ fn GrabResults(req: Request) -> impl IntoView {
     let override_busy = RwSignal::new(None::<String>);
     let message = RwSignal::new(None::<String>);
     let grab_target = RwSignal::new(None::<GrabTarget>);
+    let failed = RwSignal::new(None::<String>);
     let load = move || {
         loading.set(true);
-        message.set(None);
+        failed.set(None);
         leptos::task::spawn_local(async move {
-            if let Ok(answer) = api::get::<Value>(format!("/api/requests/{id}/grab-results")).await
-            {
-                data.set(Some(
+            match api::get::<Value>(format!("/api/requests/{id}/grab-results")).await {
+                Ok(answer) => data.set(Some(
                     Some(answer["results"].clone()).filter(|r| !r.is_null()),
-                ));
+                )),
+                Err(e) => failed.set(Some(load_failed("the grab results", &e))),
             }
             loading.set(false);
         });
@@ -708,7 +758,10 @@ fn GrabResults(req: Request) -> impl IntoView {
             override_busy.set(None);
         });
     };
-    move || {
+    let table = move || {
+        if let Some(message) = failed.get() {
+            return view! { <tr><td colspan="9" class="bg-card border-b border-border px-4"><LoadError message=message on_retry=Callback::new(move |_| load()) /></td></tr> }.into_any();
+        }
         if loading.get() && data.get().is_none() {
             return view! { <tr><td colspan="9" class="px-6 py-4 text-sm text-muted-foreground bg-card">"Loading grab results..."</td></tr> }.into_any();
         }
@@ -716,13 +769,12 @@ fn GrabResults(req: Request) -> impl IntoView {
         view! {
             <tr>
                 <td colspan="9" class="bg-card border-b border-border px-4 pb-4 pt-3">
-                    {move || grab_target.get().map(|t| view! { <GrabConfirm target=t on_close=Callback::new(move |_| grab_target.set(None)) on_grabbed=Callback::new(move |_| load()) /> })}
                     <div class="flex items-center justify-between mb-3">
-                        <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                             "Grab Results"
                             {results.as_ref().map(|r| {
                                 let found = n(r, "total_found") as i64;
-                                view! { <span class="ml-2 font-normal text-zinc-600">{format!("— last searched {}, {found} candidate{}", date(n(r, "searched_at") as i64), if found == 1 { "" } else { "s" })}</span> }
+                                view! { <span class="ml-2 font-normal text-muted-foreground">{format!("— last searched {}, {found} candidate{}", date(n(r, "searched_at") as i64), if found == 1 { "" } else { "s" })}</span> }
                             })}
                         </span>
                         {can_search.then(|| view! {
@@ -737,11 +789,11 @@ fn GrabResults(req: Request) -> impl IntoView {
                     </div>
                     {move || message.get().map(|m| view! { <p class="mb-3 text-xs text-zinc-300 bg-zinc-800 rounded px-3 py-2">{m}</p> })}
                     {match results {
-                        None => view! { <p class="text-sm text-zinc-600">"No grab has been attempted yet. Click Re-Search to trigger an immediate search."</p> }.into_any(),
+                        None => view! { <p class="text-sm text-muted-foreground">"No grab has been attempted yet. Click Re-Search to trigger an immediate search."</p> }.into_any(),
                         Some(r) => {
                             let mut candidates = r["candidates"].as_array().cloned().unwrap_or_default();
                             if candidates.is_empty() {
-                                view! { <p class="text-sm text-zinc-600">"Search ran but found zero results from all indexers."</p> }.into_any()
+                                view! { <p class="text-sm text-muted-foreground">"Search ran but found zero results from all indexers."</p> }.into_any()
                             } else {
                                 candidates.sort_by(|a, b| n(b, "score").partial_cmp(&n(a, "score")).unwrap_or(std::cmp::Ordering::Equal));
                                 view! {
@@ -767,18 +819,18 @@ fn GrabResults(req: Request) -> impl IntoView {
                                                     let score = n(&c, "score");
                                                     let c2 = c.clone();
                                                     view! {
-                                                        <tr class=if selected { "border-b border-zinc-800/60 bg-blue-900/10" } else { "border-b border-zinc-800/60 hover:bg-zinc-900/40" }>
+                                                        <tr class=if selected { "border-b border-zinc-800/60 bg-blue-900/10" } else { "border-b border-zinc-800/60 hover:bg-muted/50" }>
                                                             <td class="py-2 pl-3 pr-2 text-center">{selected.then(|| view! { <span class="inline-block w-2 h-2 rounded-full bg-blue-400" title="Selected"></span> })}</td>
-                                                            <td class="py-2 px-2 text-zinc-300 max-w-xs"><span class="line-clamp-2 leading-tight">{s(&r, "title")}</span></td>
+                                                            <td class="py-2 px-2 text-foreground/80 max-w-xs"><span class="line-clamp-2 leading-tight">{s(&r, "title")}</span></td>
                                                             <td class="py-2 px-2 text-zinc-500">{s(&r, "indexerName")}</td>
                                                             <td class="py-2 px-2 text-right">
-                                                                {if seeds > 0 { view! { <span class="text-zinc-400">{seeds}</span> }.into_any() } else { view! { <span class="text-red-400" title="0 seeds — dead, won't download">"0 ⚠"</span> }.into_any() }}
+                                                                {if seeds > 0 { view! { <span class="text-muted-foreground">{seeds}</span> }.into_any() } else { view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700" title="0 seeds — dead, won't download">"0 ⚠"</span> }.into_any() }}
                                                             </td>
                                                             <td class="py-2 px-2 text-right text-zinc-500">{mb_gb(n(&r, "size"))}</td>
-                                                            <td class="py-2 px-2 text-right"><span class={if score < 0.0 { "text-zinc-500" } else { "text-zinc-300" }}>{score.round()}</span></td>
+                                                            <td class="py-2 px-2 text-right"><span class={if score < 0.0 { "text-zinc-500" } else { "text-foreground/80" }}>{score.round()}</span></td>
                                                             <td class="py-2 pl-2 pr-3 text-right">
                                                                 {if selected {
-                                                                    view! { <span class="text-blue-400 text-xs">"Selected"</span> }.into_any()
+                                                                    view! { <span class="text-blue-400 [[data-theme=light]_&]:text-blue-700 text-xs">"Selected"</span> }.into_any()
                                                                 } else {
                                                                     let k = key.clone();
                                                                     view! {
@@ -808,6 +860,12 @@ fn GrabResults(req: Request) -> impl IntoView {
             </tr>
         }
             .into_any()
+    };
+    // Beside the table, not inside it: a grab reloads the results, which redraws the table, and
+    // the confirmation still has to say that it worked.
+    view! {
+        {move || grab_target.get().map(|t| view! { <GrabConfirm target=t on_close=Callback::new(move |_| grab_target.set(None)) on_grabbed=Callback::new(move |_| load()) /> })}
+        {table}
     }
 }
 
@@ -819,6 +877,11 @@ fn PreferredPanel(
     req: Request,
     scope_label: Option<String>,
     on_status: Callback<String>,
+    /// Opens the grab confirmation. The page draws it, not this panel, which goes away as soon as
+    /// the request is approved.
+    on_grab: Callback<GrabTarget>,
+    /// Says something once the panel is gone.
+    on_note: Callback<String>,
 ) -> impl IntoView {
     let id = req.id;
     let approving_pick = RwSignal::new(false);
@@ -831,7 +894,6 @@ fn PreferredPanel(
     let picked = RwSignal::new(None::<usize>);
     let submitting = RwSignal::new(false);
     let message = RwSignal::new(None::<String>);
-    let grab_target = RwSignal::new(None::<GrabTarget>);
     let busy = move || approving_pick.get() || approving_auto.get() || submitting.get();
     let media_type = StoredValue::new(req.media_type.clone());
     let req = StoredValue::new(req);
@@ -849,9 +911,9 @@ fn PreferredPanel(
             {
                 Ok(a) => {
                     if a["pickGrabbed"].as_bool() == Some(false) {
-                        message.set(Some("Approved — the pick was not grabbed: this item already has a download in progress.".into()));
+                        on_note.try_run("Approved — the pick was not grabbed: this item already has a download in progress.".into());
                     }
-                    on_status.run("approved".into());
+                    on_status.try_run("approved".into());
                 }
                 Err(_) => message.set(Some("Approval failed.".into())),
             }
@@ -869,10 +931,13 @@ fn PreferredPanel(
             .await
             {
                 Ok(a) => {
-                    on_status.run("approved".into());
-                    if let Some(item_id) = a["itemId"].as_i64() {
-                        grab_target.set(Some(req.with_value(|r| target_of(r, Some(item_id)))));
+                    if let Some(target) = a["itemId"]
+                        .as_i64()
+                        .and_then(|item_id| req.try_with_value(|r| target_of(r, Some(item_id))))
+                    {
+                        on_grab.try_run(target);
                     }
+                    on_status.try_run("approved".into());
                 }
                 Err(_) => message.set(Some("Approval failed.".into())),
             }
@@ -916,9 +981,9 @@ fn PreferredPanel(
             match api::post::<Value>(format!("/api/requests/{id}/approve"), body).await {
                 Ok(a) => {
                     if a["pickGrabbed"].as_bool() == Some(false) {
-                        message.set(Some("Approved — the override was not grabbed: this item already has a download in progress.".into()));
+                        on_note.try_run("Approved — the override was not grabbed: this item already has a download in progress.".into());
                     }
-                    on_status.run("approved".into());
+                    on_status.try_run("approved".into());
                 }
                 Err(_) => message.set(Some("Override approval failed.".into())),
             }
@@ -936,12 +1001,11 @@ fn PreferredPanel(
     view! {
         <tr>
             <td colspan="9" class="bg-card border-b border-border px-4 pb-4 pt-3">
-                {move || grab_target.get().map(|t| view! { <GrabConfirm target=t on_close=Callback::new(move |_| grab_target.set(None)) /> })}
                 <div class="mb-2 flex items-center gap-3 flex-wrap">
-                    <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">"User's Selected Release"</span>
-                    <span class="text-[10px] bg-amber-900/30 text-amber-400 rounded px-1.5 py-0.5">{if quick { "48hr retention" } else { "Long-term" }}</span>
+                    <span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">"User's Selected Release"</span>
+                    <span class="text-[10px] bg-amber-900/30 text-amber-400 [[data-theme=light]_&]:text-amber-800 rounded px-1.5 py-0.5">{if quick { "48hr retention" } else { "Long-term" }}</span>
                     {language.map(|l| view! { <span class="text-[10px] bg-zinc-800 text-zinc-400 rounded px-1.5 py-0.5 uppercase">{format!("{l} only")}</span> })}
-                    {scope_label.map(|l| view! { <span class="text-[10px] bg-blue-900/30 text-blue-400 rounded px-1.5 py-0.5">{l}</span> })}
+                    {scope_label.map(|l| view! { <span class="text-[10px] bg-blue-900/30 text-blue-400 [[data-theme=light]_&]:text-blue-700 rounded px-1.5 py-0.5">{l}</span> })}
                 </div>
                 <div class="overflow-x-auto rounded border border-zinc-800 mb-3">
                     <table class="w-full text-left text-xs">
@@ -955,12 +1019,12 @@ fn PreferredPanel(
                         </thead>
                         <tbody>
                             <tr class="bg-blue-900/10 border-b border-zinc-800/60">
-                                <td class="py-2 pl-3 pr-2 text-zinc-300 max-w-xs">
+                                <td class="py-2 pl-3 pr-2 text-foreground/80 max-w-xs">
                                     <span class="line-clamp-2 leading-tight">{s(&release, "releaseTitle")}</span>
-                                    {(!s(&release, "magnetUrl").is_empty()).then(|| view! { <span class="ml-1 text-[10px] text-zinc-600">"[magnet]"</span> })}
+                                    {(!s(&release, "magnetUrl").is_empty()).then(|| view! { <span class="ml-1 text-[10px] text-muted-foreground">"[magnet]"</span> })}
                                 </td>
                                 <td class="py-2 px-2 text-zinc-500">{s(&release, "indexerName")}</td>
-                                <td class="py-2 px-2 text-right text-zinc-400">{n(&release, "seeders") as i64}</td>
+                                <td class="py-2 px-2 text-right text-muted-foreground">{n(&release, "seeders") as i64}</td>
                                 <td class="py-2 pl-2 pr-3 text-right text-zinc-500">{mb_gb(n(&release, "size"))}</td>
                             </tr>
                         </tbody>
@@ -994,7 +1058,7 @@ fn PreferredPanel(
                                 {move || if search_loading.get() { "Searching…" } else { "Search" }}
                             </button>
                         </form>
-                        {move || search_error.get().map(|e| view! { <p class="text-xs text-red-400 mb-2">{e}</p> })}
+                        {move || search_error.get().map(|e| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700 mb-2">{e}</p> })}
                         <Show when=move || !search_results.get().is_empty()>
                             <div class="overflow-x-auto rounded border border-zinc-800 mb-3">
                                 <table class="w-full text-left text-xs">
@@ -1013,15 +1077,15 @@ fn PreferredPanel(
                                             let selected = move || picked.get() == Some(i);
                                             let toggle = move || picked.update(|p| *p = if *p == Some(i) { None } else { Some(i) });
                                             view! {
-                                                <tr on:click=move |_| toggle() class=move || if selected() { "border-b border-zinc-800/60 cursor-pointer transition-colors bg-blue-900/20" } else { "border-b border-zinc-800/60 cursor-pointer transition-colors hover:bg-zinc-900/40" }>
+                                                <tr on:click=move |_| toggle() class=move || if selected() { "border-b border-zinc-800/60 cursor-pointer transition-colors bg-blue-900/20" } else { "border-b border-zinc-800/60 cursor-pointer transition-colors hover:bg-muted/50" }>
                                                     <td class="py-2 pl-3 pr-2 text-center">
                                                         <div class=move || if selected() { "h-3 w-3 rounded-full border-2 inline-flex items-center justify-center border-blue-400 bg-blue-400" } else { "h-3 w-3 rounded-full border-2 inline-flex items-center justify-center border-zinc-600" }>
                                                             <Show when=selected><div class="h-1.5 w-1.5 rounded-full bg-white"></div></Show>
                                                         </div>
                                                     </td>
-                                                    <td class="py-2 px-2 text-zinc-300 max-w-xs"><span class="line-clamp-2 leading-tight">{s(&r, "title")}</span></td>
+                                                    <td class="py-2 px-2 text-foreground/80 max-w-xs"><span class="line-clamp-2 leading-tight">{s(&r, "title")}</span></td>
                                                     <td class="py-2 px-2 text-zinc-500 hidden sm:table-cell">{s(&r, "indexerName")}</td>
-                                                    <td class="py-2 px-2 text-right text-zinc-400">{n(&r, "seeders") as i64}</td>
+                                                    <td class="py-2 px-2 text-right text-muted-foreground">{n(&r, "seeders") as i64}</td>
                                                     <td class="py-2 px-2 text-right text-zinc-500 hidden md:table-cell">{mb_gb(n(&r, "size"))}</td>
                                                     <td class="py-2 pl-2 pr-3 text-right">
                                                         <button

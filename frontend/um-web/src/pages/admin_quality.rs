@@ -10,6 +10,7 @@ use crate::dialog::focus_trap;
 use crate::grab::{n, s};
 use crate::pages::admin::AdminLayout;
 use crate::pages::settings::condition_editor;
+use crate::ui::{action_failed, load_failed, LoadError};
 
 /// The custom-format flag keys, in `um_rank::flags::FLAG_KEYS` order (the reference derived its
 /// dropdown from the same list).
@@ -76,7 +77,7 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
     };
     view! {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
-            <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="add-format-title" class="bg-zinc-900 rounded-xl border border-zinc-700 p-6 w-full max-w-lg mx-4">
+            <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="add-format-title" class="bg-zinc-900 rounded-xl border border-zinc-700 p-6 max-h-[90vh] w-full max-w-lg overflow-y-auto mx-4">
                 <h3 id="add-format-title" class="text-lg font-semibold text-white mb-4">"New Custom Format"</h3>
                 <div class="mb-4">
                     <label class=LABEL>"Name"</label>
@@ -98,19 +99,19 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
                                 </select>
                                 {if kind == "flag" {
                                     view! {
-                                        <select on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) class="flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none">
+                                        <select on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) class="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none">
                                             <option value="" selected=value.is_empty()>"select a flag…"</option>
                                             {FLAGS.iter().map(|f| view! { <option value=*f selected=*f == value>{*f}</option> }).collect_view()}
                                         </select>
                                     }
                                         .into_any()
                                 } else {
-                                    view! { <input prop:value=value.clone() on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) placeholder=hint class="flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none" /> }.into_any()
+                                    view! { <input prop:value=value.clone() on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) placeholder=hint class="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none" /> }.into_any()
                                 }}
                                 <label class="flex items-center gap-1 text-xs text-zinc-400 whitespace-nowrap">
                                     <input type="checkbox" prop:checked=sp["negate"].as_bool().unwrap_or(false) on:change=move |ev| set(i, "negate", json!(event_target_checked(&ev))) />"NOT"
                                 </label>
-                                <button on:click=move |_| specs.update(|l| { l.remove(i); }) class="text-zinc-600 hover:text-red-400 text-xs px-1">"✕"</button>
+                                <button on:click=move |_| specs.update(|l| { l.remove(i); }) class="text-zinc-500 hover:text-red-400 text-xs px-1">"✕"</button>
                             </div>
                         }
                     }).collect_view()}
@@ -185,7 +186,7 @@ fn Editor(
             .await
             {
                 Ok(updated) => {
-                    on_saved.run(updated);
+                    on_saved.try_run(updated);
                     let _ = message.try_set(Some("Saved.".into()));
                 }
                 Err(_) => {
@@ -198,15 +199,18 @@ fn Editor(
     let new_format = move |(fmt_name, specs): (String, Vec<Value>)| {
         busy.set(true);
         leptos::task::spawn_local(async move {
-            if let Ok(updated) = api::write::<Value>(
+            match api::write::<Value>(
                 Method::Patch,
                 format!("/api/quality-profiles/{id}"),
                 Some(json!({ "new_format": { "name": fmt_name, "specs": specs } })),
             )
             .await
             {
-                formats.set(updated["formats"].as_array().cloned().unwrap_or_default());
-                on_saved.run(updated);
+                Ok(updated) => {
+                    formats.set(updated["formats"].as_array().cloned().unwrap_or_default());
+                    on_saved.try_run(updated);
+                }
+                Err(e) => message.set(Some(action_failed("add the format", &e))),
             }
             let _ = busy.try_set(false);
         });
@@ -220,10 +224,17 @@ fn Editor(
         }
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let _ =
-                api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None)
-                    .await;
-            on_deleted.run(id);
+            match api::write::<Value>(Method::Delete, format!("/api/quality-profiles/{id}"), None)
+                .await
+            {
+                Ok(_) => {
+                    on_deleted.try_run(id);
+                }
+                Err(e) => {
+                    message.set(Some(action_failed("delete the profile", &e)));
+                    busy.set(false);
+                }
+            }
         });
     };
     let attached = move || {
@@ -261,19 +272,19 @@ fn Editor(
                     <select on:change=move |ev| language.set(event_target_value(&ev)) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none">
                         {LANGS.iter().map(|(v, l)| view! { <option value=*v selected=language.get_untracked() == *v>{*l}</option> }).collect_view()}
                     </select>
-                    <p class="mt-1 text-[10px] text-zinc-600">"Hard constraint on auto-pick. “Any” is the safest choice — most English releases carry no language tag."</p>
+                    <p class="mt-1 text-[10px] text-zinc-500">"Hard constraint on auto-pick. “Any” is the safest choice — most English releases carry no language tag."</p>
                 </div>
                 <div>
                     <label class=LABEL>"Audio Constraint"</label>
                     <select on:change=move |ev| audio.set(event_target_value(&ev)) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none">
                         {[("any", "Any audio (no constraint)"), ("dub", "Dub (dubbed audio)"), ("sub", "Sub (subtitled, original audio)")].into_iter().map(|(v, l)| view! { <option value=v selected=audio.get_untracked() == v>{l}</option> }).collect_view()}
                     </select>
-                    <p class="mt-1 text-[10px] text-zinc-600">"“Any” is the safest choice — untagged releases are common for both dub and sub."</p>
+                    <p class="mt-1 text-[10px] text-zinc-500">"“Any” is the safest choice — untagged releases are common for both dub and sub."</p>
                 </div>
                 <div>
                     <label class=LABEL>"Release delay (minutes)"</label>
                     {num(delay, Some(0))}
-                    <p class="mt-1 text-[10px] text-zinc-600">"0 = grab immediately. A release must be visible for this many minutes before auto-grab picks it up."</p>
+                    <p class="mt-1 text-[10px] text-zinc-500">"0 = grab immediately. A release must be visible for this many minutes before auto-grab picks it up."</p>
                 </div>
             </div>
             <label class="flex items-center gap-2 mb-5 text-sm text-zinc-300">
@@ -281,7 +292,7 @@ fn Editor(
             </label>
             <div class="mb-5">
                 <span class="mb-2 block text-xs font-semibold uppercase tracking-wider text-zinc-400">"Conditions"</span>
-                <p class="mb-3 text-[10px] text-zinc-600">"Required + Exclude = hard-reject matching releases. Required without Exclude = must match or skip. Non-required = preferred bonus (+10 score) but never rejects."</p>
+                <p class="mb-3 text-[10px] text-zinc-500">"Required + Exclude = hard-reject matching releases. Required without Exclude = must match or skip. Non-required = preferred bonus (+10 score) but never rejects."</p>
                 {condition_editor(conditions)}
             </div>
             <div class="mb-5">
@@ -316,7 +327,7 @@ fn Editor(
                 {move || {
                     let list = formats.get();
                     if list.is_empty() {
-                        return view! { <p class="text-xs text-zinc-600 py-2">"No custom formats attached. All releases score 0."</p> }.into_any();
+                        return view! { <p class="text-xs text-zinc-500 py-2">"No custom formats attached. All releases score 0."</p> }.into_any();
                     }
                     view! {
                         <div class="rounded border border-zinc-800">
@@ -328,7 +339,7 @@ fn Editor(
                                         <input type="number" prop:value=(n(&f, "score") as i64).to_string()
                                             on:change=move |ev| { let sc = event_target_value(&ev).trim().parse::<i64>().unwrap_or(0); formats.update(|l| for x in l.iter_mut() { if x["format_id"].as_i64() == Some(fid) { x["score"] = json!(sc); } }); }
                                             class="w-20 rounded bg-zinc-800 px-2 py-1 text-sm text-white text-right outline-none focus:ring-1 focus:ring-white/20" />
-                                        <button on:click=move |_| formats.update(|l| l.retain(|x| x["format_id"].as_i64() != Some(fid))) class="text-zinc-600 hover:text-red-400 text-xs px-1" title="Remove from profile">"✕"</button>
+                                        <button on:click=move |_| formats.update(|l| l.retain(|x| x["format_id"].as_i64() != Some(fid))) class="text-zinc-500 hover:text-red-400 text-xs px-1" title="Remove from profile">"✕"</button>
                                     </div>
                                 }
                             }).collect_view()}
@@ -352,15 +363,21 @@ pub fn QualityProfiles() -> impl IntoView {
     let selected = RwSignal::new(None::<i64>);
     let creating = RwSignal::new(false);
     let new_name = RwSignal::new(String::new());
+    let error = RwSignal::new(None::<String>);
+    let adding = RwSignal::new(false);
     let load = move |then_select: Option<i64>| {
+        error.set(None);
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::get::<Value>("/api/quality-profiles").await {
-                if let Some(id) = then_select {
-                    selected.set(Some(id));
-                } else if selected.get_untracked().is_none() {
-                    selected.set(d["profiles"][0]["id"].as_i64());
+            match api::get::<Value>("/api/quality-profiles").await {
+                Ok(d) => {
+                    if let Some(id) = then_select {
+                        selected.set(Some(id));
+                    } else if selected.try_get_untracked() == Some(None) {
+                        selected.set(d["profiles"][0]["id"].as_i64());
+                    }
+                    let _ = data.try_set(Some(d));
                 }
-                let _ = data.try_set(Some(d));
+                Err(e) => error.set(Some(load_failed("the quality profiles", &e))),
             }
         });
     };
@@ -371,16 +388,21 @@ pub fn QualityProfiles() -> impl IntoView {
     });
     let create = move || {
         let nm = new_name.get_untracked().trim().to_owned();
-        if nm.is_empty() {
+        if nm.is_empty() || adding.get_untracked() {
             return;
         }
+        adding.set(true);
+        error.set(None);
         leptos::task::spawn_local(async move {
-            if let Ok(d) = api::post::<Value>("/api/quality-profiles", json!({ "name": nm })).await
-            {
-                new_name.set(String::new());
-                creating.set(false);
-                load(d["id"].as_i64());
+            match api::post::<Value>("/api/quality-profiles", json!({ "name": nm })).await {
+                Ok(d) => {
+                    new_name.set(String::new());
+                    creating.set(false);
+                    load(d["id"].as_i64());
+                }
+                Err(e) => error.set(Some(action_failed("create the profile", &e))),
             }
+            adding.set(false);
         });
     };
     // The editor is drawn afresh only when another profile is picked (the reference keyed it by
@@ -389,7 +411,13 @@ pub fn QualityProfiles() -> impl IntoView {
     let loaded = Memo::new(move |_| data.with(Option::is_some));
     view! {
         <AdminLayout title="Quality Profiles">
+            {move || error.get().map(|message| if loaded.get() {
+                view! { <crate::ui::ErrorNote message=message /> }.into_any()
+            } else {
+                view! { <LoadError message=message on_retry=Callback::new(move |_| load(None)) /> }.into_any()
+            })}
             {move || match loaded.get().then(|| data.get_untracked()).flatten() {
+                None if error.with(Option::is_some) => ().into_any(),
                 None => view! { <div class="flex h-40 items-center justify-center text-zinc-500">"Loading quality profiles…"</div> }.into_any(),
                 Some(d) => {
                     let tiers = d["tiers"].as_array().cloned().unwrap_or_default();
@@ -397,22 +425,22 @@ pub fn QualityProfiles() -> impl IntoView {
                         <div class="max-w-4xl">
                             <div class="mb-6 flex items-start justify-between gap-4">
                                 <div>
-                                    <h1 class="text-2xl font-bold text-white">"Quality Profiles"</h1>
-                                    <p class="mt-1 text-sm text-zinc-400">"Define quality tiers, custom format scoring, and upgrade rules for the grab engine."</p>
+                                    <h1 class="text-2xl font-bold text-foreground">"Quality Profiles"</h1>
+                                    <p class="mt-1 text-sm text-muted-foreground">"Define quality tiers, custom format scoring, and upgrade rules for the grab engine."</p>
                                 </div>
                                 <button on:click=move |_| creating.update(|c| *c = !*c) class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-zinc-200 shrink-0">"New Profile"</button>
                             </div>
                             <Show when=move || creating.get()>
                                 <div class="mb-4 flex gap-2">
                                     <input bind:value=new_name on:keydown=move |ev| if ev.key() == "Enter" { create() } placeholder="Profile name…" autofocus class="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20" />
-                                    <button on:click=move |_| create() disabled=move || new_name.get().trim().is_empty() class="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">"Create"</button>
+                                    <button on:click=move |_| create() disabled=move || adding.get() || new_name.get().trim().is_empty() class="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">"Create"</button>
                                     <button on:click=move |_| { creating.set(false); new_name.set(String::new()); } class="rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Cancel"</button>
                                 </div>
                             </Show>
                             <div class="flex gap-1 flex-wrap mb-6">
                                 {move || data.get().and_then(|d| d["profiles"].as_array().cloned()).unwrap_or_default().iter().map(|p| {
                                     let pid = n(p, "id") as i64;
-                                    view! { <button on:click=move |_| selected.set(Some(pid)) class=move || format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if selected.get() == Some(pid) { "bg-white text-black" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" })>{s(p, "name")}</button> }
+                                    view! { <button on:click=move |_| selected.set(Some(pid)) class=move || format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if selected.get() == Some(pid) { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" })>{s(p, "name")}</button> }
                                 }).collect_view()}
                             </div>
                             {move || {
@@ -442,7 +470,7 @@ pub fn QualityProfiles() -> impl IntoView {
                             }}
                             {(!tiers.is_empty()).then(|| view! {
                                 <div class="mt-8">
-                                    <h2 class="text-sm font-semibold uppercase tracking-wider text-zinc-400 mb-3">"Quality Tier Reference"</h2>
+                                    <h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">"Quality Tier Reference"</h2>
                                     <div class="overflow-x-auto rounded-lg border border-zinc-800">
                                         <table class="w-full text-sm text-left">
                                             <thead><tr class="border-b border-zinc-800 bg-zinc-900">
@@ -450,7 +478,7 @@ pub fn QualityProfiles() -> impl IntoView {
                                                 <th class="py-2 px-3 text-xs text-zinc-500 font-medium uppercase tracking-wide text-right">"Weight"</th>
                                             </tr></thead>
                                             <tbody>
-                                                {tiers.iter().map(|t| view! { <tr class="border-b border-zinc-800/60 hover:bg-zinc-900/40"><td class="py-2 pl-4 pr-3 text-zinc-300">{s(t, "label")}</td><td class="py-2 px-3 text-right text-zinc-500">{n(t, "weight") as i64}</td></tr> }).collect_view()}
+                                                {tiers.iter().map(|t| view! { <tr class="border-b border-zinc-800/60 hover:bg-muted/40"><td class="py-2 pl-4 pr-3 text-foreground">{s(t, "label")}</td><td class="py-2 px-3 text-right text-zinc-500">{n(t, "weight") as i64}</td></tr> }).collect_view()}
                                             </tbody>
                                         </table>
                                     </div>

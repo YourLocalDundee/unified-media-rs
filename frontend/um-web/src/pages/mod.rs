@@ -120,3 +120,26 @@ pub fn SignedIn(children: ChildrenFn) -> impl IntoView {
         </Suspense>
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// `LocalResource` inside a gate kills the page on start-up when the viewer is already known;
+    /// see `ui::Fetched`.
+    #[test]
+    fn gated_pages_do_not_read_local_resources() {
+        for (file, text) in [
+            ("admin.rs", include_str!("admin.rs")),
+            ("admin_automation.rs", include_str!("admin_automation.rs")),
+            ("admin_collections.rs", include_str!("admin_collections.rs")),
+            ("admin_indexers.rs", include_str!("admin_indexers.rs")),
+            ("admin_quality.rs", include_str!("admin_quality.rs")),
+            ("admin_subtitles.rs", include_str!("admin_subtitles.rs")),
+            ("admin_users.rs", include_str!("admin_users.rs")),
+            ("downloads.rs", include_str!("downloads.rs")),
+            ("settings.rs", include_str!("settings.rs")),
+            ("torrent_settings.rs", include_str!("torrent_settings.rs")),
+        ] {
+            assert!(!text.contains("LocalResource"), "{file}");
+        }
+    }
+}

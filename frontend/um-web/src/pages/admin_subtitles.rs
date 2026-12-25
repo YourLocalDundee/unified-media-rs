@@ -9,7 +9,7 @@ use crate::api::{self, Method};
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
-use crate::ui::enc;
+use crate::ui::{action_failed, enc};
 
 fn status_colour(status: &str) -> &'static str {
     match status {
@@ -49,18 +49,39 @@ pub fn Subtitles() -> impl IntoView {
     let numbering = RwSignal::new(Vec::<Value>::new());
     let numbering_saving = RwSignal::new(None::<String>);
 
+    // The counts above the tabs are of the unfiltered list. The open tab's own list is asked for
+    // separately, because the server sends only the newest 200 of whatever it is asked for.
+    let everything = RwSignal::new(Vec::<Value>::new());
+    let newest = StoredValue::new(0u32);
     let fetch_items = move || {
+        // `None` once the page has been left.
+        let Some(mine) = newest.try_update_value(|n| {
+            *n += 1;
+            *n
+        }) else {
+            return;
+        };
         loading.set(true);
         let f = filter.get_untracked();
         leptos::task::spawn_local(async move {
-            let qs = if f == "all" {
-                String::new()
-            } else {
-                format!("?filter={f}")
-            };
-            match api::get::<Vec<Value>>(format!("/api/subtitle{qs}")).await {
-                Ok(list) => {
-                    let _ = items.try_set(list);
+            let answer = async {
+                let all = api::get::<Vec<Value>>("/api/subtitle").await?;
+                let shown = if f == "all" {
+                    all.clone()
+                } else {
+                    api::get::<Vec<Value>>(format!("/api/subtitle?filter={f}")).await?
+                };
+                Ok::<_, api::ApiError>((all, shown))
+            }
+            .await;
+            // Another tab may have been opened meanwhile.
+            if newest.try_get_value() != Some(mine) {
+                return;
+            }
+            match answer {
+                Ok((all, shown)) => {
+                    everything.set(all);
+                    items.set(shown);
                 }
                 Err(e) => {
                     let _ = error.try_set(Some(if e.status == 0 {
@@ -80,10 +101,12 @@ pub fn Subtitles() -> impl IntoView {
             }
         });
     };
-    Effect::new(move |_| {
+    Effect::new(move |started: Option<()>| {
         filter.track();
         fetch_items();
-        fetch_numbering();
+        if started.is_none() {
+            fetch_numbering();
+        }
     });
 
     let set_mode = move |series: String, mode: Option<&'static str>| {
@@ -167,6 +190,9 @@ pub fn Subtitles() -> impl IntoView {
             for _ in 0..300 {
                 crate::browser::sleep(1000).await;
                 let Ok(j) = api::get::<Value>(format!("/api/jobs/{}", enc(&job))).await else {
+                    error.set(Some(
+                        "Lost track of the download. It may still be running.".into(),
+                    ));
                     break;
                 };
                 match j["status"].as_str() {
@@ -206,12 +232,15 @@ pub fn Subtitles() -> impl IntoView {
     };
     let skip = move |id: i64| {
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(
+            if let Err(e) = api::write::<Value>(
                 Method::Patch,
                 format!("/api/subtitle/{id}"),
                 Some(json!({ "status": "skipped" })),
             )
-            .await;
+            .await
+            {
+                error.set(Some(action_failed("skip the subtitle", &e)));
+            }
             fetch_items();
         });
     };
@@ -220,7 +249,11 @@ pub fn Subtitles() -> impl IntoView {
             return;
         }
         leptos::task::spawn_local(async move {
-            let _ = api::write::<Value>(Method::Delete, format!("/api/subtitle/{id}"), None).await;
+            if let Err(e) =
+                api::write::<Value>(Method::Delete, format!("/api/subtitle/{id}"), None).await
+            {
+                error.set(Some(action_failed("delete the subtitle entry", &e)));
+            }
             fetch_items();
         });
     };
@@ -235,15 +268,15 @@ pub fn Subtitles() -> impl IntoView {
         }
     };
     let count = move |st: &'static str| {
-        move || items.with(|l| l.iter().filter(|i| s(i, "status") == st).count())
+        move || everything.with(|l| l.iter().filter(|i| s(i, "status") == st).count())
     };
     let th = "px-4 py-3 font-medium";
     view! {
         <AdminLayout title="Subtitles">
             <div class="space-y-6">
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-3">
                     <h1 class="text-2xl font-bold text-foreground">"Subtitles"</h1>
-                    <div class="flex gap-2">
+                    <div class="flex flex-wrap gap-2">
                         <button on:click=move |_| scan() disabled=move || scanning.get() class="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50">
                             {move || scanning.get().then(|| icons::loader2("w-4 h-4 animate-spin"))}"Scan Library"
                         </button>
@@ -260,12 +293,12 @@ pub fn Subtitles() -> impl IntoView {
                         </button>
                     </div>
                 </div>
-                {banner(error, "bg-red-900/30 border-red-700 text-red-300", "text-red-400 hover:text-red-200")}
-                {banner(scan_result, "bg-green-900/30 border-green-700 text-green-300", "text-green-400 hover:text-green-200")}
-                {banner(dl_result, "bg-blue-900/30 border-blue-700 text-blue-300", "text-blue-400 hover:text-blue-200")}
-                {banner(recheck_result, "bg-zinc-800/60 border-zinc-600 text-zinc-300", "text-zinc-400 hover:text-zinc-200")}
+                {banner(error, "bg-red-900/30 border-red-700 text-red-300 [[data-theme=light]_&]:text-red-700", "text-red-400 [[data-theme=light]_&]:text-red-700 hover:text-red-200")}
+                {banner(scan_result, "bg-green-900/30 border-green-700 text-green-300 [[data-theme=light]_&]:text-green-700", "text-green-400 [[data-theme=light]_&]:text-green-700 hover:text-green-200")}
+                {banner(dl_result, "bg-blue-900/30 border-blue-700 text-blue-300 [[data-theme=light]_&]:text-blue-700", "text-blue-400 [[data-theme=light]_&]:text-blue-700 hover:text-blue-200")}
+                {banner(recheck_result, "bg-zinc-800 border-zinc-600 text-zinc-300", "text-zinc-400 hover:text-zinc-200")}
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    {[("Wanted", "wanted", "text-yellow-400"), ("Downloaded", "downloaded", "text-green-400"), ("Skipped", "skipped", "text-zinc-400"), ("Failed", "failed", "text-red-400")].into_iter().map(|(label, st, colour)| view! {
+                    {[("Wanted", "wanted", "text-yellow-400 [[data-theme=light]_&]:text-yellow-800"), ("Downloaded", "downloaded", "text-green-400 [[data-theme=light]_&]:text-green-700"), ("Skipped", "skipped", "text-muted-foreground"), ("Failed", "failed", "text-red-400 [[data-theme=light]_&]:text-red-700")].into_iter().map(|(label, st, colour)| view! {
                         <div class="rounded-xl border border-border bg-card p-4">
                             <p class="text-xs text-muted-foreground">{label}</p>
                             <p class=format!("text-2xl font-bold {colour}")>{count(st)}</p>
@@ -275,7 +308,7 @@ pub fn Subtitles() -> impl IntoView {
                 {move || {
                     let rows = numbering.get();
                     (!rows.is_empty()).then(|| view! {
-                        <div class="rounded-xl border border-border bg-card overflow-hidden">
+                        <div class="rounded-xl border border-border bg-card overflow-x-auto">
                             <div class="px-4 py-3 border-b border-border">
                                 <h2 class="text-sm font-semibold text-foreground">"Episode Numbering"</h2>
                                 <p class="text-xs text-muted-foreground mt-0.5">"Shows with skipped subtitles, or a numbering scheme already detected/overridden. \"Absolute\" means OpenSubtitles files this show under one season with flat episode numbers instead of our arc-based seasons."</p>
@@ -316,12 +349,16 @@ pub fn Subtitles() -> impl IntoView {
                         <button on:click=move |_| filter.set(f) class=move || format!("px-4 py-2 text-sm font-medium capitalize transition-colors border-b-2 -mb-px {}", if filter.get() == f { "border-primary text-primary" } else { "border-transparent text-muted-foreground hover:text-foreground" })>{f}</button>
                     }).collect_view()}
                 </div>
-                <div class="rounded-xl border border-border bg-card overflow-hidden">
+                <div class="rounded-xl border border-border bg-card overflow-x-auto">
                     {move || {
                         if loading.get() {
                             return view! { <div class="flex items-center justify-center p-12 text-muted-foreground">{icons::loader2("w-5 h-5 animate-spin mr-2")}" Loading…"</div> }.into_any();
                         }
+                        let f = filter.get();
                         let list = items.get();
+                        if list.is_empty() && f != "all" {
+                            return view! { <div class="text-center p-12 text-muted-foreground text-sm">{format!("No {f} subtitles.")}</div> }.into_any();
+                        }
                         if list.is_empty() {
                             return view! { <div class="text-center p-12 text-muted-foreground text-sm">"No subtitle entries found. Run \"Scan Library\" to populate."</div> }.into_any();
                         }
@@ -341,11 +378,11 @@ pub fn Subtitles() -> impl IntoView {
                                         view! {
                                             <tr class="hover:bg-muted/30 transition-colors">
                                                 <td class="px-4 py-3 font-medium text-foreground max-w-xs truncate" title=title.clone()>{title.clone()}</td>
-                                                <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs bg-blue-900/40 text-blue-300 font-mono">{s(&i, "language")}</span></td>
+                                                <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs bg-blue-900/40 text-blue-300 [[data-theme=light]_&]:text-blue-700 font-mono">{s(&i, "language")}</span></td>
                                                 <td class="px-4 py-3 text-muted-foreground">{s(&i, "media_item_type")}</td>
                                                 <td class="px-4 py-3">
                                                     {if imdb.chars().any(|c| c.is_ascii_digit()) {
-                                                        view! { <a href=format!("https://www.imdb.com/title/tt{imdb}") target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline font-mono text-xs">{format!("tt{imdb}")}</a> }.into_any()
+                                                        view! { <a href=format!("https://www.imdb.com/title/tt{imdb}") target="_blank" rel="noopener noreferrer" class="text-blue-400 [[data-theme=light]_&]:text-blue-700 hover:underline font-mono text-xs">{format!("tt{imdb}")}</a> }.into_any()
                                                     } else {
                                                         view! { <span class="text-muted-foreground">"—"</span> }.into_any()
                                                     }}
@@ -356,7 +393,7 @@ pub fn Subtitles() -> impl IntoView {
                                                 <td class="px-4 py-3">
                                                     <div class="flex gap-2">
                                                         {(status == "wanted").then(|| view! { <button on:click=move |_| skip(id) class="text-xs px-2 py-1 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-200">"Skip"</button> })}
-                                                        <button on:click=move |_| delete(id) class="text-red-400 hover:text-red-300" title="Delete">{icons::trash2("w-4 h-4")}</button>
+                                                        <button on:click=move |_| delete(id) class="text-red-400 [[data-theme=light]_&]:text-red-700 hover:text-red-300" title="Delete">{icons::trash2("w-4 h-4")}</button>
                                                     </div>
                                                 </td>
                                             </tr>
