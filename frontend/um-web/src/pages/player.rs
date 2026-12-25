@@ -1363,6 +1363,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 }
                 _ if v.can_play_native_hls() => {
                     v.set_src(&src);
+                    track_set.update(|n| *n += 1);
                     loading.set(false);
                     v.play(move || {
                         let _ = playing.try_set(false);
@@ -2078,6 +2079,11 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 <For
                     each=move || {
                         let set = track_set.get();
+                        // hls.js empties them as it takes the video, so none before that: the
+                        // text would be fetched twice and arrive twice as late.
+                        if set == 0 && active_hls.get_untracked() {
+                            return Vec::new();
+                        }
                         tracks.get().into_iter().map(move |t| (set, t)).collect::<Vec<_>>()
                     }
                     key=|(set, t)| (*set, t.src.clone())
