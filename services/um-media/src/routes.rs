@@ -22,6 +22,7 @@ use axum::{
     Json, Router,
 };
 use serde::Deserialize;
+use serde_json::json;
 use sqlx::SqlitePool;
 
 use crate::codecs::{is_image_subtitle_codec, select_audio_track};
@@ -204,7 +205,7 @@ async fn serve_manifest(
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 [(header::RETRY_AFTER, "5")],
-                err.to_string(),
+                Json(json!({ "error": "Transcode failed", "detail": err.to_string() })),
             )
                 .into_response();
         }

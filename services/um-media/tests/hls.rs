@@ -509,3 +509,23 @@ async fn a_subtitle_url_cannot_name_anything_outside_the_cache_either() {
         assert_eq!(res.status(), 404, "{path} did not 404");
     }
 }
+
+#[tokio::test]
+async fn a_transcode_that_cannot_start_says_why_as_json() {
+    let h = Harness::start().await;
+    script(h._tmp.path(), "ffmpeg", "exit 1");
+    let res = Harness::client()
+        .get(h.url(&format!("/hls/{MEDIA_ID}/a0/master.m3u8")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 503);
+    assert_eq!(res.headers()["retry-after"], "5");
+    assert_eq!(res.headers()["content-type"], "application/json");
+    let body: serde_json::Value = serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert_eq!(body["error"], "Transcode failed");
+    assert!(
+        body["detail"].as_str().is_some_and(|d| !d.is_empty()),
+        "{body}"
+    );
+}
