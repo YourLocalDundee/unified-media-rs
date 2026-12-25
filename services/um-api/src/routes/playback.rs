@@ -216,6 +216,10 @@ async fn stream(
 
 /// Pass a GET through to um-media at `path`, keeping its status and the headers a player cares
 /// about. The body is buffered: a playlist or a segment is a few megabytes at most.
+///
+/// A redirect is passed on rather than followed. um-media sends one for an audio track the file
+/// does not have, and the player has to see it: it asks for segments next to the address the
+/// playlist came from.
 async fn to_media(state: &AppState, path: &str) -> Response {
     let Some(base) = state.media_url.as_deref() else {
         return error(
@@ -223,11 +227,14 @@ async fn to_media(state: &AppState, path: &str) -> Response {
             "The media service is not configured",
         );
     };
-    let response = match reqwest::Client::new()
-        .get(format!("{base}{path}"))
-        .send()
-        .await
+    let client = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
     {
+        Ok(client) => client,
+        Err(err) => return server_error("building the media service client", err),
+    };
+    let response = match client.get(format!("{base}{path}")).send().await {
         Ok(response) => response,
         Err(err) => {
             tracing::warn!(error = %err, "the media service did not answer");
@@ -344,14 +351,10 @@ async fn want_subtitle(
     else {
         return text(StatusCode::NOT_FOUND, "Subtitle not found");
     };
-    let Ok(raw) = tokio::fs::read_to_string(&path).await else {
+    let Ok(raw) = tokio::fs::read(&path).await else {
         return text(StatusCode::NOT_FOUND, "Subtitle file not found on disk");
     };
-    let content = if um_media::subtitles::is_already_vtt(&raw) {
-        raw
-    } else {
-        um_media::subtitles::srt_to_vtt(&raw)
-    };
+    let content = um_media::subtitles::as_vtt(&um_media::subtitles::decode(&raw));
     (
         [
             (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),

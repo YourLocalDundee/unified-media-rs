@@ -308,11 +308,8 @@ async fn a_smaller_size_is_its_own_transcode() {
 #[tokio::test]
 async fn an_audio_track_the_file_does_not_have_redirects_to_one_it_does() {
     let h = Harness::start().await;
-    let res = Harness::client()
-        .get(h.url(&format!("/hls/{MEDIA_ID}/a5/master.m3u8")))
-        .send()
-        .await
-        .unwrap();
+    let ask = async |uri: String| Harness::client().get(h.url(&uri)).send().await.unwrap();
+    let res = ask(format!("/hls/{MEDIA_ID}/a5/master.m3u8")).await;
 
     // The old app answered this with a playlist transcoded under a different index than the
     // segment requests would use, so the client got a manifest and then a permanent 503 on every
@@ -320,8 +317,16 @@ async fn an_audio_track_the_file_does_not_have_redirects_to_one_it_does() {
     // exists.
     assert_eq!(res.status(), 307);
     assert_eq!(
-        res.headers()["location"].to_str().unwrap(),
-        format!("/hls/{MEDIA_ID}/a0/master.m3u8")
+        res.headers()["location"],
+        "../a0/master.m3u8",
+        "relative: the browser asked for it under um-api's path, not this one"
+    );
+
+    // What was asked for besides the track is still asked for after the redirect.
+    let res = ask(format!("/hls/{MEDIA_ID}/a5h720/master.m3u8?hw=software")).await;
+    assert_eq!(
+        res.headers()["location"],
+        "../a0h720/master.m3u8?hw=software"
     );
 }
 
@@ -446,6 +451,23 @@ async fn a_downloaded_subrip_file_is_converted_on_the_way_out() {
     assert!(body.starts_with("WEBVTT"));
     assert!(body.contains("00:00:01.000 --> 00:00:04.500"));
     assert!(body.contains("A downloaded line."));
+}
+
+#[tokio::test]
+async fn a_downloaded_file_that_is_not_utf_8_is_still_served() {
+    let h = Harness::start().await;
+    std::fs::write(
+        h._tmp.path().join("film.en.srt"),
+        b"1\n00:00:01,000 --> 00:00:04,500\nCaf\xe9\n",
+    )
+    .unwrap();
+    let res = Harness::client()
+        .get(h.url(&format!("/subtitles/{MEDIA_ID}/0")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("Caf\u{fffd}"));
 }
 
 #[tokio::test]

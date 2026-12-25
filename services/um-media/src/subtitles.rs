@@ -89,6 +89,16 @@ fn is_hms(window: &[u8]) -> bool {
         && window[7].is_ascii_digit()
 }
 
+/// The text of a subtitle file, whatever encoding it is in.
+///
+/// Many are Latin-1 or carry a byte-order mark. A byte that is not UTF-8 becomes a replacement
+/// character, as in the reference, so one accented letter does not cost the whole track, and the
+/// mark is dropped because it would hide a `WEBVTT` header behind it.
+pub fn decode(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+}
+
 /// Whether the file is already WebVTT and needs no conversion.
 pub fn is_already_vtt(raw: &str) -> bool {
     raw.trim_start().starts_with("WEBVTT")

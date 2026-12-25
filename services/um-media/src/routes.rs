@@ -28,7 +28,7 @@ use crate::codecs::{is_image_subtitle_codec, select_audio_track};
 use crate::probe::Prober;
 use crate::segments::{resolve, AudioTrack, HlsRequest, HlsResource, MediaId};
 use crate::session::TranscodeRegistry;
-use crate::subtitles::{as_vtt, SubtitleExtractor};
+use crate::subtitles::{as_vtt, decode, SubtitleExtractor};
 use crate::transcode::variant_dir;
 use crate::transcode::HwAccelMode;
 
@@ -166,9 +166,14 @@ async fn serve_manifest(
                 let Ok(track) = AudioTrack::new(intended) else {
                     return StatusCode::NOT_FOUND.into_response();
                 };
+                // Relative, because the browser reaches this through um-api under another path. The
+                // hardware preference is only ever on the manifest request, so it goes along.
+                let hw = match hw {
+                    HwAccelMode::Software => "?hw=software",
+                    HwAccelMode::Auto => "",
+                };
                 return Redirect::temporary(&format!(
-                    "/hls/{}/{}/master.m3u8",
-                    req.media_id.as_str(),
+                    "../{}/master.m3u8{hw}",
                     variant_dir(track.index(), req.max_height)
                 ))
                 .into_response();
@@ -367,11 +372,11 @@ async fn external_subtitle(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    match tokio::fs::read_to_string(&subtitle.subtitle_path).await {
+    match tokio::fs::read(&subtitle.subtitle_path).await {
         // The downloader saves SRT and a `<track>` needs WebVTT, so anything without the header is
         // converted here rather than at download time — the file on disk stays the one the
         // downloader fetched.
-        Ok(raw) => vtt_response(as_vtt(&raw)),
+        Ok(raw) => vtt_response(as_vtt(&decode(&raw))),
         Err(err) => {
             // The row says downloaded but the file is gone, which is what a media move leaves
             // behind.
