@@ -144,14 +144,14 @@ pub fn DiscoverResults(
                             })}
                         </a>
                         <div class="flex flex-1 flex-col p-2.5">
-                            <a href=detail class="line-clamp-2 text-sm font-medium leading-tight text-white hover:text-zinc-300">
+                            <a href=detail class="line-clamp-2 text-sm font-medium leading-tight text-white light:text-foreground hover:text-zinc-300">
                                 {r.title.clone()}
                                 {r.year.map(|y| view! { <span class="ml-1 font-normal text-zinc-400">{format!("({y})")}</span> })}
                             </a>
                             <div class="mt-auto pt-2">
                                 {match item.library_id {
                                     Some(id) => view! {
-                                        <a href=format!("/browse/{id}") class="inline-flex items-center rounded px-2.5 py-1.5 text-xs font-medium bg-green-900/60 text-green-300 hover:bg-green-900/80 transition-colors">"Watch"</a>
+                                        <a href=format!("/browse/{id}") class="inline-flex items-center rounded px-2.5 py-1.5 text-xs font-medium bg-green-900/60 light:bg-green-100 text-green-300 light:text-green-800 hover:bg-green-900/80 light:hover:bg-green-200 transition-colors">"Watch"</a>
                                     }
                                         .into_any(),
                                     None => {

@@ -33,6 +33,7 @@ const DOWNLOAD_RUNS_PER_HOUR: u32 = 10;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/subtitle", get(list))
+        .route("/api/subtitle/counts", get(counts))
         .route("/api/subtitle/{id}", patch(set_status).delete(remove))
         .route("/api/subtitle/scan", post(scan))
         .route("/api/subtitle/recheck", post(recheck))
@@ -43,9 +44,11 @@ pub fn router() -> Router<Arc<AppState>> {
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
     filter: Option<String>,
+    offset: Option<String>,
 }
 
-/// `GET /api/subtitle?filter=` — the newest 200 wants; an unknown filter is no filter.
+/// `GET /api/subtitle?filter=&offset=` — 200 wants, newest first, after the first `offset`; an
+/// unknown filter is no filter, and an offset that is not a count is none.
 async fn list(
     State(state): State<Arc<AppState>>,
     RequireAdmin(_session): RequireAdmin,
@@ -55,10 +58,40 @@ async fn list(
         .filter
         .as_deref()
         .filter(|filter| STATUSES.contains(filter));
-    match um_db::queries::subtitles::list_wants(&state.pool, status).await {
+    let offset = query
+        .offset
+        .as_deref()
+        .and_then(|offset| offset.parse::<i64>().ok())
+        .map_or(0, |offset| offset.max(0));
+    match um_db::queries::subtitles::list_wants(&state.pool, status, offset).await {
         Ok(rows) => Json(rows).into_response(),
         Err(err) => server_error("listing subtitle wants", err),
     }
+}
+
+/// `GET /api/subtitle/counts` — how many wants there are of each status, whatever the list's page,
+/// and how long that page is.
+async fn counts(
+    State(state): State<Arc<AppState>>,
+    RequireAdmin(_session): RequireAdmin,
+) -> Response {
+    let rows = match um_db::queries::subtitles::count_wants(&state.pool).await {
+        Ok(rows) => rows,
+        Err(err) => return server_error("counting subtitle wants", err),
+    };
+    let counts: serde_json::Map<String, Value> = STATUSES
+        .iter()
+        .map(|status| {
+            let count = rows.iter().find(|(s, _)| s == status).map_or(0, |r| r.1);
+            ((*status).to_owned(), json!(count))
+        })
+        .collect();
+    Json(json!({
+        "counts": counts,
+        "total": rows.iter().map(|r| r.1).sum::<i64>(),
+        "pageSize": um_db::queries::subtitles::WANTS_PAGE,
+    }))
+    .into_response()
 }
 
 /// `parseInt` of the path id; `None` is the reference's `isNaN` branch.

@@ -844,7 +844,7 @@ fn torrent_row(
                 <span class="block truncate text-sm font-medium text-gray-900 dark:text-gray-100" title=t.name.clone()>
                     {move || if is_exp.get() { "▼ " } else { "▶ " }}{t.name.clone()}
                 </span>
-                {(!t.category.is_empty()).then(|| view! { <span class="text-xs text-gray-400">{t.category.clone()}</span> })}
+                {(!t.category.is_empty()).then(|| view! { <span class="text-xs text-gray-500 dark:text-gray-400">{t.category.clone()}</span> })}
             </td>
             <td class="whitespace-nowrap px-3 py-2.5 text-sm text-gray-600 dark:text-gray-400">{bytes(t.size)}</td>
             <td class="min-w-[6rem] px-3 py-2.5">
@@ -922,8 +922,8 @@ fn speed_graph(history: Vec<(f64, f64)>) -> impl IntoView {
                 {drawn.then(|| view! { <polyline points=points(|p| p.1) fill="none" stroke="#22c55e" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" /> })}
             </svg>
             <div class="absolute right-3 top-2 flex flex-col items-end gap-0.5 text-[10px] leading-none">
-                <span class="text-blue-400">{format!("↓ {}", latest.map(|l| speed(l.0)).unwrap_or_else(|| "—".into()))}</span>
-                <span class="text-green-400">{format!("↑ {}", latest.map(|l| speed(l.1)).unwrap_or_else(|| "—".into()))}</span>
+                <span class="text-blue-400 light:text-blue-700">{format!("↓ {}", latest.map(|l| speed(l.0)).unwrap_or_else(|| "—".into()))}</span>
+                <span class="text-green-400 light:text-green-700">{format!("↑ {}", latest.map(|l| speed(l.1)).unwrap_or_else(|| "—".into()))}</span>
             </div>
         </div>
     }
@@ -1228,7 +1228,7 @@ fn DetailPanel(hash: String, name: String, on_close: Callback<()>) -> impl IntoV
                             }
                             let t = tab.get();
                             if let (Some(e), true) = (error.get(), t != "peers") {
-                                return view! { <p class="rounded bg-red-900/30 px-3 py-2 text-xs text-red-300">{format!("Couldn’t load torrent detail from the client: {e}. Retrying…")}</p> }.into_any();
+                                return view! { <p class="rounded bg-red-900/30 light:bg-red-100 px-3 py-2 text-xs text-red-300 light:text-red-800">{format!("Couldn’t load torrent detail from the client: {e}. Retrying…")}</p> }.into_any();
                             }
                             match t {
                                 "overview" => props.get().map(|p| {

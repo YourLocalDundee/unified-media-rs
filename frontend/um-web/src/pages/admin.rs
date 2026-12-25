@@ -511,21 +511,21 @@ pub fn AdminSettings() -> impl IntoView {
                                     <span class=move || format!("pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 {}", if auto.get() { "translate-x-5" } else { "translate-x-0" })></span>
                                 </button>
                             </div>
-                            <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 [[data-theme=light]_&]:text-amber-800 space-y-1.5">
-                                <p class="font-semibold text-amber-200 [[data-theme=light]_&]:text-amber-800">"Planned auto-approve limits (not yet enforced)"</p>
-                                <ul class="list-disc list-inside space-y-1 text-amber-300/80 [[data-theme=light]_&]:text-amber-800">
+                            <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 light:text-amber-800 space-y-1.5">
+                                <p class="font-semibold text-amber-200 light:text-amber-800">"Planned auto-approve limits (not yet enforced)"</p>
+                                <ul class="list-disc list-inside space-y-1 text-amber-300/80 light:text-amber-800">
                                     <li>"TV shows: maximum 2 episodes auto-approved per request to control disk usage"</li>
                                     <li>"Movies: maximum 1 movie at a time"</li>
                                     <li>"Auto-approved content: scheduled for deletion after 24 hours to free space"</li>
                                 </ul>
-                                <p class="pt-1 text-amber-400/60 [[data-theme=light]_&]:text-amber-800">"These limits will be enforced in a future update once storage management and auto-deletion are implemented."</p>
+                                <p class="pt-1 text-amber-400/60 light:text-amber-800">"These limits will be enforced in a future update once storage management and auto-deletion are implemented."</p>
                             </div>
                         </section>
                         <div class="flex items-center gap-3">
                             <button on:click=move |_| save() disabled=move || saving.get() class="rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition">{move || if saving.get() { "Saving…" } else { "Save Settings" }}</button>
                             <p aria-live="polite" class="text-sm">
-                                <Show when=move || saved.get()><span class="text-green-400 [[data-theme=light]_&]:text-green-700">"Saved."</span></Show>
-                                {move || error.get().map(|e| view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700">{e}</span> })}
+                                <Show when=move || saved.get()><span class="text-green-400 light:text-green-700">"Saved."</span></Show>
+                                {move || error.get().map(|e| view! { <span class="text-red-400 light:text-red-700">{e}</span> })}
                             </p>
                         </div>
                     </div>
@@ -689,8 +689,8 @@ pub fn Monitoring() -> impl IntoView {
                                                 </td>
                                                 <td class="px-4 py-3">
                                                     <div class="flex flex-col gap-1">
-                                                        <span class=format!("inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span>
-                                                        {(s(&u, "role") == "admin").then(|| view! { <span class="inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700">"Admin"</span> })}
+                                                        <span class=format!("inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 light:text-green-700" } else { "bg-red-500/20 text-red-400 light:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span>
+                                                        {(s(&u, "role") == "admin").then(|| view! { <span class="inline-flex w-fit rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400 light:text-purple-700">"Admin"</span> })}
                                                     </div>
                                                 </td>
                                                 <td class="px-4 py-3">
@@ -700,7 +700,7 @@ pub fn Monitoring() -> impl IntoView {
                                                         view! { <div><code class="text-xs bg-muted px-1.5 py-0.5 rounded">{ip.clone()}</code>{(!country.is_empty()).then(|| view! { <div class="text-xs text-muted-foreground mt-0.5">{country.clone()}</div> })}</div> }.into_any()
                                                     }}
                                                 </td>
-                                                <td class="px-4 py-3 text-center"><span class=format!("text-sm font-medium {}", if sessions > 0 { "text-green-400 [[data-theme=light]_&]:text-green-700" } else { "text-muted-foreground" })>{sessions}</span></td>
+                                                <td class="px-4 py-3 text-center"><span class=format!("text-sm font-medium {}", if sessions > 0 { "text-green-400 light:text-green-700" } else { "text-muted-foreground" })>{sessions}</span></td>
                                                 <td class="px-4 py-3">
                                                     {if watch.is_empty() {
                                                         view! { <span class="text-muted-foreground text-xs">"Never"</span> }.into_any()
@@ -846,13 +846,13 @@ pub fn MediaServer() -> impl IntoView {
                     </button>
                 </div>
                 {move || result.get().map(|r| view! {
-                    <div class="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/10 p-4 text-sm text-green-400 [[data-theme=light]_&]:text-green-700">
+                    <div class="flex items-start gap-3 rounded-xl border border-green-500/30 bg-green-500/10 p-4 text-sm text-green-400 light:text-green-700">
                         {icons::check_circle("mt-0.5 h-4 w-4 shrink-0")}
                         <span>"Scan complete — " <strong>{n(&r, "scanned") as i64}</strong> " files scanned, " <strong>{n(&r, "enriched") as i64}</strong> " enriched, " <strong>{n(&r, "failed") as i64}</strong> " failed."</span>
                     </div>
                 })}
                 {move || (!error.get().is_empty()).then(|| view! {
-                    <div class="flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">
+                    <div class="flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400 light:text-red-700">
                         {icons::alert_circle("mt-0.5 h-4 w-4 shrink-0")}
                         <span>{error.get()}</span>
                     </div>
@@ -870,7 +870,7 @@ pub fn MediaServer() -> impl IntoView {
                             <div class="flex items-start gap-3 rounded-lg border border-border bg-background p-4">
                                 <div class="mt-0.5 shrink-0">
                                     {if *required {
-                                        view! { <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-400 [[data-theme=light]_&]:text-amber-800 border border-amber-500/30">"required"</span> }.into_any()
+                                        view! { <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-amber-500/20 text-amber-400 light:text-amber-800 border border-amber-500/30">"required"</span> }.into_any()
                                     } else {
                                         view! { <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-muted text-muted-foreground border border-border">"optional"</span> }.into_any()
                                     }}

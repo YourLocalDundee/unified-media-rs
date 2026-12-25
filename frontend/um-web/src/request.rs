@@ -180,8 +180,14 @@ pub fn RequestOptions(
     let body = move || {
         if let Some(st) = status.get().filter(|s| s != "declined" && s != "expired") {
             let (label, colour) = match st.as_str() {
-                "approved" => ("Approved", "bg-blue-900/60 text-blue-300"),
-                "available" => ("Available", "bg-green-900/60 text-green-300"),
+                "approved" => (
+                    "Approved",
+                    "bg-blue-900/60 light:bg-blue-100 text-blue-300 light:text-blue-800",
+                ),
+                "available" => (
+                    "Available",
+                    "bg-green-900/60 light:bg-green-100 text-green-300 light:text-green-800",
+                ),
                 _ => ("Requested", "bg-zinc-700 text-zinc-400"),
             };
             let shape = if compact {
@@ -193,7 +199,7 @@ pub fn RequestOptions(
                 <div class="flex flex-col gap-0.5">
                     <span class=format!("inline-flex items-center {shape} font-medium {colour} cursor-default select-none")>{label}</span>
                     {kind.get().map(|k| view! {
-                        <span class=format!("text-[10px] {}", if k == "quick" { "text-amber-400" } else { "text-blue-400" })>
+                        <span class=format!("text-[10px] {}", if k == "quick" { "text-amber-400 light:text-amber-800" } else { "text-blue-400 light:text-blue-700" })>
                             {if k == "quick" { "48hr (auto-delete)" } else { "Long-term" }}
                         </span>
                     })}
@@ -204,7 +210,7 @@ pub fn RequestOptions(
         if ui.get() == "error" {
             return view! {
                 <div class="flex flex-col gap-1.5">
-                    <span class="text-[10px] text-red-400">{error.get()}</span>
+                    <span class="text-[10px] text-red-400 light:text-red-700">{error.get()}</span>
                     <button on:click=move |_| ui.set("idle") class=format!("inline-flex items-center {rnd} {sz} font-medium bg-zinc-800 text-zinc-300 hover:bg-zinc-700")>"Try again"</button>
                 </div>
             }
@@ -236,7 +242,7 @@ pub fn RequestOptions(
                         {is_old.then(|| view! {
                             <button on:click=move |_| retention.set("quick") disabled=loading class=move || toggle(retention.get() == "quick", "bg-amber-900 text-amber-300 ring-1 ring-amber-600") title="Auto-deleted 48h after it appears in your library.">"48hr"</button>
                         })}
-                        <button on:click=move |_| retention.set("longterm") disabled=loading class=move || toggle(retention.get() == "longterm", "bg-blue-900/60 text-blue-300 ring-1 ring-blue-700") title="Stays until manually removed.">
+                        <button on:click=move |_| retention.set("longterm") disabled=loading class=move || toggle(retention.get() == "longterm", "bg-blue-900/60 light:bg-blue-100 text-blue-300 light:text-blue-800 ring-1 ring-blue-700") title="Stays until manually removed.">
                             {if is_old { "Long-term" } else { "+ Request" }}
                         </button>
                     </div>
@@ -247,7 +253,7 @@ pub fn RequestOptions(
                         <button
                             on:click=move |_| if is_tv { ui.set("scoping") } else { submit(None) }
                             disabled=loading
-                            class=format!("inline-flex items-center gap-1.5 {rnd} {sz} font-medium bg-zinc-800 text-white hover:bg-zinc-700 transition-colors disabled:opacity-50")
+                            class=format!("inline-flex items-center gap-1.5 {rnd} {sz} font-medium bg-zinc-800 text-white light:text-foreground hover:bg-zinc-700 transition-colors disabled:opacity-50")
                             title=if is_tv { "Choose scope (full series, seasons, or episodes), then auto-grab." } else { "Auto-grab immediately, no approval needed." }
                         >
                             {move || loading().then(spinner)}
@@ -504,7 +510,7 @@ pub fn SeriesScope(
     };
     view! {
         <Portal>
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>
+        <div class="site-pages fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>
             <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="series-scope-title" on:click=|ev| ev.stop_propagation() class="relative w-full max-w-lg bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl flex flex-col max-h-[90vh]">
                 <div class="flex items-start justify-between px-5 pt-5 pb-3 flex-shrink-0">
                     <div>
@@ -521,7 +527,7 @@ pub fn SeriesScope(
                         {[("full", "Full Series"), ("seasons", "Seasons"), ("episodes", "Episodes")].into_iter().map(|(k, label)| view! {
                             <button
                                 on:click=move |_| kind.set(k)
-                                class=move || format!("flex-1 rounded-lg px-3 py-2 text-xs font-medium transition-colors capitalize {}", if kind.get() == k { "bg-blue-900/60 text-blue-300 ring-1 ring-blue-700" } else { "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200" })
+                                class=move || format!("flex-1 rounded-lg px-3 py-2 text-xs font-medium transition-colors capitalize {}", if kind.get() == k { "bg-blue-900/60 light:bg-blue-100 text-blue-300 light:text-blue-800 ring-1 ring-blue-700" } else { "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200" })
                             >
                                 {label}
                             </button>
@@ -537,7 +543,7 @@ pub fn SeriesScope(
                                 return view! { <div class="flex items-center gap-2 text-xs text-zinc-500">{small_spinner()} " Loading seasons..."</div> }.into_any();
                             }
                             if !seasons_error.get().is_empty() {
-                                return view! { <p class="text-xs text-red-400">{seasons_error.get()}</p> }.into_any();
+                                return view! { <p class="text-xs text-red-400 light:text-red-700">{seasons_error.get()}</p> }.into_any();
                             }
                             if k == "seasons" {
                                 view! {
@@ -579,7 +585,7 @@ pub fn SeriesScope(
                                                             <span
                                                                 role="checkbox"
                                                                 aria-checked=move || if all_in(number) { "true" } else if some_in(number) { "mixed" } else { "false" }
-                                                                class=move || format!("flex-shrink-0 h-4 w-4 rounded border flex items-center justify-center transition-colors {}", if all_in(number) { "bg-blue-600 border-blue-500" } else if some_in(number) { "bg-blue-900/50 border-blue-600" } else { "bg-zinc-700 border-zinc-600" })
+                                                                class=move || format!("flex-shrink-0 h-4 w-4 rounded border flex items-center justify-center transition-colors {}", if all_in(number) { "bg-blue-600 border-blue-500" } else if some_in(number) { "bg-blue-900/50 light:bg-blue-100 border-blue-600" } else { "bg-zinc-700 border-zinc-600" })
                                                                 on:click=move |ev| {
                                                                     ev.stop_propagation();
                                                                     if episode_cache.with_untracked(|c| c.contains_key(&number)) {
@@ -618,7 +624,7 @@ pub fn SeriesScope(
                                                                 <div class="flex items-center gap-2 text-xs text-zinc-500 py-1">{small_spinner()} " Loading episodes..."</div>
                                                             </Show>
                                                             <Show when=move || episodes_error.get() == Some(number)>
-                                                                <div class="flex items-center gap-2 py-1 text-xs text-red-400">
+                                                                <div class="flex items-center gap-2 py-1 text-xs text-red-400 light:text-red-700">
                                                                     "Could not load the episodes."
                                                                     <button type="button" on:click=move |_| load_episodes(number, false) class="rounded bg-zinc-800 px-2 py-0.5 text-zinc-300 hover:bg-zinc-700">"Try again"</button>
                                                                 </div>

@@ -167,7 +167,7 @@ pub fn History() -> impl IntoView {
                                                     <span class="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">{format!("S{s}E{e}")}</span>
                                                 })}
                                                 {if done {
-                                                    icons::check_circle2("h-3.5 w-3.5 text-green-400 [[data-theme=light]_&]:text-green-700 flex-shrink-0").into_any()
+                                                    icons::check_circle2("h-3.5 w-3.5 text-green-400 light:text-green-700 flex-shrink-0").into_any()
                                                 } else {
                                                     pct.map(|p| view! { <span class="text-xs text-muted-foreground">{format!("{p}%")}</span> }).into_any()
                                                 }}

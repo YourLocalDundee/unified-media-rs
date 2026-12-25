@@ -84,10 +84,50 @@ async fn the_list_is_newest_first_and_filters_by_a_known_status() {
 }
 
 #[tokio::test]
+async fn more_wants_than_one_page_are_all_counted_and_all_reachable() {
+    let (db, app) = setup().await;
+    // All made at once, as a scan makes them, so only the id tells their order.
+    for i in 0..205 {
+        let status = if i % 5 == 0 { "failed" } else { "wanted" };
+        want(db.pool(), &format!("m{i}"), status, 7).await;
+    }
+
+    let (status, body) = send(&app, admin("GET", "/api/subtitle/counts", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "counts": { "wanted": 164, "downloaded": 0, "skipped": 0, "failed": 41 },
+            "total": 205,
+            "pageSize": 200,
+        })
+    );
+
+    let mut seen = std::collections::BTreeSet::new();
+    for (uri, len) in [("/api/subtitle", 200), ("/api/subtitle?offset=200", 5)] {
+        let (_, body) = send(&app, admin("GET", uri, None)).await;
+        let page = body.as_array().unwrap();
+        assert_eq!(page.len(), len, "{uri}");
+        seen.extend(page.iter().map(|w| w["id"].as_i64().unwrap()));
+    }
+    assert_eq!(seen.len(), 205, "no want is on both pages or on neither");
+
+    let (_, body) = send(
+        &app,
+        admin("GET", "/api/subtitle?filter=failed&offset=40", None),
+    )
+    .await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    let (_, body) = send(&app, admin("GET", "/api/subtitle?offset=-3", None)).await;
+    assert_eq!(body.as_array().unwrap().len(), 200, "a bad offset is none");
+}
+
+#[tokio::test]
 async fn every_route_is_admin_only() {
     let (_db, app) = setup().await;
     for (method, uri) in [
         ("GET", "/api/subtitle"),
+        ("GET", "/api/subtitle/counts"),
         ("GET", "/api/subtitle/account"),
         ("PATCH", "/api/subtitle/1"),
         ("DELETE", "/api/subtitle/1"),

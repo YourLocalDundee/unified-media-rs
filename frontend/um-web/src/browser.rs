@@ -31,16 +31,17 @@ pub fn save(key: &str, value: &str) {
 }
 
 /// Set `data-theme` on `<html>`, which is what every theme's colours key off.
-pub fn set_theme(theme: &str) {
+pub fn set_theme(theme: &str, light: bool) {
     #[cfg(feature = "hydrate")]
     if let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
     {
         let _ = root.set_attribute("data-theme", theme);
+        let _ = root.toggle_attribute_with_force("data-light", light);
     }
     #[cfg(not(feature = "hydrate"))]
-    let _ = theme;
+    let _ = (theme, light);
 }
 
 /// Go to a URL with a full page load (used after sign-in and sign-out, so every page's data is

@@ -6,10 +6,10 @@ use leptos::prelude::*;
 /// `Badge` variants, as class strings.
 pub fn badge(variant: &str) -> String {
     let colours = match variant {
-        "success" => "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 border-green-500/30",
-        "warning" => "bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 border-yellow-500/30",
-        "error" => "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 border-red-500/30",
-        "info" => "bg-blue-500/20 text-blue-400 [[data-theme=light]_&]:text-blue-700 border-blue-500/30",
+        "success" => "bg-green-500/20 text-green-400 light:text-green-700 border-green-500/30",
+        "warning" => "bg-yellow-500/20 text-yellow-400 light:text-yellow-800 border-yellow-500/30",
+        "error" => "bg-red-500/20 text-red-400 light:text-red-700 border-red-500/30",
+        "info" => "bg-blue-500/20 text-blue-400 light:text-blue-700 border-blue-500/30",
         "outline" => "border-border text-foreground",
         _ => "bg-primary/20 text-primary border-primary/30",
     };
@@ -84,7 +84,7 @@ pub fn Loading() -> impl IntoView {
 #[component]
 pub fn ErrorNote(#[prop(into)] message: String) -> impl IntoView {
     view! {
-        <p class="rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{message}</p>
+        <p class="rounded-md bg-red-400/10 px-3 py-2 text-sm text-red-400 light:text-red-700">{message}</p>
     }
 }
 
@@ -176,6 +176,54 @@ fn page_window(current: i64, total: i64) -> Vec<i64> {
     (1..=total)
         .filter(|p| *p == 1 || *p == total || (*p >= current - 2 && *p <= current + 2))
         .collect()
+}
+
+/// What stands in an empty table: nothing there, or nothing known because the load failed.
+pub fn empty_text(failed: bool, none: &'static str) -> &'static str {
+    if failed {
+        "Could not be loaded."
+    } else {
+        none
+    }
+}
+
+/// A heading with its count, or without one when the list could not be loaded.
+pub fn counted(name: &str, failed: bool, count: usize) -> String {
+    if failed {
+        name.to_owned()
+    } else {
+        format!("{name} ({count})")
+    }
+}
+
+/// Tells the second half of a double click from a click. Where a click takes a row away without
+/// asking, the next row moves under the pointer and the second half would take that one too.
+#[derive(Clone, Copy)]
+pub struct DoubleClick(StoredValue<i64>);
+
+impl DoubleClick {
+    pub fn new() -> Self {
+        Self(StoredValue::new(0))
+    }
+
+    /// Whether this click belongs to the last one. If not, it becomes the last one.
+    pub fn is_second(&self) -> bool {
+        self.second_at(now_ms())
+    }
+
+    fn second_at(&self, now: i64) -> bool {
+        let second = now - self.0.get_value() < 600;
+        if !second {
+            self.0.set_value(now);
+        }
+        second
+    }
+}
+
+impl Default for DoubleClick {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Numbered page buttons; nothing for a single page.
@@ -443,6 +491,23 @@ pub fn local_time(ms: i64, seconds: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_counts_once() {
+        let _owner = Owner::new_root(None);
+        let clicks = DoubleClick::new();
+        assert!(!clicks.second_at(10_000));
+        assert!(clicks.second_at(10_150));
+        assert!(!clicks.second_at(10_700), "a later click is its own");
+    }
+
+    #[test]
+    fn a_failed_table_is_not_called_empty() {
+        assert_eq!(empty_text(false, "None yet."), "None yet.");
+        assert_ne!(empty_text(true, "None yet."), "None yet.");
+        assert_eq!(counted("Blocklist", false, 0), "Blocklist (0)");
+        assert_eq!(counted("Blocklist", true, 0), "Blocklist");
+    }
 
     #[test]
     fn formatting_matches_the_reference() {

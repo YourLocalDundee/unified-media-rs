@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n                SELECT id AS \"id!: i64\", media_item_id, media_item_type, title, imdb_id, media_path,\n                       language, forced AS \"forced!: i64\", hi AS \"hi!: i64\", status,\n                       subtitle_file_id, subtitle_path, created_at AS \"created_at!: i64\",\n                       updated_at AS \"updated_at!: i64\"\n                FROM subtitle_wants\n                WHERE status = ?\n                ORDER BY created_at DESC\n                LIMIT 200\n                ",
+  "query": "\n                SELECT id AS \"id!: i64\", media_item_id, media_item_type, title, imdb_id, media_path,\n                       language, forced AS \"forced!: i64\", hi AS \"hi!: i64\", status,\n                       subtitle_file_id, subtitle_path, created_at AS \"created_at!: i64\",\n                       updated_at AS \"updated_at!: i64\"\n                FROM subtitle_wants\n                WHERE status = ?\n                ORDER BY created_at DESC, id DESC\n                LIMIT 200 OFFSET ?\n                ",
   "describe": {
     "columns": [
       {
@@ -75,7 +75,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       true,
@@ -94,5 +94,5 @@
       false
     ]
   },
-  "hash": "81d8bf2a13ef91fb5858587cbcffa0c0409bea7376db941a01d6c46dd7fc487e"
+  "hash": "333700b425904fb352177c98352301ef38dd39c6197a7646d08277c0a317f5c1"
 }

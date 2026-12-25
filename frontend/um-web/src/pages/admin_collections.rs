@@ -8,7 +8,7 @@ use crate::api::{self, Method};
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
-use crate::ui::{action_failed, enc, load_failed};
+use crate::ui::{action_failed, counted, enc, load_failed};
 
 fn relative(ms: i64) -> String {
     let mins = (crate::ui::now_ms() - ms) / 60_000;
@@ -35,6 +35,7 @@ pub fn Collections() -> impl IntoView {
     let busy = RwSignal::new(None::<i64>);
     let sync_msg = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
+    let failed = RwSignal::new(false);
     let query = RwSignal::new(String::new());
     let results = RwSignal::new(Vec::<Value>::new());
     let searching = RwSignal::new(false);
@@ -51,8 +52,10 @@ pub fn Collections() -> impl IntoView {
                 Ok(d) => {
                     let _ = collections
                         .try_set(d["collections"].as_array().cloned().unwrap_or_default());
+                    let _ = failed.try_set(false);
                 }
                 Err(e) => {
+                    let _ = failed.try_set(true);
                     let _ = error.try_set(Some(load_failed("the collections", &e)));
                 }
             }
@@ -205,7 +208,7 @@ pub fn Collections() -> impl IntoView {
                 <h1 class="text-2xl font-bold text-foreground">"Movie Collections"</h1>
                 <p class="text-sm text-muted-foreground -mt-6">"Monitor a TMDB franchise as a unit. Every film is auto-added to the want list, including future entries discovered by the daily re-sync."</p>
                 {move || error.get().map(|e| view! {
-                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">
+                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 light:text-red-700">
                         {e}
                         <button on:click=move |_| error.set(None) class="ml-3 underline text-xs">"dismiss"</button>
                     </div>
@@ -268,13 +271,13 @@ pub fn Collections() -> impl IntoView {
                 </section>
                 {move || sync_msg.get().map(|m| view! { <p class="text-xs text-muted-foreground">{m}</p> })}
                 <section>
-                    <h2 class="text-lg font-semibold text-foreground mb-3">{move || if loading.get() { "Monitored Collections ".to_owned() } else { format!("Monitored Collections ({})", collections.get().len()) }}</h2>
+                    <h2 class="text-lg font-semibold text-foreground mb-3">{move || if loading.get() { "Monitored Collections ".to_owned() } else { counted("Monitored Collections", failed.get(), collections.get().len()) }}</h2>
                     {move || {
                         if loading.get() {
                             return icons::loader2("h-5 w-5 animate-spin text-muted-foreground").into_any();
                         }
                         let list = collections.get();
-                        if list.is_empty() && error.get().is_some() {
+                        if list.is_empty() && failed.get() {
                             return ().into_any();
                         }
                         if list.is_empty() {
@@ -301,7 +304,7 @@ pub fn Collections() -> impl IntoView {
                                                 <tr>
                                                     <td class="px-4 py-2 font-medium text-foreground">
                                                         {name.clone()}
-                                                        {err.map(|e| view! { <span class="ml-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 border border-red-500/30" title=e>"error"</span> })}
+                                                        {err.map(|e| view! { <span class="ml-2 inline-flex rounded-full px-2 py-0.5 text-xs font-medium bg-red-500/20 text-red-400 light:text-red-700 border border-red-500/30" title=e>"error"</span> })}
                                                     </td>
                                                     <td class="px-4 py-2 text-muted-foreground font-mono text-xs">{n(&c, "tmdb_collection_id") as i64}</td>
                                                     <td class="px-4 py-2 text-muted-foreground">{qp_name}</td>
