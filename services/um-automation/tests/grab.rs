@@ -825,7 +825,7 @@ async fn a_season_item_is_searched_with_the_daily_cap_applied() {
     let db = TestDb::new().await.expect("db");
     let item_id = seed_titled(&db, "tv", "The Bear", 2022, 136315).await;
     sqlx::query(
-        "UPDATE monitored_items SET scope_type = 'season', scope_key = 's2', scope_seasons = '[2]'
+        "UPDATE monitored_items SET scope_type = 'seasons', scope_key = 's:2', scope_seasons = '[2]'
          WHERE id = ?",
     )
     .bind(item_id)

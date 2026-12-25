@@ -189,7 +189,7 @@ mod tests {
         assert!(names("Tara.2024.720p", "Țara"));
         assert!(names("Lorinc.2020.1080p", "Lőrinc"));
         // An accent stored as its own character after the letter.
-        assert!(names("Pokemon.S01E01.1080p", "Poke\u{301}mon"));
+        assert!(names("Leon.1994.1080p", "Le\u{301}on"));
     }
 
     #[test]
