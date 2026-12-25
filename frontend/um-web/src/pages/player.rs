@@ -26,7 +26,12 @@ use leptos_router::hooks::{use_navigate, use_params_map};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{api, dialog::focus_trap, icons, prefs::use_prefs};
+use crate::{
+    api,
+    dialog::{close_outside, focus_trap},
+    icons,
+    prefs::use_prefs,
+};
 
 // ---------------------------------------------------------------------------
 // The playback description
@@ -312,9 +317,12 @@ fn preferred_audio_rel(streams: &[AudioStream], pref: &str, fallback: i64) -> i6
     if pref.is_empty() {
         return fallback;
     }
+    // The file's default track first, when it is in that language: it needs no conversion, and an
+    // earlier one is often a commentary.
     streams
         .iter()
-        .find(|a| language_matches(&a.language, pref))
+        .filter(|a| language_matches(&a.language, pref))
+        .min_by_key(|a| a.rel_index != fallback)
         .map(|a| a.rel_index)
         .unwrap_or(fallback)
 }
@@ -345,6 +353,14 @@ fn preferred_sub_index(tracks: &[(String, String, bool, bool, bool)], pref: &str
         .unwrap_or(first) as i64
 }
 
+/// The subtitle track after `cur` (`-1` is off) that can be shown, going round through off.
+#[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
+fn next_sub(usable: &[bool], cur: i64) -> i64 {
+    ((cur + 1).max(0)..usable.len() as i64)
+        .find(|i| usable[*i as usize])
+        .unwrap_or(-1)
+}
+
 // ---------------------------------------------------------------------------
 // The browser side: the video element, hls.js, fullscreen
 // ---------------------------------------------------------------------------
@@ -357,7 +373,7 @@ pub struct V(pub NodeRef<leptos::html::Video>);
 impl V {
     #[cfg(feature = "hydrate")]
     pub fn el(&self) -> Option<web_sys::HtmlVideoElement> {
-        self.0.get_untracked()
+        self.0.try_get_untracked().flatten()
     }
     /// Whether the element is still on the page.
     pub fn present(&self) -> bool {
@@ -470,7 +486,8 @@ impl V {
         }
         false
     }
-    /// Show text track `i` and hide the rest (`-1` hides all).
+    /// Show text track `i` and turn the rest off (`-1` for all). Off rather than hidden: the browser
+    /// fetches the text of a hidden track, and each embedded one is a separate job for the server.
     pub fn show_track(&self, i: i64) {
         #[cfg(feature = "hydrate")]
         if let Some(v) = self.el() {
@@ -480,7 +497,7 @@ impl V {
                     t.set_mode(if n as i64 == i {
                         web_sys::TextTrackMode::Showing
                     } else {
-                        web_sys::TextTrackMode::Hidden
+                        web_sys::TextTrackMode::Disabled
                     });
                 }
             }
@@ -493,9 +510,12 @@ impl V {
         }
         1.0
     }
+    /// Set the speed, for this stream and any the element is given after it: loading a stream puts
+    /// the speed back to the element's default one.
     pub fn set_rate(&self, r: f64) {
         #[cfg(feature = "hydrate")]
         if let Some(v) = self.el() {
+            v.set_default_playback_rate(r);
             v.set_playback_rate(r);
         }
     }
@@ -596,6 +616,11 @@ mod hls {
         }
     }
 
+    /// Whether hls.js is feeding the video.
+    pub fn live() -> bool {
+        CURRENT.with(|c| c.borrow().is_some())
+    }
+
     pub fn with(f: impl FnOnce(&JsValue)) {
         CURRENT.with(|c| {
             if let Some((h, _)) = c.borrow().as_ref() {
@@ -657,6 +682,18 @@ mod hls {
     }
 }
 
+/// Take the keyboard's focus off a control, so the next key is the player's.
+#[allow(unused_variables)]
+fn blur(target: Option<leptos::web_sys::EventTarget>) {
+    #[cfg(feature = "hydrate")]
+    {
+        use wasm_bindgen::JsCast;
+        if let Some(el) = target.and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = el.blur();
+        }
+    }
+}
+
 #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
 fn is_fullscreen() -> bool {
     #[cfg(feature = "hydrate")]
@@ -670,15 +707,16 @@ fn is_fullscreen() -> bool {
 }
 
 #[allow(unused_variables)]
-fn toggle_fullscreen(container: NodeRef<leptos::html::Div>, video: V) {
+fn toggle_fullscreen(video: V) {
     #[cfg(feature = "hydrate")]
     {
         let orientation = js::get(&js::window(), "screen").and_then(|s| js::get(&s, "orientation"));
         if !is_fullscreen() {
-            let Some(el) = container.get_untracked() else {
+            // The whole page rather than the player's own box, which is gone when the next episode
+            // starts and would take full screen with it.
+            let Some(el) = js::get(&js::document(), "documentElement") else {
                 return;
             };
-            let el: wasm_bindgen::JsValue = el.into();
             let entered = js::call(&el, "requestFullscreen", &[]);
             leptos::task::spawn_local(async move {
                 use wasm_bindgen::JsCast;
@@ -699,17 +737,38 @@ fn toggle_fullscreen(container: NodeRef<leptos::html::Div>, video: V) {
                 }
             });
         } else {
-            if let Some(o) = orientation {
-                js::call(&o, "unlock", &[]);
-            }
-            let doc = js::document();
-            if js::get(&doc, "fullscreenElement").is_some() {
-                js::quiet(js::call(&doc, "exitFullscreen", &[]));
-            } else {
-                js::call(&doc, "webkitExitFullscreen", &[]);
-            }
+            exit_fullscreen();
         }
     }
+}
+
+/// Full screen inside the Android app only fills its window, under the clock and signal icons, so
+/// the app (`MainActivity.kt`) is told to hide them. Anywhere else there is nobody to tell.
+#[cfg(feature = "hydrate")]
+pub fn tell_shell() {
+    if let Some(shell) = js::get(&js::window(), "UnifiedShell") {
+        js::call(&shell, "setFullscreen", &[is_fullscreen().into()]);
+    }
+}
+
+fn exit_fullscreen() {
+    unlock_orientation();
+    #[cfg(feature = "hydrate")]
+    {
+        let doc = js::document();
+        if js::get(&doc, "fullscreenElement").is_some() {
+            js::quiet(js::call(&doc, "exitFullscreen", &[]));
+        } else if js::get(&doc, "webkitFullscreenElement").is_some() {
+            js::call(&doc, "webkitExitFullscreen", &[]);
+        }
+    }
+}
+
+thread_local! {
+    /// How many player pages are on screen: 0 or 1, and 2 for a moment between two of them.
+    static PLAYERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The volume and mute of the last player, for the next episode's.
+    static VOLUME: std::cell::Cell<(f64, bool)> = const { std::cell::Cell::new((1.0, false)) };
 }
 
 fn unlock_orientation() {
@@ -719,10 +778,27 @@ fn unlock_orientation() {
     }
 }
 
-fn history_back() {
+/// Go back a page; false when this is the first one (a link opened in a new window).
+fn history_back() -> bool {
     #[cfg(feature = "hydrate")]
     if let Some(h) = js::get(&js::window(), "history") {
-        js::call(&h, "back", &[]);
+        if js::get(&h, "length").and_then(|n| n.as_f64()) > Some(1.0) {
+            js::call(&h, "back", &[]);
+            return true;
+        }
+    }
+    false
+}
+
+/// Send a JSON body as the page goes away, when an ordinary request would be dropped.
+#[cfg(feature = "hydrate")]
+fn send_beacon(url: &str, body: &Value) {
+    if let Some(n) = js::get(&js::window(), "navigator") {
+        js::call(
+            &n,
+            "sendBeacon",
+            &[url.into(), body.to_string().as_str().into()],
+        );
     }
 }
 
@@ -763,7 +839,23 @@ pub fn Play() -> impl IntoView {
 fn PlayerPage(series_redirect: bool) -> impl IntoView {
     let params = use_params_map();
     let data = RwSignal::new(None::<Playback>);
-    let missing = RwSignal::new(false);
+    // Why there is nothing to play, once that is known.
+    let failed = RwSignal::new(None::<u16>);
+    let again = RwSignal::new(0u32);
+    // Leaving the player leaves full screen; going on to another title does not.
+    Effect::new(move |done: Option<()>| {
+        if done.is_none() {
+            PLAYERS.with(|n| n.set(n.get() + 1));
+        }
+    });
+    on_cleanup(move || {
+        PLAYERS.with(|n| n.set(n.get().saturating_sub(1)));
+        crate::browser::after(300, || {
+            if PLAYERS.with(|n| n.get()) == 0 {
+                exit_fullscreen();
+            }
+        });
+    });
     let goto = RwSignal::new(None::<String>);
     {
         let navigate = use_navigate();
@@ -773,36 +865,50 @@ fn PlayerPage(series_redirect: bool) -> impl IntoView {
             }
         });
     }
+    let asked = StoredValue::new(0u64);
     Effect::new(move |_| {
         let id = params.read().get("id").unwrap_or_default();
+        let _ = again.get();
         data.set(None);
-        missing.set(false);
+        failed.set(None);
+        let turn = asked.try_update_value(|n| {
+            *n += 1;
+            *n
+        });
+        // An answer for a title that has since been left must not replace the one on screen.
+        let current = move || asked.try_get_value() == turn;
         leptos::task::spawn_local(async move {
-            match api::get::<Playback>(&format!(
+            let answer = api::get::<Playback>(&format!(
                 "/api/media/items/{}/playback",
                 crate::ui::enc(&id)
             ))
-            .await
-            {
+            .await;
+            if !current() {
+                return;
+            }
+            match answer {
                 Ok(d) => {
                     let _ = data.try_set(Some(d));
                 }
-                Err(_) => {
+                Err(e) => {
                     // /play/{series} goes to the series page, as the reference's did.
-                    if series_redirect {
+                    if series_redirect && e.status == 404 {
                         if let Ok(item) =
                             api::get::<Value>(&format!("/api/media/items/{}", crate::ui::enc(&id)))
                                 .await
                         {
-                            if item["type"].as_str() == Some("series")
-                                || item["item"]["type"].as_str() == Some("series")
+                            if current()
+                                && (item["type"].as_str() == Some("series")
+                                    || item["item"]["type"].as_str() == Some("series"))
                             {
                                 let _ = goto.try_set(Some(format!("/browse/{id}")));
                                 return;
                             }
                         }
                     }
-                    let _ = missing.try_set(true);
+                    if current() {
+                        let _ = failed.try_set(Some(e.status));
+                    }
                 }
             }
         });
@@ -818,10 +924,18 @@ fn PlayerPage(series_redirect: bool) -> impl IntoView {
         <Title text=title />
         <div class="fixed inset-0 bg-black">
             {move || {
-                if missing.get() {
+                if let Some(status) = failed.get() {
+                    let message = match status {
+                        404 => "This title could not be found.",
+                        401 | 403 => "You need to sign in to watch this.",
+                        _ => "This title could not be loaded. Check your connection and try again.",
+                    };
                     return view! {
-                        <div class="flex h-full flex-col items-center justify-center gap-4 text-white">
-                            <p class="text-lg font-semibold">"This title could not be found."</p>
+                        <div class="flex h-full flex-col items-center justify-center gap-4 p-6 text-center text-white">
+                            <p class="text-lg font-semibold">{message}</p>
+                            {(status != 404).then(|| view! {
+                                <button on:click=move |_| again.update(|n| *n += 1) class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-zinc-200">"Try Again"</button>
+                            })}
                             <a href="/" class="rounded-lg bg-zinc-700 px-4 py-2 text-sm hover:bg-zinc-600">"Go home"</a>
                         </div>
                     }
@@ -847,7 +961,6 @@ fn PlayerPage(series_redirect: bool) -> impl IntoView {
 pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let prefs = use_prefs();
     let video_ref = NodeRef::<leptos::html::Video>::new();
-    let container = NodeRef::<leptos::html::Div>::new();
     let v = V(video_ref);
     let item_id = data.item_id.clone();
     let server_audio_rel = data.server_default_audio_rel();
@@ -861,7 +974,15 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         let navigate = use_navigate();
         Effect::new(move |_| {
             if let Some(url) = goto.get() {
-                navigate(&url, Default::default());
+                // In place of this page, so Back from the next episode (or the dashboard at the
+                // end) does not start the one that just finished again.
+                navigate(
+                    &url,
+                    leptos_router::NavigateOptions {
+                        replace: true,
+                        ..Default::default()
+                    },
+                );
             }
         });
     }
@@ -903,7 +1024,14 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let active_sub = RwSignal::new(-1i64);
     let sub_menu = RwSignal::new(false);
     let sub_search = RwSignal::new(false);
-    let extra = RwSignal::new(Vec::<(i64, String, String)>::new());
+    // Added this session: want id, label, language, and when, which makes a second pick for the same
+    // want a new address, not the text the browser already has.
+    let extra = RwSignal::new(Vec::<(i64, String, String, i64)>::new());
+    // The addresses of subtitle tracks that would not load.
+    let failed_subs = RwSignal::new(Vec::<String>::new());
+    let quality_menu = RwSignal::new(false);
+    let ab_loop = super::player_tools::AbLoopState::new(v, current);
+    let sound = super::player_tools::Sound::new(v);
     let audio_rel = RwSignal::new(server_audio_rel);
     let audio_menu = RwSignal::new(false);
     let stats = RwSignal::new(false);
@@ -917,6 +1045,12 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let resume_target = StoredValue::new(None::<(f64, u8)>);
     let pending_seek = StoredValue::new(None::<f64>);
     let last_ticks = StoredValue::new(-1i64);
+    // Where the last "stopped" report was, so one stop is not counted as two plays.
+    let last_stop = StoredValue::new(None::<i64>);
+    // When picture or sound decoding was last recovered, and how many times running.
+    let recovered = StoredValue::new((0.0f64, 0u8));
+    // This touch only brings the controls back.
+    let waking_tap = StoredValue::new(false);
     let ended = StoredValue::new(false);
     let scrubbing = StoredValue::new(false);
     let hide_gen = StoredValue::new(0u64);
@@ -927,12 +1061,27 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     // stopped after the element is already gone, so it reads these instead.
     let last_pos = StoredValue::new((0.0f64, 0.0f64));
     let now = move || {
+        let last = last_pos.try_get_value().unwrap_or_default();
+        // Between two streams the element is at 0:00; the viewer is where the next one will start.
+        if let Some(t) = pending_seek.try_get_value().flatten() {
+            return (t, last.1);
+        }
         if v.present() {
             (v.time(), v.duration())
         } else {
-            last_pos.try_get_value().unwrap_or_default()
+            last
         }
     };
+    let moved = move || {
+        if !is_alive() {
+            return;
+        }
+        let dur = v.duration();
+        last_pos.update_value(|p| *p = (v.time(), if dur > 0.0 { dur } else { p.1 }));
+    };
+    // There is a saved spot and playback has not been sent to it (or away from it) yet. The element
+    // says it is playing, at 0:00, before the jump can be made.
+    let unplaced = move || resume_seconds > 30.0 && !resume_applied.try_get_value().unwrap_or(true);
     let ticks = move || (now().0 * 10_000_000.0).round() as i64;
     let post_progress = move |body: Value| {
         leptos::task::spawn_local(async move {
@@ -943,6 +1092,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let id_progress = StoredValue::new(id_p);
     // True once the resume jump (if any) has landed; otherwise tries it again, up to 20 times.
     let resume_settled = move || -> bool {
+        if unplaced() || pending_seek.try_get_value().flatten().is_some() {
+            return false;
+        }
         match resume_target.try_get_value().flatten() {
             None => true,
             Some((t, tries)) if v.time() < t - 5.0 && tries < 20 => {
@@ -981,20 +1133,50 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         }
         post_progress(body);
     };
-    let report_stop = move || {
+    // The "stopped" report, or `None` when there is nothing to say.
+    let stop_body = move || -> Option<Value> {
         progress_gen.try_update_value(|g| *g += 1);
-        if resume_target
-            .try_get_value()
-            .flatten()
-            .is_some_and(|(t, _)| v.time() < t - 5.0)
-        {
-            return; // left before the resume jump landed: keep the saved spot
-        }
         let (time, dur) = now();
+        if unplaced()
+            || resume_target
+                .try_get_value()
+                .flatten()
+                .is_some_and(|(t, _)| time < t - 5.0)
+        {
+            return None; // left before the resume jump landed: keep the saved spot
+        }
         let t = (time * 10_000_000.0).round() as i64;
+        if last_stop.try_get_value().flatten() == Some(t) {
+            return None;
+        }
+        last_stop.try_set_value(Some(t));
         let remaining = if dur > 0.0 { (dur - time) / dur } else { 1.0 };
         let id = id_progress.try_get_value().unwrap_or_default();
-        post_progress(json!({ "mediaId": id, "positionTicks": t, "played": remaining < 0.05 }));
+        Some(json!({ "mediaId": id, "positionTicks": t, "played": remaining < 0.05 }))
+    };
+    let report_stop = move || {
+        if let Some(body) = stop_body() {
+            post_progress(body);
+        }
+    };
+    // Leaving the page (not unloading it) also reports where the viewer stopped. This has to come
+    // before the clean-up that takes the stream away, which puts the element back at 0:00.
+    on_cleanup(move || {
+        if started.try_get_value().unwrap_or(false) {
+            report_stop();
+        }
+    });
+    // Hold the viewer's place for the next stream to start at.
+    let keep_place = move || {
+        if unplaced() || pending_seek.get_value().is_some() {
+            return;
+        }
+        let place = resume_target.get_value().map(|(t, _)| t).or_else(|| {
+            let t = v.time();
+            let t = if t > 0.0 { t } else { last_pos.get_value().0 };
+            (started.get_value() || t > 0.0).then_some(t)
+        });
+        pending_seek.set_value(place);
     };
 
     let show_controls = move || {
@@ -1003,12 +1185,75 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             *g += 1;
             *g
         });
-        crate::browser::after(3000, move || {
-            if is_alive() && hide_gen.try_get_value() == gen {
-                let _ = controls.try_set(false);
+        leptos::task::spawn_local(async move {
+            loop {
+                crate::browser::sleep(3000).await;
+                if !is_alive() || hide_gen.try_get_value() != gen {
+                    return;
+                }
+                // Not while paused, or out from under an open menu.
+                let held = v.paused()
+                    || sub_menu.get_untracked()
+                    || audio_menu.get_untracked()
+                    || quality_menu.get_untracked();
+                if !held {
+                    controls.set(false);
+                    return;
+                }
             }
         });
     };
+
+    // Decoding failed: start the decoder again where it was, unless that is not helping.
+    #[cfg_attr(not(feature = "hydrate"), allow(unused_variables))]
+    let recover = move |details: &str| {
+        let (at, times) = recovered.get_value();
+        let clock = crate::ui::now_ms() as f64;
+        if clock - at < 500.0 && times > 0 {
+            return; // the element and hls.js both reported the same failure
+        }
+        let times = if clock - at < 30_000.0 { times + 1 } else { 1 };
+        recovered.set_value((clock, times));
+        if times > 2 || details == "manifestIncompatibleCodecsError" {
+            loading.set(false);
+            error.set(Some(
+                "Video decoding failed. The file may use an unsupported codec.".into(),
+            ));
+            return;
+        }
+        #[cfg(feature = "hydrate")]
+        {
+            let paused = v.paused();
+            keep_place();
+            hls::with(|h| {
+                js::call(h, "recoverMediaError", &[]);
+            });
+            track_set.update(|n| *n += 1);
+            if !paused {
+                v.play(|| {});
+            }
+        }
+    };
+
+    // Saved settings and the last player's volume, before the first stream.
+    Effect::new(move |done: Option<()>| {
+        if done.is_some() {
+            return;
+        }
+        let (vol, mute) = VOLUME.with(|x| x.get());
+        v.set_volume(vol);
+        v.set_muted(mute);
+        volume.set(vol);
+        muted.set(mute);
+        super::player_tools::restore(v, rate, filter, transform, alignment);
+        sound.load();
+    });
+    Effect::new(move |before: Option<()>| {
+        let now = (volume.get(), muted.get());
+        if before.is_some() {
+            VOLUME.with(|x| x.set(now));
+        }
+    });
 
     // Start (or restart) the stream whenever the URL changes or "Try again" is pressed.
     Effect::new(move |_| {
@@ -1099,10 +1344,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                                 )
                             }
                         } else if e.kind == "mediaError" {
-                            hls::with(|h| {
-                                js::call(h, "recoverMediaError", &[]);
-                            });
-                            track_set.update(|n| *n += 1);
+                            recover(&e.details);
                             return;
                         } else {
                             format!(
@@ -1138,6 +1380,24 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         {
             hls::destroy();
             super::player_tools::audio::close();
+        }
+    });
+    // Let go of a file the browser is still downloading (and, on a TV, of its one decoder) rather
+    // than leave that to the garbage collector.
+    #[cfg(feature = "hydrate")]
+    Effect::new(move |done: Option<()>| {
+        if done.is_none() {
+            if let Some(el) = v.el() {
+                let el = send_wrapper::SendWrapper::new(el);
+                on_cleanup(move || {
+                    let el = el.take();
+                    crate::browser::after(0, move || {
+                        let _ = el.pause();
+                        let _ = el.remove_attribute("src");
+                        el.load();
+                    });
+                });
+            }
         }
     });
 
@@ -1176,8 +1436,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     // Start the stream for the chosen quality and audio track where the viewer is now. Before
     // anything has played that is nowhere, unless the resume jump has already landed.
     let switch_stream = move || {
-        let t = v.time();
-        pending_seek.set_value((started.get_value() || t > 0.0).then_some(t));
+        keep_place();
         let (url, is_hls) = d.with_value(|d| {
             quality.with_untracked(|q| stream_for(d, q.as_ref(), audio_rel.get_untracked()))
         });
@@ -1186,6 +1445,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         retry.update(|r| *r += 1);
     };
     let change_quality = move |q: Quality| {
+        if quality.with_untracked(|now| now.as_ref() == Some(&q)) {
+            return;
+        }
         quality.set(Some(q));
         switch_stream();
     };
@@ -1235,8 +1497,8 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let tracks = Memo::new(move |_| {
         let mut all = base_tracks.get_value();
         extra.with(|x| {
-            all.extend(x.iter().map(|(want, label, lang)| Track {
-                src: format!("/api/media/subtitles/want/{want}"),
+            all.extend(x.iter().map(|(want, label, lang, at)| Track {
+                src: format!("/api/media/subtitles/want/{want}?v={at}"),
                 label: label.clone(),
                 lang: lang.clone(),
                 extractable: true,
@@ -1292,9 +1554,31 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         crate::browser::after(0, move || {
             if is_alive() {
                 v.show_track(i);
+                // The delay may have changed while this track was off.
+                super::player_tools::shift_cues(v, sub_delay.get_untracked());
             }
         });
     });
+
+    let choose_sub = move |i: i64| {
+        // One that would not load gets another go.
+        let src = tracks.with_untracked(|t| t.get(i as usize).map(|t| t.src.clone()));
+        if src.is_some_and(|s| failed_subs.with_untracked(|f| f.contains(&s))) {
+            failed_subs.set(Vec::new());
+            track_set.update(|n| *n += 1);
+        }
+        active_sub.set(i);
+    };
+    let sub_failed = move |set: u32, src: &str| {
+        if !is_alive() || set != track_set.get_untracked() {
+            return;
+        }
+        failed_subs.update(|f| f.push(src.to_owned()));
+        let shown = active_sub.get_untracked();
+        if tracks.with_untracked(|t| t.get(shown as usize).is_some_and(|t| t.src == src)) {
+            active_sub.set(-1);
+        }
+    };
 
     let toggle_play = move || {
         if v.paused() {
@@ -1304,6 +1588,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         }
     };
     let seek_to = move |t: f64| {
+        if pending_seek.get_value().is_some() {
+            return; // between two streams there is nothing to move
+        }
+        resume_target.set_value(None);
         let t = t.clamp(0.0, v.duration().max(0.0));
         v.set_time(t);
         current.set(t);
@@ -1325,16 +1613,41 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             goto.set(Some(format!("/watch/{}", ep.id)));
         }
     };
+    let next_url = StoredValue::new(data.series_id.as_ref().map(|_| {
+        // Asked for by the episode, whatever the address says.
+        format!(
+            "/api/media/series/{}/next-episode",
+            crate::ui::enc(&item_id)
+        )
+    }));
+    // The N key: the next episode now, wherever this one is.
+    #[cfg_attr(not(feature = "hydrate"), allow(unused_variables))]
+    let skip_to_next = move || {
+        if next_ep.with_untracked(Option::is_some) {
+            play_next();
+            return;
+        }
+        let Some(url) = next_url.get_value() else {
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            if let Ok(Some(ep)) = api::get::<Option<NextEpisode>>(&url).await {
+                let _ = goto.try_set(Some(format!("/watch/{}", ep.id)));
+            }
+        });
+    };
     let resume_at = move |t: f64| {
         resume_applied.set_value(true);
         v.set_time(t);
         resume_target.set_value(Some((t, 0)));
         resume_prompt.set(None);
+        v.play(|| {});
     };
+    // Leaving reports where the viewer stopped as the player is taken down, below.
     let go_back = move || {
-        report_stop();
-        unlock_orientation();
-        history_back();
+        if !history_back() {
+            goto.set(Some("/".to_string()));
+        }
     };
 
     // Keyboard shortcuts (the same keys as Settings → Shortcuts).
@@ -1345,21 +1658,30 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             let target = e
                 .target()
                 .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-            // Typing, or working a box over the video (Space presses its button).
+            let key = e.key();
+            // The browser's own shortcuts: find in page, the address bar, back.
+            if e.ctrl_key() || e.meta_key() || e.alt_key() {
+                return;
+            }
+            // Typing, or working a box over the video (Space presses its button). A slider only
+            // takes the keys that move it.
             if target.is_some_and(|el| {
-                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                    || matches!(el.closest("[role=dialog]"), Ok(Some(_)))
+                let slider = el.get_attribute("type").as_deref() == Some("range");
+                match el.tag_name().as_str() {
+                    "INPUT" if slider => key.starts_with("Arrow"),
+                    "INPUT" | "TEXTAREA" | "SELECT" => true,
+                    _ => matches!(el.closest("[role=dialog]"), Ok(Some(_))),
+                }
             }) {
                 return;
             }
-            let key = e.key();
             let handled = match key.as_str() {
                 " " | "k" | "K" => {
                     toggle_play();
                     true
                 }
                 "f" | "F" => {
-                    toggle_fullscreen(container, v);
+                    toggle_fullscreen(v);
                     true
                 }
                 "m" | "M" => {
@@ -1422,15 +1744,18 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     true
                 }
                 "s" | "S" => {
-                    let count = tracks.with_untracked(|t| t.len() as i64);
-                    if count > 0 {
-                        active_sub
-                            .update(|cur| *cur = if *cur >= count - 1 { -1 } else { *cur + 1 });
-                    }
+                    let usable: Vec<bool> = failed_subs.with_untracked(|f| {
+                        tracks.with_untracked(|t| {
+                            t.iter()
+                                .map(|t| t.extractable && !f.contains(&t.src))
+                                .collect()
+                        })
+                    });
+                    active_sub.set(next_sub(&usable, active_sub.get_untracked()));
                     true
                 }
                 "n" | "N" => {
-                    play_next();
+                    skip_to_next();
                     true
                 }
                 _ => false,
@@ -1446,9 +1771,12 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         let wfs = window_event_listener_untyped("webkitfullscreenchange", move |_| {
             let _ = fullscreen.try_set(is_fullscreen());
         });
-        let unload = window_event_listener(leptos::ev::beforeunload, move |_| {
+        // `pagehide` rather than `beforeunload`, which phones do not send.
+        let unload = window_event_listener_untyped("pagehide", move |_| {
             if started.get_value() {
-                report_stop();
+                if let Some(body) = stop_body() {
+                    send_beacon("/api/media/progress", &body);
+                }
             }
         });
         on_cleanup(move || {
@@ -1457,27 +1785,28 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             unload.remove();
         });
     }
-    // Leaving the page (not unloading it) also reports where the viewer stopped.
-    on_cleanup(move || {
-        if started.try_get_value().unwrap_or(false) {
-            report_stop();
-        }
-    });
-
+    // The element still sends events after the player is gone (it is paused as it leaves the page),
+    // so every handler below checks first.
     let on_loaded_metadata = move |_| {
+        if !is_alive() {
+            return;
+        }
         resolution.set(v.size());
-        // Changing the stream puts the speed back to normal without a ratechange event.
         rate.set(v.rate());
         if let Some(t) = pending_seek.get_value() {
             v.set_time(t);
             pending_seek.set_value(None);
+            resume_target.set_value(Some((t, 0)));
             resume_applied.set_value(true);
             return;
         }
         if resume_seconds > 30.0 && !resume_applied.get_value() {
             match prefs.playback.get_untracked().resume_mode.as_str() {
                 "restart" => resume_applied.set_value(true),
-                "ask" => resume_prompt.set(Some(resume_seconds)),
+                "ask" => {
+                    v.pause();
+                    resume_prompt.set(Some(resume_seconds));
+                }
                 _ => {
                     resume_applied.set_value(true);
                     v.set_time(resume_seconds);
@@ -1487,6 +1816,14 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         }
     };
     let on_error = move |_| {
+        if !is_alive() {
+            return;
+        }
+        #[cfg(feature = "hydrate")]
+        if v.error_code() == 3 && hls::live() {
+            recover("");
+            return;
+        }
         loading.set(false);
         error.set(Some(
             match v.error_code() {
@@ -1499,7 +1836,17 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         ));
     };
     let on_play = move |_| {
+        if !is_alive() {
+            return;
+        }
         playing.set(true);
+        show_controls();
+        sound.apply();
+        last_stop.set_value(None);
+        // Watching again after the end: call off the next episode, and let the end count again.
+        ended.set_value(false);
+        countdown_on.set(false);
+        next_ep.set(None);
         if !started.get_value() {
             started.set_value(true);
             report_start();
@@ -1521,13 +1868,15 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         });
     };
     let on_pause = move |_| {
+        if !is_alive() {
+            return;
+        }
         playing.set(false);
         progress_gen.try_update_value(|g| *g += 1);
         report_progress(true);
     };
-    let series_id = data.series_id.clone();
     let on_ended = move |_| {
-        if ended.get_value() {
+        if !is_alive() || ended.get_value() {
             return;
         }
         ended.set_value(true);
@@ -1539,25 +1888,20 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             goto.set(Some("/".to_string()));
             return;
         }
-        let Some(sid) = series_id.clone() else {
+        let Some(url) = next_url.get_value() else {
             goto.set(Some("/".to_string()));
             return;
         };
         leptos::task::spawn_local(async move {
-            let Ok(Some(ep)) = api::get::<Option<NextEpisode>>(&format!(
-                "/api/media/series/{}/next-episode",
-                crate::ui::enc(&sid)
-            ))
-            .await
-            else {
-                if is_alive() {
-                    goto.set(Some("/".to_string()));
-                }
-                return;
-            };
-            if !is_alive() {
+            let answer = api::get::<Option<NextEpisode>>(&url).await;
+            // Gone, or watching again since.
+            if !is_alive() || !ended.get_value() {
                 return;
             }
+            let Ok(Some(ep)) = answer else {
+                goto.set(Some("/".to_string()));
+                return;
+            };
             if p.auto_play_delay == 0 {
                 goto.set(Some(format!("/watch/{}", ep.id)));
                 return;
@@ -1659,8 +2003,28 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         }
     };
 
+    // Made here and not in the search box, which may be closed before the download is done.
+    let on_added = Callback::new(move |(want, label, lang): (i64, String, String)| {
+        let entry = (want, label, lang, crate::ui::now_ms());
+        let at = extra.try_update(|x| match x.iter().position(|e| e.0 == want) {
+            Some(at) => {
+                x[at] = entry;
+                at
+            }
+            None => {
+                x.push(entry);
+                x.len() - 1
+            }
+        });
+        if let Some(at) = at {
+            active_sub.set(n_embedded + n_downloaded + at as i64);
+            sub_search.set(false);
+            sub_menu.set(false);
+        }
+    });
+
     view! {
-        <div node_ref=container class="fixed inset-0 bg-black" on:mousemove=move |_| show_controls() on:touchstart=move |_| show_controls()>
+        <div class="fixed inset-0 bg-black" on:mousemove=move |_| show_controls() on:touchstart=move |_| show_controls()>
             <div class=move || bar(true)>
                 <div class="flex items-center">
                     <button on:click=move |_| go_back() class="flex items-center gap-2 text-white hover:text-zinc-300 transition-colors" aria-label="Go back">
@@ -1678,13 +2042,13 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 on:loadedmetadata=on_loaded_metadata
                 on:error=on_error
                 on:timeupdate=move |_| {
-                    last_pos.set_value((v.time(), v.duration()));
-                    if !scrubbing.get_value() {
+                    moved();
+                    if is_alive() && !scrubbing.get_value() {
                         current.set(v.time());
                     }
                 }
                 on:durationchange=move |_| {
-                    last_pos.set_value((v.time(), v.duration()));
+                    moved();
                     duration.set(v.duration());
                 }
                 on:play=on_play
@@ -1699,7 +2063,17 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     resume_settled();
                 }
                 on:ended=on_ended
-                on:click=move |_| toggle_play()
+                on:pointerdown=move |ev| {
+                    waking_tap.set_value(ev.pointer_type() == "touch" && !controls.get_untracked())
+                }
+                on:click=move |_| {
+                    // On a phone the first tap only shows the controls.
+                    if waking_tap.get_value() {
+                        waking_tap.set_value(false);
+                    } else {
+                        toggle_play();
+                    }
+                }
             >
                 <For
                     each=move || {
@@ -1707,15 +2081,18 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                         tracks.get().into_iter().map(move |t| (set, t)).collect::<Vec<_>>()
                     }
                     key=|(set, t)| (*set, t.src.clone())
-                    let((_, t))
+                    let((set, t))
                 >
                     <track
                         kind="subtitles"
-                        src=t.src
+                        // A picture-based one is only here to keep the others' places: hls.js has
+                        // the browser ask for every track, and the server cannot send that one.
+                        src=t.extractable.then(|| t.src.clone())
                         label=t.label
                         srclang=t.lang
                         // A track that arrives after a delay was set gets it too.
-                        on:load=move |_| super::player_tools::shift_cues(v, sub_delay.get_untracked())
+                        on:load=move |_| super::player_tools::shift_cues(v, sub_delay.try_get_untracked().unwrap_or(0))
+                        on:error=move |_| sub_failed(set, &t.src)
                     />
                 </For>
             </video>
@@ -1736,6 +2113,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                                 on:click=move |_| {
                                     resume_applied.set_value(true);
                                     resume_prompt.set(None);
+                                    v.play(|| {});
                                 }
                             >"Restart"</button>
                         </div>
@@ -1767,27 +2145,27 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     prop:value=move || current.get()
                     on:input=move |ev| {
                         let t: f64 = event_target_value(&ev).parse().unwrap_or(0.0);
+                        resume_target.set_value(None);
                         current.set(t);
                         v.set_time(t);
                     }
                     on:pointerdown=move |_| scrubbing.set_value(true)
-                    on:pointerup=move |_| scrubbing.set_value(false)
+                    on:pointerup=move |ev| {
+                        scrubbing.set_value(false);
+                        // Give the keyboard back to the shortcuts.
+                        blur(ev.current_target());
+                    }
                     on:pointercancel=move |_| scrubbing.set_value(false)
                     class="w-full mb-3 h-1.5 accent-white cursor-pointer"
                     aria-label="Seek"
                 />
-                <div class="flex items-center gap-1 sm:gap-3 min-w-0">
+                // On a phone the time has its own line: beside it the last buttons (tools, full
+                // screen) were pushed off the edge.
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-1 sm:gap-3 min-w-0">
                     <button on:click=move |_| seek_to(v.time() - 10.0) class="text-white p-1.5 shrink-0 hover:text-zinc-300 transition-colors" aria-label="Rewind 10 seconds">{icons::skip_back("h-5 w-5")}</button>
                     <button
                         on:click=move |ev| {
-                            #[cfg(feature = "hydrate")]
-                            {
-                                use wasm_bindgen::JsCast;
-                                if let Some(b) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) {
-                                    let _ = b.blur();
-                                }
-                            }
-                            let _ = &ev;
+                            blur(ev.current_target());
                             toggle_play();
                         }
                         class="text-white p-1.5 shrink-0 hover:text-zinc-300 transition-colors"
@@ -1812,15 +2190,16 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                             volume.set(vol);
                             muted.set(vol == 0.0);
                         }
+                        on:pointerup=move |ev| blur(ev.current_target())
                         class="w-20 h-1 accent-white cursor-pointer hidden sm:block"
                         aria-label="Volume"
                     />
-                    <span class="text-white text-xs sm:text-sm tabular-nums ml-0.5 sm:ml-1 select-none whitespace-nowrap shrink-0">
+                    <span class="text-white text-xs sm:text-sm tabular-nums ml-0.5 sm:ml-1 select-none whitespace-nowrap shrink-0 order-first basis-full sm:order-none sm:basis-auto">
                         {move || format!("{} / {}", fmt_time(current.get()), fmt_time(duration.get()))}
                     </span>
                     <div class="flex-1" />
 
-                    <div class="relative shrink-0">
+                    <div class="relative shrink-0" use:close_outside=Callback::new(move |()| sub_menu.set(false))>
                         <button
                             on:click=move |_| sub_menu.update(|o| *o = !*o)
                             class=move || format!("p-1.5 shrink-0 transition-colors {}", if active_sub.get() >= 0 { "text-white" } else { "text-zinc-400 hover:text-white" })
@@ -1829,7 +2208,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                             {icons::captions("h-5 w-5")}
                         </button>
                         <Show when=move || sub_menu.get()>
-                            <div class="absolute bottom-9 right-0 bg-zinc-900 border border-zinc-700 rounded-lg py-1 min-w-[10rem] z-40 shadow-xl">
+                            <div class="absolute bottom-9 right-0 bg-zinc-900 border border-zinc-700 rounded-lg py-1 min-w-[10rem] max-w-[60vw] sm:max-w-none max-h-[60vh] overflow-y-auto z-40 shadow-xl">
                                 <button
                                     on:click=move |_| {
                                         active_sub.set(-1);
@@ -1854,18 +2233,20 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                                         };
                                         let label = if t.label.is_empty() { format!("Track {}", i + 1) } else { t.label.clone() };
                                         let image = !t.extractable;
+                                        let src = t.src.clone();
+                                        let broken = move || failed_subs.with(|f| f.contains(&src));
                                         view! {
                                             {heading.map(|h| view! { <p class="px-3 pt-2 pb-0.5 text-[10px] uppercase tracking-wider text-zinc-500">{h}</p> })}
                                             <button
                                                 disabled=image
                                                 on:click=move |_| {
-                                                    active_sub.set(i);
+                                                    choose_sub(i);
                                                     sub_menu.set(false);
                                                 }
                                                 class=format!("flex items-center gap-2 w-full px-3 py-1.5 text-sm text-left transition-colors {}", if image { "opacity-40 cursor-not-allowed" } else { "hover:bg-zinc-800" })
                                             >
                                                 {move || check(active_sub.get() == i)}
-                                                <span class=move || menu_text(active_sub.get() == i)>{label.clone()}{image.then_some(" (image)")}</span>
+                                                <span class=move || menu_text(active_sub.get() == i)>{label.clone()}{image.then_some(" (image)")}{move || broken().then_some(" (would not load)")}</span>
                                             </button>
                                         }
                                     }).collect_view()
@@ -1885,10 +2266,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     </div>
 
                     {has_many_audio.then(|| view! {
-                        <div class="relative shrink-0">
+                        <div class="relative shrink-0" use:close_outside=Callback::new(move |()| audio_menu.set(false))>
                             <button on:click=move |_| audio_menu.update(|o| *o = !*o) class="p-1.5 shrink-0 text-zinc-400 hover:text-white transition-colors" aria-label="Audio track">{icons::languages("h-5 w-5")}</button>
                             <Show when=move || audio_menu.get()>
-                                <div class="absolute bottom-9 right-0 bg-zinc-900 border border-zinc-700 rounded-lg py-1 min-w-[12rem] z-40 shadow-xl">
+                                <div class="absolute bottom-9 right-0 bg-zinc-900 border border-zinc-700 rounded-lg py-1 min-w-[12rem] max-w-[60vw] sm:max-w-none max-h-[60vh] overflow-y-auto z-40 shadow-xl">
                                     {audio_streams.clone().into_iter().map(|a| {
                                         let rel = a.rel_index;
                                         let name = if !a.title.is_empty() { a.title.clone() } else if !a.language.is_empty() { a.language.clone() } else { format!("Track {}", rel + 1) };
@@ -1905,7 +2286,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                         </div>
                     })}
 
-                    {show_quality.then(|| view! { <QualityMenu qualities=quality_list.get_value() current=quality on_change=Callback::new(change_quality) /> })}
+                    {show_quality.then(|| view! { <QualityMenu qualities=quality_list.get_value() current=quality open=quality_menu on_change=Callback::new(change_quality) /> })}
 
                     <button
                         on:click=move |_| tools_open.update(|o| *o = !*o)
@@ -1914,7 +2295,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     >
                         {icons::sliders("h-5 w-5")}
                     </button>
-                    <button on:click=move |_| toggle_fullscreen(container, v) class="text-white p-1.5 shrink-0 hover:text-zinc-300 transition-colors" aria-label=move || if fullscreen.get() { "Exit fullscreen" } else { "Enter fullscreen" }>
+                    <button on:click=move |_| toggle_fullscreen(v) class="text-white p-1.5 shrink-0 hover:text-zinc-300 transition-colors" aria-label=move || if fullscreen.get() { "Exit fullscreen" } else { "Enter fullscreen" }>
                         {move || if fullscreen.get() { icons::minimize("h-5 w-5").into_any() } else { icons::maximize("h-5 w-5").into_any() }}
                     </button>
                 </div>
@@ -1948,7 +2329,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     item_id=tools_item.get_value()
                     item_title=tools_title.get_value()
                     chapters=tools_chapters.get_value()
-                    targets=super::player_tools::Targets { aspect, filter, transform, alignment, rate, sub_delay }
+                    targets=super::player_tools::Targets { aspect, filter, transform, alignment, rate, sub_delay, ab_loop, sound }
                     on_close=Callback::new(move |_| tools_open.set(false))
                 />
             </Show>
@@ -1958,19 +2339,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     item_id=item_for_search.clone()
                     default_language=prefs.playback.get_untracked().subtitle_lang
                     on_close=Callback::new(move |_| sub_search.set(false))
-                    on_added=Callback::new(move |(want, label, lang): (i64, String, String)| {
-                        let existing = extra.with_untracked(|x| x.iter().position(|(w, _, _)| *w == want));
-                        match existing {
-                            Some(at) => active_sub.set(n_embedded + n_downloaded + at as i64),
-                            None => {
-                                let at = extra.with_untracked(|x| x.len()) as i64;
-                                extra.update(|x| x.push((want, label, lang)));
-                                active_sub.set(n_embedded + n_downloaded + at);
-                            }
-                        }
-                        sub_search.set(false);
-                        sub_menu.set(false);
-                    })
+                    on_added=on_added
                 />
             </Show>
 
@@ -1984,6 +2353,8 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                             <button
                                 on:click=move |_| {
                                     error.set(None);
+                                    recovered.set_value((0.0, 0));
+                                    keep_place();
                                     retry.update(|r| *r += 1);
                                 }
                                 class="px-4 py-2 rounded-lg bg-white text-black text-sm font-medium hover:bg-zinc-200 transition-colors"
@@ -2001,9 +2372,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 fn QualityMenu(
     qualities: Vec<Quality>,
     current: RwSignal<Option<Quality>>,
+    open: RwSignal<bool>,
     on_change: Callback<Quality>,
 ) -> impl IntoView {
-    let open = RwSignal::new(false);
     let root = NodeRef::<leptos::html::Div>::new();
     #[cfg(feature = "hydrate")]
     {
@@ -2165,23 +2536,25 @@ fn SubtitleSearch(
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/media/subtitles/grab", body).await {
                 Ok(d) => {
-                    added.update(|a| a.push(file));
+                    let _ = added.try_update(|a| a.push(file));
                     if let Some(left) = d["remaining"].as_i64().filter(|n| *n >= 0) {
-                        notice.set(Some(format!(
+                        let _ = notice.try_set(Some(format!(
                             "Added. {left} OpenSubtitles download(s) left today."
                         )));
                     }
-                    on_added.run((
+                    let _ = on_added.try_run((
                         d["wantId"].as_i64().unwrap_or(0),
                         d["label"].as_str().unwrap_or_default().to_owned(),
                         d["language"].as_str().unwrap_or_default().to_owned(),
                     ));
                 }
-                Err(e) => error.set(Some(if e.message.is_empty() {
-                    format!("Download failed ({})", e.status)
-                } else {
-                    e.message
-                })),
+                Err(e) => {
+                    let _ = error.try_set(Some(if e.message.is_empty() {
+                        format!("Download failed ({})", e.status)
+                    } else {
+                        e.message
+                    }));
+                }
             }
             let _ = grabbing.try_set(None);
         });
@@ -2358,6 +2731,13 @@ mod tests {
         assert_eq!(preferred_audio_rel(&audio, "en", 0), 1);
         assert_eq!(preferred_audio_rel(&audio, "", 0), 0);
         assert_eq!(preferred_audio_rel(&audio, "fr", 0), 0);
+        // The file's default track wins over an earlier one in the same language.
+        let two = [0, 1].map(|rel_index| AudioStream {
+            rel_index,
+            language: "eng".into(),
+            ..Default::default()
+        });
+        assert_eq!(preferred_audio_rel(&two, "en", 1), 1);
         let t = |l: &str, title: &str, forced: bool, ok: bool, def: bool| {
             (l.to_owned(), title.to_owned(), forced, ok, def)
         };
@@ -2372,6 +2752,16 @@ mod tests {
         assert_eq!(preferred_sub_index(&subs[..1], "en"), 0);
         assert_eq!(preferred_sub_index(&subs, ""), -1);
         assert_eq!(preferred_sub_index(&subs, "ja"), -1);
+    }
+
+    #[test]
+    fn the_subtitle_key_skips_tracks_that_cannot_be_shown() {
+        let usable = [false, true, false, true];
+        assert_eq!(next_sub(&usable, -1), 1);
+        assert_eq!(next_sub(&usable, 1), 3);
+        assert_eq!(next_sub(&usable, 3), -1);
+        assert_eq!(next_sub(&[false], -1), -1);
+        assert_eq!(next_sub(&[], -1), -1);
     }
 
     #[test]
