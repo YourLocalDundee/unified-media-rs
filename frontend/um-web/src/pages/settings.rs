@@ -41,7 +41,7 @@ fn Layout(title: &'static str, children: ChildrenFn) -> impl IntoView {
                         {move || auth.is_admin().then(|| view! {
                             <a href="/settings/torrent" class=NAV_LINK>"Torrent"</a>
                             <div class="hidden md:block h-px bg-border my-1"></div>
-                            <a href="/admin" class="flex-shrink-0 rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground transition-colors text-purple-400 [[data-theme=light]_&]:text-purple-700 hover:text-purple-300">"Admin Panel"</a>
+                            <a href="/admin" class="flex-shrink-0 rounded-md px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground transition-colors text-purple-400 light:text-purple-700 hover:text-purple-300">"Admin Panel"</a>
                         })}
                     </nav>
                     <div class="flex-1 min-w-0">{children.with_value(|c| c())}</div>
@@ -317,7 +317,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                         <button on:click=move |_| name_save.run(Method::Patch, "/api/auth/profile/display-name", json!({ "displayName": display.get_untracked() }), 2500) disabled=move || name_save.status.get() == "saving" class=PRIMARY>{save_label(name_save)}</button>
                     </div>
                     {move || (!name_save.error.get().is_empty()).then(|| view! { <p class="text-xs text-destructive">{name_save.error.get()}</p> })}
-                    <Show when=move || name_save.status.get() == "saved"><p class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"Display name updated."</p></Show>
+                    <Show when=move || name_save.status.get() == "saved"><p class="text-xs text-green-500 light:text-green-700">"Display name updated."</p></Show>
                     <p class="text-xs text-muted-foreground">{move || format!("{}/64", display.get().encode_utf16().count())}</p>
                 </div>
                 <div class="flex flex-col gap-1">
@@ -327,7 +327,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                         <button on:click=move |_| email_save.run(Method::Patch, "/api/auth/profile/email", json!({ "email": email.get_untracked() }), 2500) disabled=move || email_save.status.get() == "saving" class=PRIMARY>{save_label(email_save)}</button>
                     </div>
                     {move || (!email_save.error.get().is_empty()).then(|| view! { <p class="text-xs text-destructive">{email_save.error.get()}</p> })}
-                    <Show when=move || email_save.status.get() == "saved"><p class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"Email updated."</p></Show>
+                    <Show when=move || email_save.status.get() == "saved"><p class="text-xs text-green-500 light:text-green-700">"Email updated."</p></Show>
                 </div>
             </section>
 
@@ -339,7 +339,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     {move || (!new_pw.get().is_empty()).then(|| view! {
                         <ul class="space-y-1 pl-1">
                             {password_rules(&new_pw.get(), &user.get_value()).into_iter().map(|(ok, text)| view! {
-                                <li class=format!("flex items-center gap-1.5 text-xs {}", if ok { "text-green-500 [[data-theme=light]_&]:text-green-700" } else { "text-muted-foreground" })>
+                                <li class=format!("flex items-center gap-1.5 text-xs {}", if ok { "text-green-500 light:text-green-700" } else { "text-muted-foreground" })>
                                     <span class="text-base leading-none">{if ok { "✓" } else { "○" }}</span>{text}
                                 </li>
                             }).collect_view()}
@@ -349,7 +349,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     <Show when=move || !confirm_pw.get().is_empty() && new_pw.get() != confirm_pw.get()><p class="text-xs text-destructive">"Passwords do not match."</p></Show>
                     {move || (!pw_error.get().is_empty()).then(|| view! { <p class="text-sm text-destructive">{pw_error.get()}</p> })}
                     {move || (!pw_errors.get().is_empty()).then(|| view! { <ul class="space-y-1">{pw_errors.get().into_iter().map(|e| view! { <li class="text-xs text-destructive">{e}</li> }).collect_view()}</ul> })}
-                    <Show when=move || pw_status.get() == "saved"><p class="text-sm text-green-500 [[data-theme=light]_&]:text-green-700">"Password changed. All other sessions have been signed out."</p></Show>
+                    <Show when=move || pw_status.get() == "saved"><p class="text-sm text-green-500 light:text-green-700">"Password changed. All other sessions have been signed out."</p></Show>
                     <button type="submit" disabled=move || pw_status.get() == "saving" class=PRIMARY>{move || if pw_status.get() == "saving" { "Saving…" } else { "Change Password" }}</button>
                 </form>
             </section>
@@ -376,7 +376,7 @@ fn ProfileForm(p: Value) -> impl IntoView {
                     <p class="text-xs text-muted-foreground">{move || format!("{}/256", bio.get().encode_utf16().count())}</p>
                 </div>
                 {move || (!demo_save.error.get().is_empty()).then(|| view! { <p class="text-xs text-destructive">{demo_save.error.get()}</p> })}
-                <Show when=move || demo_save.status.get() == "saved"><p class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"Profile updated."</p></Show>
+                <Show when=move || demo_save.status.get() == "saved"><p class="text-xs text-green-500 light:text-green-700">"Profile updated."</p></Show>
                 <button
                     on:click=move |_| demo_save.run(Method::Patch, "/api/auth/profile/demographics", json!({ "firstName": first.get_untracked(), "lastName": last.get_untracked(), "bio": bio.get_untracked(), "location": location.get_untracked() }), 2500)
                     disabled=move || demo_save.status.get() == "saving"
@@ -411,7 +411,11 @@ fn Sessions(current: String) -> impl IntoView {
             });
         }
     });
+    let clicks = crate::ui::DoubleClick::new();
     let revoke = move |id: String| {
+        if clicks.is_second() {
+            return;
+        }
         revoking.set(Some(id.clone()));
         error.set(String::new());
         leptos::task::spawn_local(async move {
@@ -681,6 +685,7 @@ fn ThemeSection() -> impl IntoView {
             });
         on_cleanup(move || handle.remove());
     }
+    let clicks = crate::ui::DoubleClick::new();
     let select_theme = move |id: String| {
         theme::apply(&id);
         active.set(id);
@@ -751,6 +756,9 @@ fn ThemeSection() -> impl IntoView {
                             <button
                                 on:click=move |ev| {
                                     ev.stop_propagation();
+                                    if clicks.is_second() {
+                                        return;
+                                    }
                                     let gone = id.get_value();
                                     theme::remove_style(&gone);
                                     custom.update(|l| l.retain(|t| t.id != gone));
@@ -964,7 +972,7 @@ fn ProfileEditor(
                 <p class="text-xs text-muted-foreground mb-2">"Conditions — Required + Exclude = hard-reject. Required = must match. Not required = scoring bonus."</p>
                 {condition_editor(conditions)}
             </div>
-            {move || (!err.get().is_empty()).then(|| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{err.get()}</p> })}
+            {move || (!err.get().is_empty()).then(|| view! { <p class="text-xs text-red-400 light:text-red-700">{err.get()}</p> })}
             <div class="flex gap-2">
                 <button
                     on:click=move |_| {
@@ -1117,7 +1125,7 @@ pub fn Quality() -> impl IntoView {
                                         {(!shared.is_empty()).then(|| view! { <optgroup label="Shared">{shared.iter().map(opt).collect_view()}</optgroup> })}
                                         {(!mine.is_empty()).then(|| view! { <optgroup label="My Profiles">{mine.iter().map(opt).collect_view()}</optgroup> })}
                                     </select>
-                                    {move || (!msg.get().is_empty()).then(|| view! { <span class=if msg.get().starts_with("Failed") { "text-xs text-destructive" } else { "text-xs text-green-500 [[data-theme=light]_&]:text-green-700" }>{msg.get()}</span> })}
+                                    {move || (!msg.get().is_empty()).then(|| view! { <span class=if msg.get().starts_with("Failed") { "text-xs text-destructive" } else { "text-xs text-green-500 light:text-green-700" }>{msg.get()}</span> })}
                                 </div>
                             </section>
                             <section class="space-y-3">
@@ -1151,7 +1159,7 @@ pub fn Quality() -> impl IntoView {
                                                 </div>
                                                 <div class="flex items-center gap-2 shrink-0">
                                                     <button on:click=move |_| { editing.set(Some(id)); creating.set(false); } class="rounded px-2 py-1 text-xs hover:bg-muted text-muted-foreground">"Edit"</button>
-                                                    <button on:click=move |_| delete(id, n2.clone()) class="rounded px-2 py-1 text-xs hover:bg-red-500/10 text-red-400 [[data-theme=light]_&]:text-red-700">"Delete"</button>
+                                                    <button on:click=move |_| delete(id, n2.clone()) class="rounded px-2 py-1 text-xs hover:bg-red-500/10 text-red-400 light:text-red-700">"Delete"</button>
                                                 </div>
                                             </div>
                                         </div>
@@ -1190,8 +1198,8 @@ pub fn Advanced() -> impl IntoView {
         <Layout title="Advanced">
             <div class="space-y-6">
                 <div class="flex items-start gap-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-4">
-                    {crate::icons::alert_triangle("h-5 w-5 text-yellow-500 [[data-theme=light]_&]:text-yellow-800 flex-shrink-0 mt-0.5")}
-                    <p class="text-sm text-yellow-200 [[data-theme=light]_&]:text-yellow-800">"Advanced settings are intended for debugging. Incorrect values may break functionality."</p>
+                    {crate::icons::alert_triangle("h-5 w-5 text-yellow-500 light:text-yellow-800 flex-shrink-0 mt-0.5")}
+                    <p class="text-sm text-yellow-200 light:text-yellow-800">"Advanced settings are intended for debugging. Incorrect values may break functionality."</p>
                 </div>
                 <section class="rounded-lg border border-border bg-card p-6 space-y-3">
                     <h2 class="text-lg font-semibold">"Download Client"</h2>
@@ -1304,7 +1312,7 @@ pub fn About() -> impl IntoView {
                                                 <div>
                                                     <p class="text-xs font-bold uppercase tracking-wide text-muted-foreground mb-1">{heading}</p>
                                                     <ul class="space-y-1">
-                                                        {bullets.into_iter().map(|b| view! { <li class="text-sm text-muted-foreground flex gap-2"><span class="mt-0.5 shrink-0 text-muted-foreground/50">"–"</span><span>{b}</span></li> }).collect_view()}
+                                                        {bullets.into_iter().map(|b| view! { <li class="text-sm text-muted-foreground flex gap-2"><span class="mt-0.5 shrink-0 text-muted-foreground">"–"</span><span>{b}</span></li> }).collect_view()}
                                                     </ul>
                                                 </div>
                                             }).collect_view()}

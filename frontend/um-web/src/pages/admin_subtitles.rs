@@ -9,15 +9,15 @@ use crate::api::{self, Method};
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
-use crate::ui::{action_failed, enc};
+use crate::ui::{action_failed, empty_text, enc, DoubleClick, Pager};
 
 fn status_colour(status: &str) -> &'static str {
     match status {
-        "wanted" => "bg-yellow-600 text-white",
+        "wanted" => "bg-yellow-700 text-white",
         "downloaded" => "bg-green-600 text-white",
-        "skipped" => "bg-zinc-600 text-white",
+        "skipped" => "bg-zinc-600 text-white light:text-foreground",
         "failed" => "bg-red-600 text-white",
-        _ => "bg-zinc-700 text-white",
+        _ => "bg-zinc-700 text-white light:text-foreground",
     }
 }
 
@@ -32,6 +32,16 @@ fn rel(ms: i64) -> String {
     } else {
         format!("{}d ago", d / 86_400_000)
     }
+}
+
+/// How many pages the list with this filter has, from the server's counts; at least one.
+fn pages_of(counts: &Value, filter: &str) -> i64 {
+    let rows = if filter == "all" {
+        n(counts, "total")
+    } else {
+        n(&counts["counts"], filter)
+    };
+    ((rows / n(counts, "pageSize").max(1.0)).ceil() as i64).max(1)
 }
 
 #[component]
@@ -49,9 +59,10 @@ pub fn Subtitles() -> impl IntoView {
     let numbering = RwSignal::new(Vec::<Value>::new());
     let numbering_saving = RwSignal::new(None::<String>);
 
-    // The counts above the tabs are of the unfiltered list. The open tab's own list is asked for
-    // separately, because the server sends only the newest 200 of whatever it is asked for.
-    let everything = RwSignal::new(Vec::<Value>::new());
+    // How many there are of each status, on every page of the list, and how long a page is.
+    let counts = RwSignal::new(None::<Value>);
+    let page = RwSignal::new(1i64);
+    let failed = RwSignal::new(false);
     let newest = StoredValue::new(0u32);
     let fetch_items = move || {
         // `None` once the page has been left.
@@ -62,16 +73,15 @@ pub fn Subtitles() -> impl IntoView {
             return;
         };
         loading.set(true);
-        let f = filter.get_untracked();
+        let (f, at) = (filter.get_untracked(), page.get_untracked());
         leptos::task::spawn_local(async move {
             let answer = async {
-                let all = api::get::<Vec<Value>>("/api/subtitle").await?;
-                let shown = if f == "all" {
-                    all.clone()
-                } else {
-                    api::get::<Vec<Value>>(format!("/api/subtitle?filter={f}")).await?
-                };
-                Ok::<_, api::ApiError>((all, shown))
+                let c = api::get::<Value>("/api/subtitle/counts").await?;
+                let offset = (at - 1) * n(&c, "pageSize") as i64;
+                let f = if f == "all" { "" } else { f };
+                let l = api::get::<Vec<Value>>(format!("/api/subtitle?filter={f}&offset={offset}"))
+                    .await?;
+                Ok::<_, api::ApiError>((c, l))
             }
             .await;
             // Another tab may have been opened meanwhile.
@@ -79,19 +89,26 @@ pub fn Subtitles() -> impl IntoView {
                 return;
             }
             match answer {
-                Ok((all, shown)) => {
-                    everything.set(all);
-                    items.set(shown);
+                Ok((c, l)) => {
+                    let last = pages_of(&c, f);
+                    counts.set(Some(c));
+                    items.set(l);
+                    failed.set(false);
+                    // The last rows of the last page may just have been deleted.
+                    if at > last {
+                        page.set(last);
+                    }
                 }
                 Err(e) => {
-                    let _ = error.try_set(Some(if e.status == 0 {
+                    failed.set(true);
+                    error.set(Some(if e.status == 0 {
                         "Network error".into()
                     } else {
                         "Failed to load subtitles".into()
                     }));
                 }
             }
-            let _ = loading.try_set(false);
+            loading.set(false);
         });
     };
     let fetch_numbering = move || {
@@ -103,6 +120,7 @@ pub fn Subtitles() -> impl IntoView {
     };
     Effect::new(move |started: Option<()>| {
         filter.track();
+        page.track();
         fetch_items();
         if started.is_none() {
             fetch_numbering();
@@ -230,7 +248,11 @@ pub fn Subtitles() -> impl IntoView {
             let _ = downloading.try_set(false);
         });
     };
+    let clicks = DoubleClick::new();
     let skip = move |id: i64| {
+        if clicks.is_second() {
+            return;
+        }
         leptos::task::spawn_local(async move {
             if let Err(e) = api::write::<Value>(
                 Method::Patch,
@@ -268,7 +290,12 @@ pub fn Subtitles() -> impl IntoView {
         }
     };
     let count = move |st: &'static str| {
-        move || everything.with(|l| l.iter().filter(|i| s(i, "status") == st).count())
+        move || {
+            counts.with(|c| match c {
+                Some(c) => (n(&c["counts"], st) as i64).to_string(),
+                None => "—".into(),
+            })
+        }
     };
     let th = "px-4 py-3 font-medium";
     view! {
@@ -287,18 +314,18 @@ pub fn Subtitles() -> impl IntoView {
                             on:click=move |_| recheck()
                             disabled=move || rechecking.get()
                             title="Reset 'skipped' items to 'wanted' so the next download pass re-searches them — OpenSubtitles' catalog grows over time. Also runs automatically every Sunday 2:30 AM."
-                            class="flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-700 text-white text-sm font-medium hover:bg-zinc-600 disabled:opacity-50"
+                            class="flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-700 text-white light:text-foreground text-sm font-medium hover:bg-zinc-600 disabled:opacity-50"
                         >
                             {move || rechecking.get().then(|| icons::loader2("w-4 h-4 animate-spin"))}"Recheck Skipped"
                         </button>
                     </div>
                 </div>
-                {banner(error, "bg-red-900/30 border-red-700 text-red-300 [[data-theme=light]_&]:text-red-700", "text-red-400 [[data-theme=light]_&]:text-red-700 hover:text-red-200")}
-                {banner(scan_result, "bg-green-900/30 border-green-700 text-green-300 [[data-theme=light]_&]:text-green-700", "text-green-400 [[data-theme=light]_&]:text-green-700 hover:text-green-200")}
-                {banner(dl_result, "bg-blue-900/30 border-blue-700 text-blue-300 [[data-theme=light]_&]:text-blue-700", "text-blue-400 [[data-theme=light]_&]:text-blue-700 hover:text-blue-200")}
+                {banner(error, "bg-red-900/30 light:bg-red-100 border-red-700 text-red-300 light:text-red-800", "text-red-400 light:text-red-700 hover:text-red-200")}
+                {banner(scan_result, "bg-green-900/30 light:bg-green-100 border-green-700 text-green-300 light:text-green-800", "text-green-400 light:text-green-700 hover:text-green-200")}
+                {banner(dl_result, "bg-blue-900/30 light:bg-blue-100 border-blue-700 text-blue-300 light:text-blue-800", "text-blue-400 light:text-blue-700 hover:text-blue-200")}
                 {banner(recheck_result, "bg-zinc-800 border-zinc-600 text-zinc-300", "text-zinc-400 hover:text-zinc-200")}
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    {[("Wanted", "wanted", "text-yellow-400 [[data-theme=light]_&]:text-yellow-800"), ("Downloaded", "downloaded", "text-green-400 [[data-theme=light]_&]:text-green-700"), ("Skipped", "skipped", "text-muted-foreground"), ("Failed", "failed", "text-red-400 [[data-theme=light]_&]:text-red-700")].into_iter().map(|(label, st, colour)| view! {
+                    {[("Wanted", "wanted", "text-yellow-400 light:text-yellow-800"), ("Downloaded", "downloaded", "text-green-400 light:text-green-700"), ("Skipped", "skipped", "text-muted-foreground"), ("Failed", "failed", "text-red-400 light:text-red-700")].into_iter().map(|(label, st, colour)| view! {
                         <div class="rounded-xl border border-border bg-card p-4">
                             <p class="text-xs text-muted-foreground">{label}</p>
                             <p class=format!("text-2xl font-bold {colour}")>{count(st)}</p>
@@ -346,7 +373,7 @@ pub fn Subtitles() -> impl IntoView {
                 }}
                 <div class="flex gap-1 border-b border-border">
                     {["all", "wanted", "downloaded", "skipped", "failed"].into_iter().map(|f| view! {
-                        <button on:click=move |_| filter.set(f) class=move || format!("px-4 py-2 text-sm font-medium capitalize transition-colors border-b-2 -mb-px {}", if filter.get() == f { "border-primary text-primary" } else { "border-transparent text-muted-foreground hover:text-foreground" })>{f}</button>
+                        <button on:click=move |_| { page.set(1); filter.set(f); } class=move || format!("px-4 py-2 text-sm font-medium capitalize transition-colors border-b-2 -mb-px {}", if filter.get() == f { "border-primary text-primary" } else { "border-transparent text-muted-foreground hover:text-foreground" })>{f}</button>
                     }).collect_view()}
                 </div>
                 <div class="rounded-xl border border-border bg-card overflow-x-auto">
@@ -356,6 +383,9 @@ pub fn Subtitles() -> impl IntoView {
                         }
                         let f = filter.get();
                         let list = items.get();
+                        if list.is_empty() && failed.get() {
+                            return view! { <div class="text-center p-12 text-muted-foreground text-sm">{empty_text(true, "")}</div> }.into_any();
+                        }
                         if list.is_empty() && f != "all" {
                             return view! { <div class="text-center p-12 text-muted-foreground text-sm">{format!("No {f} subtitles.")}</div> }.into_any();
                         }
@@ -378,11 +408,11 @@ pub fn Subtitles() -> impl IntoView {
                                         view! {
                                             <tr class="hover:bg-muted/30 transition-colors">
                                                 <td class="px-4 py-3 font-medium text-foreground max-w-xs truncate" title=title.clone()>{title.clone()}</td>
-                                                <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs bg-blue-900/40 text-blue-300 [[data-theme=light]_&]:text-blue-700 font-mono">{s(&i, "language")}</span></td>
+                                                <td class="px-4 py-3"><span class="px-2 py-0.5 rounded text-xs bg-blue-900/40 light:bg-blue-100 text-blue-300 light:text-blue-800 font-mono">{s(&i, "language")}</span></td>
                                                 <td class="px-4 py-3 text-muted-foreground">{s(&i, "media_item_type")}</td>
                                                 <td class="px-4 py-3">
                                                     {if imdb.chars().any(|c| c.is_ascii_digit()) {
-                                                        view! { <a href=format!("https://www.imdb.com/title/tt{imdb}") target="_blank" rel="noopener noreferrer" class="text-blue-400 [[data-theme=light]_&]:text-blue-700 hover:underline font-mono text-xs">{format!("tt{imdb}")}</a> }.into_any()
+                                                        view! { <a href=format!("https://www.imdb.com/title/tt{imdb}") target="_blank" rel="noopener noreferrer" class="text-blue-400 light:text-blue-700 hover:underline font-mono text-xs">{format!("tt{imdb}")}</a> }.into_any()
                                                     } else {
                                                         view! { <span class="text-muted-foreground">"—"</span> }.into_any()
                                                     }}
@@ -393,7 +423,7 @@ pub fn Subtitles() -> impl IntoView {
                                                 <td class="px-4 py-3">
                                                     <div class="flex gap-2">
                                                         {(status == "wanted").then(|| view! { <button on:click=move |_| skip(id) class="text-xs px-2 py-1 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-200">"Skip"</button> })}
-                                                        <button on:click=move |_| delete(id) class="text-red-400 [[data-theme=light]_&]:text-red-700 hover:text-red-300" title="Delete">{icons::trash2("w-4 h-4")}</button>
+                                                        <button on:click=move |_| delete(id) class="text-red-400 light:text-red-700 hover:text-red-300" title="Delete">{icons::trash2("w-4 h-4")}</button>
                                                     </div>
                                                 </td>
                                             </tr>
@@ -405,7 +435,22 @@ pub fn Subtitles() -> impl IntoView {
                             .into_any()
                     }}
                 </div>
+                {move || counts.get().map(|c| view! { <Pager pages=pages_of(&c, filter.get()) page=page /> })}
             </div>
         </AdminLayout>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_come_from_the_whole_count() {
+        let counts = json!({ "counts": { "wanted": 200, "skipped": 201, "failed": 0 }, "total": 401, "pageSize": 200 });
+        assert_eq!(pages_of(&counts, "all"), 3);
+        assert_eq!(pages_of(&counts, "wanted"), 1);
+        assert_eq!(pages_of(&counts, "skipped"), 2);
+        assert_eq!(pages_of(&counts, "failed"), 1);
     }
 }

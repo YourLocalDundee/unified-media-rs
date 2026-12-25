@@ -67,24 +67,21 @@ fn status_label(status: &str) -> (&'static str, &'static str) {
     match status {
         "pending" => (
             "Waiting for approval",
-            "bg-yellow-500/15 text-yellow-400 [[data-theme=light]_&]:text-yellow-800",
+            "bg-yellow-500/15 text-yellow-400 light:text-yellow-800",
         ),
         "approved" => (
             "Searching",
-            "bg-blue-500/15 text-blue-400 [[data-theme=light]_&]:text-blue-700",
+            "bg-blue-500/15 text-blue-400 light:text-blue-700",
         ),
         "grabbed" => (
             "Downloading",
-            "bg-indigo-500/15 text-indigo-300 [[data-theme=light]_&]:text-indigo-700",
+            "bg-indigo-500/15 text-indigo-300 light:text-indigo-700",
         ),
         "available" => (
             "In the library",
-            "bg-green-500/15 text-green-400 [[data-theme=light]_&]:text-green-700",
+            "bg-green-500/15 text-green-400 light:text-green-700",
         ),
-        "declined" => (
-            "Declined",
-            "bg-red-500/15 text-red-400 [[data-theme=light]_&]:text-red-700",
-        ),
+        "declined" => ("Declined", "bg-red-500/15 text-red-400 light:text-red-700"),
         _ => ("Unknown", "bg-zinc-700 text-zinc-300"),
     }
 }
@@ -167,11 +164,14 @@ fn BooksPage(
             busy.set(false);
         });
     };
+    let clicks = crate::ui::DoubleClick::new();
     let act = move |method: api::Method, path: String, confirm: Option<String>| {
         if let Some(question) = confirm {
             if !crate::browser::confirm(&question) {
                 return;
             }
+        } else if clicks.is_second() {
+            return;
         }
         busy.set(true);
         message.set(String::new());
@@ -207,12 +207,12 @@ fn BooksPage(
                             prop:value=move || value.get()
                             on:input=move |ev| value.set(event_target_value(&ev))
                             placeholder="Search by title or author..."
-                            class="flex-1 rounded-lg bg-zinc-800 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:ring-2 focus:ring-white/20"
+                            class="flex-1 rounded-lg bg-zinc-800 px-4 py-2.5 text-sm text-white light:text-foreground placeholder-zinc-500 outline-none focus:ring-2 focus:ring-white/20"
                         />
-                        <button type="submit" class="rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-black hover:bg-zinc-200">"Search"</button>
+                        <button type="submit" class="rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-black light:bg-zinc-100 light:text-white hover:bg-zinc-200 light:hover:bg-zinc-200">"Search"</button>
                     </form>
                     <Show when=move || !message.get().is_empty()>
-                        <p class="rounded-md border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300 [[data-theme=light]_&]:text-red-700">{move || message.get()}</p>
+                        <p class="rounded-md border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300 light:text-red-700">{move || message.get()}</p>
                     </Show>
                 </div>
 
@@ -239,7 +239,7 @@ fn BooksPage(
                                                     <button
                                                         disabled=move || busy.get()
                                                         on:click=move |_| request(hit.clone(), format)
-                                                        class="rounded bg-zinc-800 px-2 py-1 text-xs font-medium text-white hover:bg-zinc-700 disabled:opacity-50"
+                                                        class="rounded bg-zinc-800 px-2 py-1 text-xs font-medium text-white light:text-foreground hover:bg-zinc-700 disabled:opacity-50"
                                                     >
                                                         {format!("Get {}", format_label(format).to_lowercase())}
                                                     </button>
@@ -298,12 +298,12 @@ fn BooksPage(
                                                         <span class=format!("rounded px-2 py-1 text-xs font-medium {badge}")>{label}</span>
                                                         {move || (is_admin() && pending).then(|| view! {
                                                             <button disabled=move || busy.get() on:click=move |_| act(api::Method::Post, format!("/api/books/{id}/approve"), None) class="rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500 disabled:opacity-50">"Approve"</button>
-                                                            <button disabled=move || busy.get() on:click=move |_| act(api::Method::Post, format!("/api/books/{id}/decline"), None) class="rounded bg-zinc-700 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-600 disabled:opacity-50">"Decline"</button>
+                                                            <button disabled=move || busy.get() on:click=move |_| act(api::Method::Post, format!("/api/books/{id}/decline"), None) class="rounded bg-zinc-700 px-3 py-1 text-xs font-medium text-white light:text-foreground hover:bg-zinc-600 disabled:opacity-50">"Decline"</button>
                                                         })}
                                                         <button
                                                             disabled=move || busy.get()
                                                             on:click=move |_| act(api::Method::Delete, format!("/api/books/{id}"), Some("Cancel this book request? Anything already downloaded for it is deleted.".to_string()))
-                                                            class="rounded bg-zinc-800 px-3 py-1 text-xs font-medium text-red-400 hover:bg-zinc-700 disabled:opacity-50"
+                                                            class="rounded bg-zinc-800 px-3 py-1 text-xs font-medium text-red-400 light:text-red-700 hover:bg-zinc-700 disabled:opacity-50"
                                                         >
                                                             "Cancel"
                                                         </button>

@@ -12,7 +12,7 @@ use crate::auth::{use_auth, AuthUser};
 use crate::grab::{n, s, torrent_search, GrabConfirm, GrabTarget};
 use crate::models::Request;
 use crate::pages::SignedIn;
-use crate::ui::{action_failed, date, load_failed, LoadError, Loading};
+use crate::ui::{action_failed, date, load_failed, DoubleClick, LoadError, Loading};
 
 // A finished request is not listed: it removes itself once its download is in the library, quick
 // ones included (their 48-hour window still runs from the row, which stays in the database).
@@ -29,19 +29,16 @@ fn status_badge(status: &str) -> (&'static str, &'static str) {
     match status {
         "pending" => (
             "Pending",
-            "bg-yellow-600/30 text-yellow-300 [[data-theme=light]_&]:text-yellow-800",
+            "bg-yellow-600/30 text-yellow-300 light:text-yellow-800",
         ),
         "approved" => (
             "Approved",
-            "bg-blue-600/30 text-blue-300 [[data-theme=light]_&]:text-blue-700",
+            "bg-blue-600/30 text-blue-300 light:text-blue-700",
         ),
-        "declined" => (
-            "Declined",
-            "bg-red-600/30 text-red-300 [[data-theme=light]_&]:text-red-700",
-        ),
+        "declined" => ("Declined", "bg-red-600/30 text-red-300 light:text-red-700"),
         "available" => (
             "Available",
-            "bg-green-600/30 text-green-300 [[data-theme=light]_&]:text-green-700",
+            "bg-green-600/30 text-green-300 light:text-green-700",
         ),
         "expired" => ("Expired", "bg-zinc-600/30 text-zinc-400"),
         _ => ("Unknown", "bg-zinc-600/30 text-zinc-400"),
@@ -282,6 +279,7 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
             set_busy(id, false);
         });
     };
+    let clicks = DoubleClick::new();
     let delete = move |id: i64| {
         if admin_mode.get_untracked() {
             if !crate::browser::confirm("Delete this request? This cannot be undone.") {
@@ -302,6 +300,9 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
                 set_busy(id, false);
             });
         } else {
+            if clicks.is_second() {
+                return;
+            }
             // Optimistic, as the reference: the row goes now, and comes back if the delete fails.
             let Some(at) = all_rows.with_untracked(|r| r.iter().position(|x| x.id == id)) else {
                 return;
@@ -350,15 +351,15 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
 
     view! {
         <div class="mb-8 grid grid-cols-3 gap-3">
-            {stat("Pending", "pending", "text-yellow-400")}
-            {stat("Approved", "approved", "text-blue-400")}
-            {stat("Declined", "declined", "text-red-400")}
+            {stat("Pending", "pending", "text-yellow-400 light:text-yellow-800")}
+            {stat("Approved", "approved", "text-blue-400 light:text-blue-700")}
+            {stat("Declined", "declined", "text-red-400 light:text-red-700")}
         </div>
         <div class="mb-6 flex gap-1 flex-wrap">
             {FILTERS.iter().map(|(value, label)| view! {
                 <a
                     href=format!("/requests?filter={value}")
-                    class=move || if filter.get() == *value { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-white text-black ring-1 ring-zinc-400" } else { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" }
+                    class=move || if filter.get() == *value { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400" } else { "rounded-lg px-4 py-2 text-sm font-medium transition-colors bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white light:hover:text-foreground" }
                 >
                     {*label}
                 </a>
@@ -386,7 +387,7 @@ fn RequestsBody(rows: Vec<Request>, filter: Memo<String>, user: AuthUser) -> imp
                         crate::browser::save("unified-requests-admin-mode", if next { "true" } else { "false" });
                         if !next { expanded.set(None); }
                     }
-                    class=move || if admin_mode.get() { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-purple-600/30 text-purple-300 [[data-theme=light]_&]:text-purple-700 hover:bg-purple-600/40 border border-purple-700/50" } else { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-300 border border-zinc-700" }
+                    class=move || if admin_mode.get() { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-purple-600/30 text-purple-300 light:text-purple-700 hover:bg-purple-600/40 border border-purple-700/50" } else { "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-300 border border-zinc-700" }
                 >
                     <span class=move || format!("relative inline-flex h-4 w-7 items-center rounded-full transition-colors {}", if admin_mode.get() { "bg-purple-500" } else { "bg-zinc-600" })>
                         <span class=move || format!("absolute inline-block h-3 w-3 rounded-full bg-white shadow transition-transform {}", if admin_mode.get() { "translate-x-3.5" } else { "translate-x-0.5" })></span>
@@ -468,9 +469,9 @@ fn slot_meter(label: &'static str, used: usize, max: usize) -> impl IntoView {
                 <div class="flex-1 h-1.5 rounded-full bg-zinc-800">
                     <div class=format!("h-full rounded-full transition-all {}", if full { "bg-red-500" } else { "bg-blue-500" }) style=format!("width: {pct}%")></div>
                 </div>
-                <span class=format!("text-sm font-bold tabular-nums {}", if full { "text-red-400" } else { "text-zinc-300" })>{format!("{used}/{max}")}</span>
+                <span class=format!("text-sm font-bold tabular-nums {}", if full { "text-red-400 light:text-red-700" } else { "text-zinc-300" })>{format!("{used}/{max}")}</span>
             </div>
-            {full.then(|| view! { <p class="text-[10px] text-red-400 mt-1">"Slot full — frees when its request is deleted, or 48 hours after its download finishes"</p> })}
+            {full.then(|| view! { <p class="text-[10px] text-red-400 light:text-red-700 mt-1">"Slot full — frees when its request is deleted, or 48 hours after its download finishes"</p> })}
         </div>
     }
 }
@@ -528,7 +529,7 @@ fn RequestRow(
             <td class="py-3 pl-4 pr-3 w-14">
                 {match req.poster_path.clone().filter(|p| !p.is_empty()) {
                     Some(p) => view! { <img src=format!("https://image.tmdb.org/t/p/w92{p}") alt=req.title.clone() width="44" height="64" class="h-16 w-11 rounded object-cover" /> }.into_any(),
-                    None => view! { <div class="h-16 w-11 rounded bg-zinc-800 flex items-center justify-center text-zinc-600 text-[10px] text-center px-1">"No image"</div> }.into_any(),
+                    None => view! { <div class="h-16 w-11 rounded bg-zinc-800 flex items-center justify-center text-zinc-400 text-[10px] text-center px-1">"No image"</div> }.into_any(),
                 }}
             </td>
             <td class="py-3 px-3">
@@ -561,7 +562,7 @@ fn RequestRow(
             </td>
             <td class="py-3 px-3 hidden sm:table-cell">
                 <div class="flex flex-col gap-0.5">
-                    <span class=format!("inline-flex rounded px-2 py-0.5 text-xs font-semibold {}", if quick { "bg-amber-900/40 text-amber-300 [[data-theme=light]_&]:text-amber-800" } else { "bg-blue-900/30 text-blue-400 [[data-theme=light]_&]:text-blue-700" })>
+                    <span class=format!("inline-flex rounded px-2 py-0.5 text-xs font-semibold {}", if quick { "bg-amber-900/40 light:bg-amber-100 text-amber-300 light:text-amber-800" } else { "bg-blue-900/30 light:bg-blue-100 text-blue-400 light:text-blue-800" })>
                         {if quick { "Quick (48h)" } else { "Long-term" }}
                     </span>
                     <Show when=move || admin_mode.get()>
@@ -577,12 +578,12 @@ fn RequestRow(
                         <button on:click=move |_| on_approve.run(()) disabled=move || busy.get() class="rounded bg-blue-600/80 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                             {move || if busy.get() { "…" } else { "Approve" }}
                         </button>
-                        <button on:click=move |_| on_decline.run(()) disabled=move || busy.get() class="rounded bg-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-zinc-600 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                        <button on:click=move |_| on_decline.run(()) disabled=move || busy.get() class="rounded bg-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-zinc-600 hover:text-white light:hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                             {move || if busy.get() { "…" } else { "Decline" }}
                         </button>
                     </Show>
                     {(is_owner || is_admin).then(|| view! {
-                        <button on:click=move |_| on_delete.run(()) disabled=move || busy.get() title=delete_title class="rounded bg-red-600/20 px-2.5 py-1 text-xs font-medium text-red-400 [[data-theme=light]_&]:text-red-700 hover:bg-red-600/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                        <button on:click=move |_| on_delete.run(()) disabled=move || busy.get() title=delete_title class="rounded bg-red-600/20 px-2.5 py-1 text-xs font-medium text-red-400 light:text-red-700 hover:bg-red-600/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                             {move || if busy.get() { "…" } else { "Delete" }}
                         </button>
                     })}
@@ -642,7 +643,7 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
         Some(d) if complete(&d) => view! {
             <div class="mt-1.5 flex items-center gap-1.5">
                 <div class="h-1 flex-1 rounded-full bg-zinc-700"><div class="h-full w-full rounded-full bg-green-500"></div></div>
-                <span class="text-xs font-medium text-green-400 [[data-theme=light]_&]:text-green-700 whitespace-nowrap">"Complete"</span>
+                <span class="text-xs font-medium text-green-400 light:text-green-700 whitespace-nowrap">"Complete"</span>
             </div>
         }
             .into_any(),
@@ -661,8 +662,8 @@ fn DownloadProgress(request_id: i64) -> impl IntoView {
                         <span class="text-xs text-muted-foreground tabular-nums w-8 text-right">{format!("{pct}%")}</span>
                     </div>
                     <div class="flex items-center gap-2 text-xs text-zinc-500">
-                        <span class=if stalled { "text-yellow-500 [[data-theme=light]_&]:text-yellow-800" } else { "text-muted-foreground" }>{if state.is_empty() { "Unknown".to_owned() } else { friendly_state(&state) }}</span>
-                        {speed.map(|s| view! { <span class="text-blue-400 [[data-theme=light]_&]:text-blue-700">{format!("{:.1} MB/s", s / 1_048_576.0)}</span> })}
+                        <span class=if stalled { "text-yellow-500 light:text-yellow-800" } else { "text-muted-foreground" }>{if state.is_empty() { "Unknown".to_owned() } else { friendly_state(&state) }}</span>
+                        {speed.map(|s| view! { <span class="text-blue-400 light:text-blue-700">{format!("{:.1} MB/s", s / 1_048_576.0)}</span> })}
                         {eta.map(|e| {
                             let (m, sec) = (e / 60, e % 60);
                             view! { <span class="text-zinc-500">{if m == 0 { format!("ETA {sec}s") } else { format!("ETA {m}m {sec}s") }}</span> }
@@ -781,7 +782,7 @@ fn GrabResults(req: Request) -> impl IntoView {
                             <button
                                 on:click=move |_| grab_target.set(Some(req.with_value(|r| target_of(r, None))))
                                 disabled=move || loading.get()
-                                class="bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50"
+                                class="bg-zinc-700 hover:bg-zinc-600 text-white light:text-foreground rounded-lg px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50"
                             >
                                 "Re-Search"
                             </button>
@@ -819,25 +820,25 @@ fn GrabResults(req: Request) -> impl IntoView {
                                                     let score = n(&c, "score");
                                                     let c2 = c.clone();
                                                     view! {
-                                                        <tr class=if selected { "border-b border-zinc-800/60 bg-blue-900/10" } else { "border-b border-zinc-800/60 hover:bg-muted/50" }>
+                                                        <tr class=if selected { "border-b border-zinc-800/60 bg-blue-900/10 light:bg-blue-100" } else { "border-b border-zinc-800/60 hover:bg-muted/50" }>
                                                             <td class="py-2 pl-3 pr-2 text-center">{selected.then(|| view! { <span class="inline-block w-2 h-2 rounded-full bg-blue-400" title="Selected"></span> })}</td>
                                                             <td class="py-2 px-2 text-foreground/80 max-w-xs"><span class="line-clamp-2 leading-tight">{s(&r, "title")}</span></td>
                                                             <td class="py-2 px-2 text-zinc-500">{s(&r, "indexerName")}</td>
                                                             <td class="py-2 px-2 text-right">
-                                                                {if seeds > 0 { view! { <span class="text-muted-foreground">{seeds}</span> }.into_any() } else { view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700" title="0 seeds — dead, won't download">"0 ⚠"</span> }.into_any() }}
+                                                                {if seeds > 0 { view! { <span class="text-muted-foreground">{seeds}</span> }.into_any() } else { view! { <span class="text-red-400 light:text-red-700" title="0 seeds — dead, won't download">"0 ⚠"</span> }.into_any() }}
                                                             </td>
                                                             <td class="py-2 px-2 text-right text-zinc-500">{mb_gb(n(&r, "size"))}</td>
                                                             <td class="py-2 px-2 text-right"><span class={if score < 0.0 { "text-zinc-500" } else { "text-foreground/80" }}>{score.round()}</span></td>
                                                             <td class="py-2 pl-2 pr-3 text-right">
                                                                 {if selected {
-                                                                    view! { <span class="text-blue-400 [[data-theme=light]_&]:text-blue-700 text-xs">"Selected"</span> }.into_any()
+                                                                    view! { <span class="text-blue-400 light:text-blue-700 text-xs">"Selected"</span> }.into_any()
                                                                 } else {
                                                                     let k = key.clone();
                                                                     view! {
                                                                         <button
                                                                             on:click=move |_| override_grab(c2.clone())
                                                                             disabled=move || override_busy.get().as_deref() == Some(k.as_str())
-                                                                            class="bg-zinc-700 hover:bg-zinc-600 text-white rounded px-2 py-0.5 text-xs transition-colors disabled:opacity-50"
+                                                                            class="bg-zinc-700 hover:bg-zinc-600 text-white light:text-foreground rounded px-2 py-0.5 text-xs transition-colors disabled:opacity-50"
                                                                         >
                                                                             {let k = key.clone(); move || if override_busy.get().as_deref() == Some(k.as_str()) { "…" } else { "Grab" }}
                                                                         </button>
@@ -1003,9 +1004,9 @@ fn PreferredPanel(
             <td colspan="9" class="bg-card border-b border-border px-4 pb-4 pt-3">
                 <div class="mb-2 flex items-center gap-3 flex-wrap">
                     <span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">"User's Selected Release"</span>
-                    <span class="text-[10px] bg-amber-900/30 text-amber-400 [[data-theme=light]_&]:text-amber-800 rounded px-1.5 py-0.5">{if quick { "48hr retention" } else { "Long-term" }}</span>
+                    <span class="text-[10px] bg-amber-900/30 light:bg-amber-100 text-amber-400 light:text-amber-800 rounded px-1.5 py-0.5">{if quick { "48hr retention" } else { "Long-term" }}</span>
                     {language.map(|l| view! { <span class="text-[10px] bg-zinc-800 text-zinc-400 rounded px-1.5 py-0.5 uppercase">{format!("{l} only")}</span> })}
-                    {scope_label.map(|l| view! { <span class="text-[10px] bg-blue-900/30 text-blue-400 [[data-theme=light]_&]:text-blue-700 rounded px-1.5 py-0.5">{l}</span> })}
+                    {scope_label.map(|l| view! { <span class="text-[10px] bg-blue-900/30 light:bg-blue-100 text-blue-400 light:text-blue-800 rounded px-1.5 py-0.5">{l}</span> })}
                 </div>
                 <div class="overflow-x-auto rounded border border-zinc-800 mb-3">
                     <table class="w-full text-left text-xs">
@@ -1018,7 +1019,7 @@ fn PreferredPanel(
                             </tr>
                         </thead>
                         <tbody>
-                            <tr class="bg-blue-900/10 border-b border-zinc-800/60">
+                            <tr class="bg-blue-900/10 light:bg-blue-100 border-b border-zinc-800/60">
                                 <td class="py-2 pl-3 pr-2 text-foreground/80 max-w-xs">
                                     <span class="line-clamp-2 leading-tight">{s(&release, "releaseTitle")}</span>
                                     {(!s(&release, "magnetUrl").is_empty()).then(|| view! { <span class="ml-1 text-[10px] text-muted-foreground">"[magnet]"</span> })}
@@ -1035,7 +1036,7 @@ fn PreferredPanel(
                     <button on:click=move |_| approve_pick() disabled=busy class=format!("bg-blue-600 hover:bg-blue-500 text-white {small_btn}")>
                         {move || if approving_pick.get() { "Approving…" } else { "Approve (use pick)" }}
                     </button>
-                    <button on:click=move |_| approve_auto() disabled=busy class=format!("bg-zinc-700 hover:bg-zinc-600 text-white {small_btn}")>
+                    <button on:click=move |_| approve_auto() disabled=busy class=format!("bg-zinc-700 hover:bg-zinc-600 text-white light:text-foreground {small_btn}")>
                         {move || if approving_auto.get() { "Approving…" } else { "Approve (auto-search)" }}
                     </button>
                     <button
@@ -1052,13 +1053,13 @@ fn PreferredPanel(
                             <input
                                 bind:value=search_query
                                 placeholder="Search for a different release…"
-                                class="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                                class="flex-1 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white light:text-foreground placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-500"
                             />
-                            <button type="submit" disabled=move || search_loading.get() class="rounded bg-zinc-700 hover:bg-zinc-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 transition-colors">
+                            <button type="submit" disabled=move || search_loading.get() class="rounded bg-zinc-700 hover:bg-zinc-600 px-3 py-1.5 text-xs font-medium text-white light:text-foreground disabled:opacity-50 transition-colors">
                                 {move || if search_loading.get() { "Searching…" } else { "Search" }}
                             </button>
                         </form>
-                        {move || search_error.get().map(|e| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700 mb-2">{e}</p> })}
+                        {move || search_error.get().map(|e| view! { <p class="text-xs text-red-400 light:text-red-700 mb-2">{e}</p> })}
                         <Show when=move || !search_results.get().is_empty()>
                             <div class="overflow-x-auto rounded border border-zinc-800 mb-3">
                                 <table class="w-full text-left text-xs">
@@ -1077,7 +1078,7 @@ fn PreferredPanel(
                                             let selected = move || picked.get() == Some(i);
                                             let toggle = move || picked.update(|p| *p = if *p == Some(i) { None } else { Some(i) });
                                             view! {
-                                                <tr on:click=move |_| toggle() class=move || if selected() { "border-b border-zinc-800/60 cursor-pointer transition-colors bg-blue-900/20" } else { "border-b border-zinc-800/60 cursor-pointer transition-colors hover:bg-muted/50" }>
+                                                <tr on:click=move |_| toggle() class=move || if selected() { "border-b border-zinc-800/60 cursor-pointer transition-colors bg-blue-900/20 light:bg-blue-100" } else { "border-b border-zinc-800/60 cursor-pointer transition-colors hover:bg-muted/50" }>
                                                     <td class="py-2 pl-3 pr-2 text-center">
                                                         <div class=move || if selected() { "h-3 w-3 rounded-full border-2 inline-flex items-center justify-center border-blue-400 bg-blue-400" } else { "h-3 w-3 rounded-full border-2 inline-flex items-center justify-center border-zinc-600" }>
                                                             <Show when=selected><div class="h-1.5 w-1.5 rounded-full bg-white"></div></Show>

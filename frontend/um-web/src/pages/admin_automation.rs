@@ -10,7 +10,7 @@ use crate::dialog::focus_trap;
 use crate::grab::{n, s, GrabConfirm, GrabTarget};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
-use crate::ui::{action_failed, load_failed};
+use crate::ui::{action_failed, counted, empty_text, load_failed, DoubleClick};
 
 fn rel(ms: i64) -> String {
     let mins = (crate::ui::now_ms() - ms) / 60_000;
@@ -29,19 +29,23 @@ fn rel(ms: i64) -> String {
 
 fn status_badge(status: &str) -> &'static str {
     match status {
-        "wanted" | "pending" => "bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 border border-yellow-500/30",
-        "grabbed" => "bg-blue-500/20 text-blue-400 [[data-theme=light]_&]:text-blue-700 border border-blue-500/30",
-        "imported" => "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 border border-green-500/30",
-        "failed" => "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 border border-red-500/30",
+        "wanted" | "pending" => {
+            "bg-yellow-500/20 text-yellow-400 light:text-yellow-800 border border-yellow-500/30"
+        }
+        "grabbed" => "bg-blue-500/20 text-blue-400 light:text-blue-700 border border-blue-500/30",
+        "imported" => {
+            "bg-green-500/20 text-green-400 light:text-green-700 border border-green-500/30"
+        }
+        "failed" => "bg-red-500/20 text-red-400 light:text-red-700 border border-red-500/30",
         _ => "bg-muted text-muted-foreground border border-border",
     }
 }
 
 fn type_badge(kind: &str) -> &'static str {
     if kind == "movie" {
-        "bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700 border border-purple-500/30"
+        "bg-purple-500/20 text-purple-400 light:text-purple-700 border border-purple-500/30"
     } else {
-        "bg-cyan-500/20 text-cyan-400 [[data-theme=light]_&]:text-cyan-700 border border-cyan-500/30"
+        "bg-cyan-500/20 text-cyan-400 light:text-cyan-700 border border-cyan-500/30"
     }
 }
 
@@ -53,19 +57,19 @@ fn skip_reason(reason: &str) -> (&'static str, &'static str) {
         ),
         "scope_mismatch" => (
             "Scope filter: no match",
-            "bg-orange-500/20 text-orange-400 [[data-theme=light]_&]:text-orange-700 border border-orange-500/30",
+            "bg-orange-500/20 text-orange-400 light:text-orange-700 border border-orange-500/30",
         ),
         "language_mismatch" => (
             "Wrong language",
-            "bg-violet-500/20 text-violet-400 [[data-theme=light]_&]:text-violet-700 border border-violet-500/30",
+            "bg-violet-500/20 text-violet-400 light:text-violet-700 border border-violet-500/30",
         ),
         "quality_reject" => (
             "Quality profile: rejected",
-            "bg-amber-500/20 text-amber-400 [[data-theme=light]_&]:text-amber-800 border border-amber-500/30",
+            "bg-amber-500/20 text-amber-400 light:text-amber-800 border border-amber-500/30",
         ),
         "degenerate_scope" => (
             "Empty scope",
-            "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 border border-red-500/30",
+            "bg-red-500/20 text-red-400 light:text-red-700 border border-red-500/30",
         ),
         _ => ("", "bg-muted text-muted-foreground border border-border"),
     }
@@ -88,6 +92,10 @@ fn section_head(icon: AnyView, title: impl IntoView + 'static) -> impl IntoView 
 #[component]
 pub fn Automation() -> impl IntoView {
     let items = RwSignal::new(Vec::<Value>::new());
+    // Whether the last load of each list failed: an empty table must not then say there is nothing.
+    let items_failed = RwSignal::new(false);
+    let history_failed = RwSignal::new(false);
+    let block_failed = RwSignal::new(false);
     let profiles = RwSignal::new(Vec::<Value>::new());
     let history = RwSignal::new(Vec::<Value>::new());
     let loading_items = RwSignal::new(true);
@@ -137,8 +145,10 @@ pub fn Automation() -> impl IntoView {
             match api::get::<Vec<Value>>("/api/automation/items").await {
                 Ok(l) => {
                     let _ = items.try_set(l);
+                    let _ = items_failed.try_set(false);
                 }
                 Err(e) => {
+                    let _ = items_failed.try_set(true);
                     let _ = error.try_set(format!("Failed to load items ({})", e.status));
                 }
             }
@@ -151,8 +161,10 @@ pub fn Automation() -> impl IntoView {
             match api::get::<Vec<Value>>("/api/automation/queue").await {
                 Ok(l) => {
                     let _ = history.try_set(l);
+                    let _ = history_failed.try_set(false);
                 }
                 Err(e) => {
+                    let _ = history_failed.try_set(true);
                     let _ = error.try_set(format!("Failed to load grab history ({})", e.status));
                 }
             }
@@ -166,8 +178,10 @@ pub fn Automation() -> impl IntoView {
                 Ok(d) => {
                     let _ =
                         blocklist.try_set(d["blocklist"].as_array().cloned().unwrap_or_default());
+                    let _ = block_failed.try_set(false);
                 }
                 Err(e) => {
+                    let _ = block_failed.try_set(true);
                     let _ = block_error.try_set(format!("Failed to load blocklist ({})", e.status));
                 }
             }
@@ -349,7 +363,11 @@ pub fn Automation() -> impl IntoView {
             block_busy.set(false);
         });
     };
+    let clicks = DoubleClick::new();
     let block_remove = move |hash: String| {
+        if clicks.is_second() {
+            return;
+        }
         block_error.set(String::new());
         leptos::task::spawn_local(async move {
             match api::write::<Value>(
@@ -457,7 +475,7 @@ pub fn Automation() -> impl IntoView {
                 })}
                 <h1 class="text-2xl font-bold text-foreground">"Download Automation"</h1>
                 {move || (!error.get().is_empty()).then(|| view! {
-                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{error.get()}<button on:click=move |_| error.set(String::new()) class="ml-3 underline text-xs">"dismiss"</button></div>
+                    <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 light:text-red-700">{error.get()}<button on:click=move |_| error.set(String::new()) class="ml-3 underline text-xs">"dismiss"</button></div>
                 })}
 
                 <section>
@@ -472,8 +490,8 @@ pub fn Automation() -> impl IntoView {
                         <div class="flex items-center gap-3">
                             <button on:click=move |_| save_gate() disabled=move || gate_saving.get() || !settings_loaded.get() class=PRIMARY>{move || if gate_saving.get() { "Saving…" } else { "Save gates" }}</button>
                             <p aria-live="polite" class="text-sm">
-                                <Show when=move || gate_saved.get()><span class="text-green-400 [[data-theme=light]_&]:text-green-700">"Saved."</span></Show>
-                                {move || (!gate_error.get().is_empty()).then(|| view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700">{gate_error.get()}</span> })}
+                                <Show when=move || gate_saved.get()><span class="text-green-400 light:text-green-700">"Saved."</span></Show>
+                                {move || (!gate_error.get().is_empty()).then(|| view! { <span class="text-red-400 light:text-red-700">{gate_error.get()}</span> })}
                             </p>
                         </div>
                     </div>
@@ -500,8 +518,8 @@ pub fn Automation() -> impl IntoView {
                             <button on:click=move |_| save_notify() disabled=move || notify_saving.get() || !settings_loaded.get() class=PRIMARY>{move || if notify_saving.get() { "Saving…" } else { "Save notifications" }}</button>
                             <button on:click=move |_| test_notify() disabled=move || notify_testing.get() class="rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground hover:bg-accent disabled:opacity-50">{move || if notify_testing.get() { "Sending…" } else { "Send test" }}</button>
                             <p aria-live="polite" class="text-sm">
-                                <Show when=move || notify_saved.get()><span class="text-green-400 [[data-theme=light]_&]:text-green-700">"Saved."</span></Show>
-                                {move || (!notify_error.get().is_empty()).then(|| view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700">{notify_error.get()}</span> })}
+                                <Show when=move || notify_saved.get()><span class="text-green-400 light:text-green-700">"Saved."</span></Show>
+                                {move || (!notify_error.get().is_empty()).then(|| view! { <span class="text-red-400 light:text-red-700">{notify_error.get()}</span> })}
                                 {move || (!notify_msg.get().is_empty()).then(|| view! { <span class="text-muted-foreground">{notify_msg.get()}</span> })}
                             </p>
                         </div>
@@ -530,7 +548,7 @@ pub fn Automation() -> impl IntoView {
                                                     <tr class="border-b border-border/50">
                                                         <td class="py-2 pr-3 text-foreground">{u["title"].as_str().map(str::to_owned).unwrap_or_else(|| format!("item {}", n(&u, "item_id") as i64))}</td>
                                                         <td class="py-2 pr-3 text-muted-foreground truncate max-w-xs" title=rel_name.clone()>{rel_name.clone()}</td>
-                                                        <td class="py-2 pr-3"><span class=match st.as_str() { "completed" => "text-green-400 [[data-theme=light]_&]:text-green-700", "failed" => "text-red-400 [[data-theme=light]_&]:text-red-700", _ => "text-yellow-400 [[data-theme=light]_&]:text-yellow-800" }>{st.clone()}</span></td>
+                                                        <td class="py-2 pr-3"><span class=match st.as_str() { "completed" => "text-green-400 light:text-green-700", "failed" => "text-red-400 light:text-red-700", _ => "text-yellow-400 light:text-yellow-800" }>{st.clone()}</span></td>
                                                         <td class="py-2 pr-3 text-muted-foreground">{rel(n(&u, "created_at") as i64)}</td>
                                                     </tr>
                                                 }
@@ -545,7 +563,7 @@ pub fn Automation() -> impl IntoView {
 
                 <section>
                     <div class="flex items-center justify-between mb-3">
-                        <h2 class="text-lg font-semibold text-foreground">{move || if loading_items.get() { "Monitored Items ".to_owned() } else { format!("Monitored Items ({})", items.get().len()) }}</h2>
+                        <h2 class="text-lg font-semibold text-foreground">{move || if loading_items.get() { "Monitored Items ".to_owned() } else { counted("Monitored Items", items_failed.get(), items.get().len()) }}</h2>
                         <button on:click=move |_| modal.set(true) class="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{icons::plus("h-4 w-4")}"Add Item"</button>
                     </div>
                     {move || if loading_items.get() {
@@ -569,7 +587,7 @@ pub fn Automation() -> impl IntoView {
                                             let reason = item["last_skip_reason"].as_str().map(str::to_owned);
                                             let last_view = match (last, selected, reason) {
                                                 (None, _, _) => view! { <span class="text-xs text-muted-foreground">"Never"</span> }.into_any(),
-                                                (Some(_), true, _) => view! { <span class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 border border-green-500/30">"Grabbed"</span> }.into_any(),
+                                                (Some(_), true, _) => view! { <span class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium bg-green-500/20 text-green-400 light:text-green-700 border border-green-500/30">"Grabbed"</span> }.into_any(),
                                                 (Some(t), false, Some(r)) => {
                                                     let (label, cls) = skip_reason(&r);
                                                     view! { <span class=format!("inline-flex rounded-full px-2 py-0.5 text-xs font-medium {cls}") title=rel(t)>{if label.is_empty() { r.clone() } else { label.to_owned() }}</span> }.into_any()
@@ -598,13 +616,13 @@ pub fn Automation() -> impl IntoView {
                                                             >
                                                                 {icons::play("h-3 w-3")}"Grab Now"
                                                             </button>
-                                                            <button on:click=move |_| delete_item(id, t2.clone()) class="rounded p-1 hover:bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" title="Delete">{icons::trash2("h-3 w-3")}</button>
+                                                            <button on:click=move |_| delete_item(id, t2.clone()) class="rounded p-1 hover:bg-red-500/20 text-red-400 light:text-red-700" title="Delete">{icons::trash2("h-3 w-3")}</button>
                                                         </div>
                                                     </td>
                                                 </tr>
                                             }
                                         }).collect_view()}
-                                        {empty.then(|| view! { <tr><td colspan="7" class="px-4 py-8 text-center text-muted-foreground">"No monitored items. Add one to get started."</td></tr> })}
+                                        {empty.then(|| view! { <tr><td colspan="7" class="px-4 py-8 text-center text-muted-foreground">{empty_text(items_failed.get(), "No monitored items. Add one to get started.")}</td></tr> })}
                                     </tbody>
                                 </table>
                             </div>
@@ -614,7 +632,7 @@ pub fn Automation() -> impl IntoView {
                 </section>
 
                 <section>
-                    <h2 class="text-lg font-semibold text-foreground mb-3">{move || if loading_history.get() { "Recent Grabs ".to_owned() } else { format!("Recent Grabs ({})", history.get().len()) }}</h2>
+                    <h2 class="text-lg font-semibold text-foreground mb-3">{move || if loading_history.get() { "Recent Grabs ".to_owned() } else { counted("Recent Grabs", history_failed.get(), history.get().len()) }}</h2>
                     {move || if loading_history.get() {
                         icons::loader2("h-5 w-5 animate-spin text-muted-foreground").into_any()
                     } else {
@@ -643,7 +661,7 @@ pub fn Automation() -> impl IntoView {
                                                 </tr>
                                             }
                                         }).collect_view()}
-                                        {(total == 0).then(|| view! { <tr><td colspan="5" class="px-4 py-8 text-center text-muted-foreground">"No grabs recorded yet."</td></tr> })}
+                                        {(total == 0).then(|| view! { <tr><td colspan="5" class="px-4 py-8 text-center text-muted-foreground">{empty_text(history_failed.get(), "No grabs recorded yet.")}</td></tr> })}
                                     </tbody>
                                 </table>
                             </div>
@@ -658,10 +676,10 @@ pub fn Automation() -> impl IntoView {
                 </section>
 
                 <section>
-                    {section_head(icons::ban("h-4 w-4 text-muted-foreground").into_any(), move || if loading_block.get() { "Blocklist ".to_owned() } else { format!("Blocklist ({})", blocklist.get().len()) })}
+                    {section_head(icons::ban("h-4 w-4 text-muted-foreground").into_any(), move || if loading_block.get() { "Blocklist ".to_owned() } else { counted("Blocklist", block_failed.get(), blocklist.get().len()) })}
                     <p class="mb-3 text-xs text-muted-foreground">"Releases here are never auto-grabbed. The reaper adds dead torrents automatically (stuck metadata with no peers, or a stalled/errored download), then re-searches the item for the next-best release; you can also block a hash by hand or remove one to allow it again."</p>
                     {move || (!block_error.get().is_empty()).then(|| view! {
-                        <div class="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{block_error.get()}<button on:click=move |_| block_error.set(String::new()) class="ml-3 underline text-xs">"dismiss"</button></div>
+                        <div class="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-400 light:text-red-700">{block_error.get()}<button on:click=move |_| block_error.set(String::new()) class="ml-3 underline text-xs">"dismiss"</button></div>
                     })}
                     <form class="mb-3 flex flex-col gap-2 sm:flex-row" on:submit=move |ev| { ev.prevent_default(); block_add(); }>
                         <input bind:value=block_hash placeholder="Info hash to block" class="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary" />
@@ -697,7 +715,7 @@ pub fn Automation() -> impl IntoView {
                                                 </tr>
                                             }
                                         }).collect_view()}
-                                        {empty.then(|| view! { <tr><td colspan="5" class="px-4 py-8 text-center text-muted-foreground">"Nothing blocklisted."</td></tr> })}
+                                        {empty.then(|| view! { <tr><td colspan="5" class="px-4 py-8 text-center text-muted-foreground">{empty_text(block_failed.get(), "Nothing blocklisted.")}</td></tr> })}
                                     </tbody>
                                 </table>
                             </div>
@@ -717,9 +735,9 @@ pub fn Automation() -> impl IntoView {
                             </div>
                             <form class="space-y-4" on:submit=move |ev| { ev.prevent_default(); create(); }>
                                 <div>
-                                    <label class="block text-xs text-muted-foreground mb-1">"Title " <span class="text-red-400 [[data-theme=light]_&]:text-red-700">"*"</span></label>
+                                    <label class="block text-xs text-muted-foreground mb-1">"Title " <span class="text-red-400 light:text-red-700">"*"</span></label>
                                     <input bind:value=f_title placeholder="e.g. The Matrix" class=INPUT />
-                                    {move || { let e = f_error.get(); e.to_lowercase().contains("title").then(|| view! { <p class="mt-1 text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{e.clone()}</p> }) }}
+                                    {move || { let e = f_error.get(); e.to_lowercase().contains("title").then(|| view! { <p class="mt-1 text-xs text-red-400 light:text-red-700">{e.clone()}</p> }) }}
                                 </div>
                                 <div>
                                     <label class="block text-xs text-muted-foreground mb-2">"Type"</label>
@@ -744,7 +762,7 @@ pub fn Automation() -> impl IntoView {
                                     </select>
                                 </div>
                                 <div><label class="block text-xs text-muted-foreground mb-1">"Root Path (optional)"</label><input bind:value=f_root placeholder="/media/movies" class=INPUT /></div>
-                                {move || { let e = f_error.get(); (!e.is_empty() && !e.to_lowercase().contains("title")).then(|| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{e.clone()}</p> }) }}
+                                {move || { let e = f_error.get(); (!e.is_empty() && !e.to_lowercase().contains("title")).then(|| view! { <p class="text-xs text-red-400 light:text-red-700">{e.clone()}</p> }) }}
                                 <div class="flex justify-end gap-2 pt-1">
                                     <button type="button" on:click=move |_| close_modal() class="rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">"Cancel"</button>
                                     <button type="submit" disabled=move || creating.get() class="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
@@ -997,6 +1015,7 @@ pub fn Bridge() -> impl IntoView {
     let syncing = RwSignal::new(false);
     let sync_result = RwSignal::new(None::<String>);
     let error = RwSignal::new(None::<String>);
+    let failed = RwSignal::new(false);
     let fetch = move || {
         loading.set(true);
         error.set(None);
@@ -1004,8 +1023,10 @@ pub fn Bridge() -> impl IntoView {
             match api::get::<Vec<Value>>("/api/automation/bridge").await {
                 Ok(l) => {
                     let _ = items.try_set(l);
+                    let _ = failed.try_set(false);
                 }
                 Err(e) => {
+                    let _ = failed.try_set(true);
                     let _ = error.try_set(Some(if e.status == 0 {
                         e.message
                     } else {
@@ -1050,10 +1071,14 @@ pub fn Bridge() -> impl IntoView {
     };
     let count = move |st: Option<&'static str>| {
         move || {
+            if failed.get() {
+                return "—".to_owned();
+            }
             items.with(|l| {
                 l.iter()
                     .filter(|i| st.is_none_or(|st| s(i, "status") == st))
                     .count()
+                    .to_string()
             })
         }
     };
@@ -1073,11 +1098,11 @@ pub fn Bridge() -> impl IntoView {
                     </div>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {[("Total", None, "text-foreground"), ("Wanted", Some("wanted"), "text-yellow-400 [[data-theme=light]_&]:text-yellow-800"), ("Grabbed", Some("grabbed"), "text-blue-400 [[data-theme=light]_&]:text-blue-700"), ("Imported", Some("imported"), "text-green-400 [[data-theme=light]_&]:text-green-700")].into_iter().map(|(label, st, colour)| view! {
+                    {[("Total", None, "text-foreground"), ("Wanted", Some("wanted"), "text-yellow-400 light:text-yellow-800"), ("Grabbed", Some("grabbed"), "text-blue-400 light:text-blue-700"), ("Imported", Some("imported"), "text-green-400 light:text-green-700")].into_iter().map(|(label, st, colour)| view! {
                         <div class="rounded-xl border border-border bg-card p-4"><p class="text-xs text-muted-foreground mb-1">{label}</p><p class=format!("text-2xl font-bold {colour}")>{count(st)}</p></div>
                     }).collect_view()}
                 </div>
-                {move || error.get().map(|e| view! { <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{e}</div> })}
+                {move || error.get().map(|e| view! { <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 light:text-red-700">{e}</div> })}
                 <section>
                     {move || if loading.get() {
                         view! { <div class="flex items-center gap-2 text-muted-foreground">{icons::loader2("h-5 w-5 animate-spin")}<span class="text-sm">"Loading..."</span></div> }.into_any()
@@ -1104,7 +1129,7 @@ pub fn Bridge() -> impl IntoView {
                                                 </tr>
                                             }
                                         }).collect_view()}
-                                        {empty.then(|| view! { <tr><td colspan="6" class="px-4 py-8 text-center text-muted-foreground">"No bridged items yet. Approve a request to queue it here."</td></tr> })}
+                                        {empty.then(|| view! { <tr><td colspan="6" class="px-4 py-8 text-center text-muted-foreground">{empty_text(failed.get(), "No bridged items yet. Approve a request to queue it here.")}</td></tr> })}
                                     </tbody>
                                 </table>
                             </div>

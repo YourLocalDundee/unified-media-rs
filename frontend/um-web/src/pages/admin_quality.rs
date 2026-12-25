@@ -59,7 +59,7 @@ const LANGS: [(&str, &str); 12] = [
     ("ru", "Russian"),
 ];
 
-const FIELD: &str = "w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20";
+const FIELD: &str = "w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none focus:ring-1 focus:ring-white/20";
 const LABEL: &str = "block text-xs text-zinc-400 mb-1";
 
 #[component]
@@ -78,7 +78,7 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
     view! {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
             <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="add-format-title" class="bg-zinc-900 rounded-xl border border-zinc-700 p-6 max-h-[90vh] w-full max-w-lg overflow-y-auto mx-4">
-                <h3 id="add-format-title" class="text-lg font-semibold text-white mb-4">"New Custom Format"</h3>
+                <h3 id="add-format-title" class="text-lg font-semibold text-white light:text-foreground mb-4">"New Custom Format"</h3>
                 <div class="mb-4">
                     <label class=LABEL>"Name"</label>
                     <input bind:value=name class=FIELD placeholder="e.g. Remux, 4K HDR, Proper" />
@@ -86,7 +86,7 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
                 <div class="mb-4">
                     <div class="flex items-center justify-between mb-2">
                         <label class="text-xs text-zinc-400">"Conditions (all must match)"</label>
-                        <button on:click=move |_| specs.update(|l| l.push(json!({ "type": "title_regex", "value": "", "required": true, "negate": false }))) class="text-xs text-zinc-400 hover:text-white">"+ Add"</button>
+                        <button on:click=move |_| specs.update(|l| l.push(json!({ "type": "title_regex", "value": "", "required": true, "negate": false }))) class="text-xs text-zinc-400 hover:text-white light:hover:text-foreground">"+ Add"</button>
                     </div>
                     {move || specs.get().into_iter().enumerate().map(|(i, sp)| {
                         let kind = s(&sp, "type");
@@ -94,19 +94,19 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
                         let hint = SPEC_TYPES.iter().find(|t| t.0 == kind).map(|t| t.1).unwrap_or("value…");
                         view! {
                             <div class="flex gap-2 mb-2 items-start">
-                                <select on:change=move |ev| set(i, "type", json!(event_target_value(&ev))) class="rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none">
+                                <select on:change=move |ev| set(i, "type", json!(event_target_value(&ev))) class="rounded bg-zinc-800 px-2 py-1.5 text-xs text-white light:text-foreground outline-none">
                                     {SPEC_TYPES.iter().map(|(t, _)| view! { <option value=*t selected=*t == kind>{*t}</option> }).collect_view()}
                                 </select>
                                 {if kind == "flag" {
                                     view! {
-                                        <select on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) class="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none">
+                                        <select on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) class="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white light:text-foreground outline-none">
                                             <option value="" selected=value.is_empty()>"select a flag…"</option>
                                             {FLAGS.iter().map(|f| view! { <option value=*f selected=*f == value>{*f}</option> }).collect_view()}
                                         </select>
                                     }
                                         .into_any()
                                 } else {
-                                    view! { <input prop:value=value.clone() on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) placeholder=hint class="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white outline-none" /> }.into_any()
+                                    view! { <input prop:value=value.clone() on:change=move |ev| set(i, "value", json!(event_target_value(&ev))) placeholder=hint class="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-white light:text-foreground outline-none" /> }.into_any()
                                 }}
                                 <label class="flex items-center gap-1 text-xs text-zinc-400 whitespace-nowrap">
                                     <input type="checkbox" prop:checked=sp["negate"].as_bool().unwrap_or(false) on:change=move |ev| set(i, "negate", json!(event_target_checked(&ev))) />"NOT"
@@ -117,7 +117,7 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
                     }).collect_view()}
                 </div>
                 <div class="flex justify-end gap-2">
-                    <button on:click=move |_| on_close.run(()) class="rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Cancel"</button>
+                    <button on:click=move |_| on_close.run(()) class="rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Cancel"</button>
                     <button
                         on:click=move |_| { let nm = name.get_untracked().trim().to_owned(); if !nm.is_empty() { on_add.run((nm, specs.get_untracked())); on_close.run(()); } }
                         disabled=move || name.get().trim().is_empty() || specs.get().is_empty()
@@ -237,6 +237,7 @@ fn Editor(
             }
         });
     };
+    let clicks = crate::ui::DoubleClick::new();
     let attached = move || {
         formats.with(|l| {
             l.iter()
@@ -248,7 +249,7 @@ fn Editor(
         view! {
             <input type="number" min=floor.map(|f| f.to_string()) prop:value=move || sig.get().to_string()
                 on:input=move |ev| { let v = event_target_value(&ev).trim().parse::<i64>().unwrap_or(0); sig.set(floor.map_or(v, |f| v.max(f))); }
-                class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20" />
+                class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none focus:ring-1 focus:ring-white/20" />
         }
     };
     view! {
@@ -260,7 +261,7 @@ fn Editor(
                 <div><label class=LABEL>"Profile Name"</label><input bind:value=name class=FIELD /></div>
                 <div>
                     <label class=LABEL>"Cutoff Quality Tier"</label>
-                    <select on:change=move |ev| cutoff.set(event_target_value(&ev).parse().ok()) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none">
+                    <select on:change=move |ev| cutoff.set(event_target_value(&ev).parse().ok()) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none">
                         <option value="" selected=cutoff.get_untracked().is_none()>"None (any tier satisfies)"</option>
                         {tiers.iter().map(|t| { let tid = n(t, "id") as i64; view! { <option value=tid.to_string() selected=cutoff.get_untracked() == Some(tid)>{s(t, "label")}</option> } }).collect_view()}
                     </select>
@@ -269,14 +270,14 @@ fn Editor(
                 <div><label class=LABEL>"Cutoff Format Score"</label>{num(cutoff_score, None)}</div>
                 <div>
                     <label class=LABEL>"Language Constraint"</label>
-                    <select on:change=move |ev| language.set(event_target_value(&ev)) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none">
+                    <select on:change=move |ev| language.set(event_target_value(&ev)) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none">
                         {LANGS.iter().map(|(v, l)| view! { <option value=*v selected=language.get_untracked() == *v>{*l}</option> }).collect_view()}
                     </select>
                     <p class="mt-1 text-[10px] text-zinc-500">"Hard constraint on auto-pick. “Any” is the safest choice — most English releases carry no language tag."</p>
                 </div>
                 <div>
                     <label class=LABEL>"Audio Constraint"</label>
-                    <select on:change=move |ev| audio.set(event_target_value(&ev)) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none">
+                    <select on:change=move |ev| audio.set(event_target_value(&ev)) class="w-full rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none">
                         {[("any", "Any audio (no constraint)"), ("dub", "Dub (dubbed audio)"), ("sub", "Sub (subtitled, original audio)")].into_iter().map(|(v, l)| view! { <option value=v selected=audio.get_untracked() == v>{l}</option> }).collect_view()}
                     </select>
                     <p class="mt-1 text-[10px] text-zinc-500">"“Any” is the safest choice — untagged releases are common for both dub and sub."</p>
@@ -313,7 +314,7 @@ fn Editor(
                                                 formats.update(|l| l.push(entry));
                                             }
                                         }
-                                        class="rounded bg-zinc-800 px-2 py-1 text-xs text-white outline-none"
+                                        class="rounded bg-zinc-800 px-2 py-1 text-xs text-white light:text-foreground outline-none"
                                     >
                                         <option value="" selected=true>"+ Add existing…"</option>
                                         {free.iter().map(|f| view! { <option value=(n(f, "id") as i64).to_string()>{s(f, "name")}</option> }).collect_view()}
@@ -321,7 +322,7 @@ fn Editor(
                                 }
                             })
                         }}
-                        <button on:click=move |_| show_add.set(true) class="rounded bg-zinc-700 hover:bg-zinc-600 text-white px-3 py-1 text-xs">"New format…"</button>
+                        <button on:click=move |_| show_add.set(true) class="rounded bg-zinc-700 hover:bg-zinc-600 text-white light:text-foreground px-3 py-1 text-xs">"New format…"</button>
                     </div>
                 </div>
                 {move || {
@@ -338,8 +339,8 @@ fn Editor(
                                         <span class="flex-1 text-sm text-zinc-300">{s(&f, "name")}</span>
                                         <input type="number" prop:value=(n(&f, "score") as i64).to_string()
                                             on:change=move |ev| { let sc = event_target_value(&ev).trim().parse::<i64>().unwrap_or(0); formats.update(|l| for x in l.iter_mut() { if x["format_id"].as_i64() == Some(fid) { x["score"] = json!(sc); } }); }
-                                            class="w-20 rounded bg-zinc-800 px-2 py-1 text-sm text-white text-right outline-none focus:ring-1 focus:ring-white/20" />
-                                        <button on:click=move |_| formats.update(|l| l.retain(|x| x["format_id"].as_i64() != Some(fid))) class="text-zinc-500 hover:text-red-400 text-xs px-1" title="Remove from profile">"✕"</button>
+                                            class="w-20 rounded bg-zinc-800 px-2 py-1 text-sm text-white light:text-foreground text-right outline-none focus:ring-1 focus:ring-white/20" />
+                                        <button on:click=move |_| if !clicks.is_second() { formats.update(|l| l.retain(|x| x["format_id"].as_i64() != Some(fid))) } class="text-zinc-500 hover:text-red-400 text-xs px-1" title="Remove from profile">"✕"</button>
                                     </div>
                                 }
                             }).collect_view()}
@@ -350,7 +351,7 @@ fn Editor(
             </div>
             {move || message.get().map(|m| view! { <p class="mb-3 text-xs text-zinc-300 bg-zinc-800 rounded px-3 py-2">{m}</p> })}
             <div class="flex items-center justify-between">
-                <button on:click=move |_| delete() disabled=move || busy.get() class="rounded-lg bg-red-900/40 hover:bg-red-900/70 text-red-400 px-4 py-2 text-sm font-medium disabled:opacity-50">"Delete Profile"</button>
+                <button on:click=move |_| delete() disabled=move || busy.get() class="rounded-lg bg-red-900/40 light:bg-red-100 hover:bg-red-900/70 light:hover:bg-red-200 text-red-400 light:text-red-800 px-4 py-2 text-sm font-medium disabled:opacity-50">"Delete Profile"</button>
                 <button on:click=move |_| save() disabled=move || busy.get() class="rounded-lg bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 text-sm font-medium disabled:opacity-50">{move || if busy.get() { "Saving…" } else { "Save Profile" }}</button>
             </div>
         </div>
@@ -428,19 +429,19 @@ pub fn QualityProfiles() -> impl IntoView {
                                     <h1 class="text-2xl font-bold text-foreground">"Quality Profiles"</h1>
                                     <p class="mt-1 text-sm text-muted-foreground">"Define quality tiers, custom format scoring, and upgrade rules for the grab engine."</p>
                                 </div>
-                                <button on:click=move |_| creating.update(|c| *c = !*c) class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-zinc-200 shrink-0">"New Profile"</button>
+                                <button on:click=move |_| creating.update(|c| *c = !*c) class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black light:bg-zinc-100 light:text-white hover:bg-zinc-200 light:hover:bg-zinc-200 shrink-0">"New Profile"</button>
                             </div>
                             <Show when=move || creating.get()>
                                 <div class="mb-4 flex gap-2">
-                                    <input bind:value=new_name on:keydown=move |ev| if ev.key() == "Enter" { create() } placeholder="Profile name…" autofocus class="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-white/20" />
+                                    <input bind:value=new_name on:keydown=move |ev| if ev.key() == "Enter" { create() } placeholder="Profile name…" autofocus class="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none focus:ring-1 focus:ring-white/20" />
                                     <button on:click=move |_| create() disabled=move || adding.get() || new_name.get().trim().is_empty() class="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50">"Create"</button>
-                                    <button on:click=move |_| { creating.set(false); new_name.set(String::new()); } class="rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Cancel"</button>
+                                    <button on:click=move |_| { creating.set(false); new_name.set(String::new()); } class="rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Cancel"</button>
                                 </div>
                             </Show>
                             <div class="flex gap-1 flex-wrap mb-6">
                                 {move || data.get().and_then(|d| d["profiles"].as_array().cloned()).unwrap_or_default().iter().map(|p| {
                                     let pid = n(p, "id") as i64;
-                                    view! { <button on:click=move |_| selected.set(Some(pid)) class=move || format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if selected.get() == Some(pid) { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" })>{s(p, "name")}</button> }
+                                    view! { <button on:click=move |_| selected.set(Some(pid)) class=move || format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if selected.get() == Some(pid) { "bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" })>{s(p, "name")}</button> }
                                 }).collect_view()}
                             </div>
                             {move || {
