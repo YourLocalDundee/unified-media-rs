@@ -62,7 +62,8 @@ impl Config {
             .build()?;
 
         let downloads = ConfiguredClient::from_env(http.clone());
-        let tmdb = env("TMDB_ACCESS_TOKEN").map(|token| TmdbClient::new(token, http.clone()));
+        let tmdb = env("TMDB_ACCESS_TOKEN")
+            .map(|token| TmdbClient::new(token, http.clone()).without_cache());
 
         let indexer = IndexerService::new(
             env("UM_INDEXER_URL").unwrap_or_else(|| DEFAULT_INDEXER_URL.to_string()),

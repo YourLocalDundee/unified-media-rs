@@ -192,14 +192,19 @@ async fn fetch(
             results.truncate(count as usize);
             return Ok((results, browse_pages(total_pages), total));
         }
-        let movies = pages(start, needed, |p| {
-            tmdb.discover(false, None, sort, dir, year, min_rating, p)
-        })
-        .await?;
-        let shows = pages(start, needed, |p| {
-            tmdb.discover(true, None, sort, dir, year, min_rating, p)
-        })
-        .await?;
+        let (movies, shows) = futures::join!(
+            pages(start, needed, |p| {
+                tmdb.discover(false, None, sort, dir, year, min_rating, p)
+            }),
+            pages(start, needed, |p| {
+                tmdb.discover(true, None, sort, dir, year, min_rating, p)
+            })
+        );
+        // Either half is worth showing without the other, as in the reference.
+        let (movies, shows) = match (movies, shows) {
+            (Err(err), Err(_)) => return Err(err),
+            (movies, shows) => (movies.unwrap_or_default(), shows.unwrap_or_default()),
+        };
         let first = |l: &Vec<Option<SearchPage>>| {
             l.first()
                 .and_then(|r| r.as_ref())
@@ -208,10 +213,19 @@ async fn fetch(
         };
         let ((mp, mt), (tp, tt)) = (first(&movies), first(&shows));
         let mut results = Vec::new();
-        for (m, t) in movies.into_iter().zip(shows) {
+        let (mut movies, mut shows) = (movies.into_iter(), shows.into_iter());
+        for _ in 0..needed {
             results.extend(interleave(
-                m.map(|r| r.results).unwrap_or_default(),
-                t.map(|r| r.results).unwrap_or_default(),
+                movies
+                    .next()
+                    .flatten()
+                    .map(|r| r.results)
+                    .unwrap_or_default(),
+                shows
+                    .next()
+                    .flatten()
+                    .map(|r| r.results)
+                    .unwrap_or_default(),
             ));
         }
         results.truncate(count as usize);
@@ -286,12 +300,15 @@ async fn browse(
         .into_response()
 }
 
-/// `GET /api/tmdb/genres/{movie|tv}` — `[{ id, name }]`.
+/// `GET /api/tmdb/genres/{movie|tv}` — `[{ id, name }]`, or 502 when TMDB fails.
 async fn genres(State(state): State<Arc<AppState>>, Path(kind): Path<String>) -> Response {
     let Some(tmdb) = state.tmdb.as_ref() else {
         return Json(json!([])).into_response();
     };
-    let list = tmdb.genres(kind == "tv").await;
+    let list = match tmdb.genres(kind == "tv").await {
+        Ok(list) => list,
+        Err(err) => return tmdb_failed("listing genres", &err),
+    };
     Json(
         list.into_iter()
             .map(|(id, name)| json!({ "id": id, "name": name }))

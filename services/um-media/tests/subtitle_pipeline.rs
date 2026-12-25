@@ -833,3 +833,81 @@ async fn a_recheck_gives_skipped_wants_another_look_and_leaves_the_rest_alone() 
         .collect();
     assert_eq!(statuses, vec!["wanted", "failed", "downloaded"]);
 }
+
+/// The query of every search made for one episode whose series and own IMDb ids are these.
+async fn episode_search_queries(series_imdb: Option<&str>, own_imdb: Option<&str>) -> Vec<String> {
+    let db = TestDb::new().await.unwrap();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(search_hit(5)))
+        .mount(&server)
+        .await;
+    insert_item(
+        db.pool(),
+        SERIES,
+        "series",
+        "A Series",
+        None,
+        None,
+        None,
+        None,
+        Some(1399),
+    )
+    .await;
+    insert_item(
+        db.pool(),
+        EPISODE,
+        "episode",
+        "Pilot",
+        Some("/m/s01e02.mkv"),
+        Some(SERIES),
+        Some(1),
+        Some(2),
+        None,
+    )
+    .await;
+    for (id, imdb) in [(SERIES, series_imdb), (EPISODE, own_imdb)] {
+        sqlx::query("UPDATE media_items SET imdb_id = ? WHERE id = ?")
+            .bind(imdb)
+            .bind(id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+    }
+    let service = service(db.pool(), &server, &["en"], false);
+    service.scan(NOW).await.unwrap();
+    let want = um_db::queries::subtitles::wanted(db.pool())
+        .await
+        .unwrap()
+        .remove(0);
+    service.search_for(&want).await.unwrap();
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.url.query().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_episodes_own_imdb_id_is_not_sent_as_its_shows() {
+    let has = |query: &str, pair: &str| query.split('&').any(|p| p == pair);
+
+    let queries = episode_search_queries(None, Some("tt1480055")).await;
+    assert!(has(&queries[0], "imdb_id=1480055"), "{queries:?}");
+    assert!(!queries[0].contains("parent_imdb_id"), "{queries:?}");
+    assert!(has(&queries[0], "season_number=1"), "{queries:?}");
+
+    // The show's id finds more, so it goes first.
+    let queries = episode_search_queries(Some("tt0944947"), Some("tt1480055")).await;
+    assert!(
+        has(&queries[0], "parent_imdb_id=0944947") || has(&queries[0], "parent_imdb_id=944947"),
+        "{queries:?}"
+    );
+    assert!(!queries[0].contains("1480055"), "{queries:?}");
+
+    // With neither, the show's TMDB id as before.
+    let queries = episode_search_queries(None, None).await;
+    assert!(queries[0].contains("tmdb_id=1399"), "{queries:?}");
+}

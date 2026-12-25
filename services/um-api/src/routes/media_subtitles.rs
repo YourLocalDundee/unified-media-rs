@@ -87,16 +87,16 @@ async fn search(
         Err(err) => return server_error("reading a library item", err),
     };
     // An episode searches by its series' IMDB id when there is one, else its own.
-    let mut imdb = item.imdb_id.as_deref().map(strip_tt);
+    // The service looks the series up itself; here it only decides `hasImdb`.
+    let own_imdb = item.imdb_id.as_deref().map(strip_tt);
+    let mut has_imdb = own_imdb.is_some();
     let is_episode = item.r#type == "episode";
     if is_episode {
         if let Some(series_id) = item.series_id.as_deref() {
             if let Ok(Some(series)) =
                 um_db::queries::media::item_by_id(&state.pool, series_id).await
             {
-                if let Some(parent) = series.imdb_id.as_deref() {
-                    imdb = Some(strip_tt(parent));
-                }
+                has_imdb |= series.imdb_id.is_some();
             }
         }
     }
@@ -105,7 +105,7 @@ async fn search(
         media_item_id: item.id.clone(),
         media_item_type: if is_episode { "Episode" } else { "Movie" }.to_owned(),
         title: item.title.clone(),
-        imdb_id: imdb.clone(),
+        imdb_id: own_imdb,
         media_path: item.file_path.clone(),
         language,
         forced: false,
@@ -138,7 +138,7 @@ async fn search(
             }))
         })
         .collect();
-    Json(json!({ "candidates": candidates, "hasImdb": imdb.is_some() })).into_response()
+    Json(json!({ "candidates": candidates, "hasImdb": has_imdb })).into_response()
 }
 
 /// `POST /api/media/subtitles/grab` — download one candidate beside the item's file.
