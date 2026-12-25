@@ -672,3 +672,25 @@ async fn auth_rows_are_dropped_only_once_past_their_keep_time() {
     .unwrap();
     assert_eq!(left, ["kept"; 4]);
 }
+
+#[tokio::test]
+async fn grabbing_a_superseded_release_again_makes_it_the_live_one() {
+    use crate::writes::grab_history::{record, supersede};
+    let db = TestDb::new().await.unwrap();
+    let item = insert_monitored_item(&db, "A Film", "wanted", "movie").await;
+    for (hash, at) in [("aa", NOW), ("bb", NOW + 1)] {
+        record(db.pool(), item, "YTS", "A.Film", hash, at)
+            .await
+            .unwrap();
+    }
+    supersede(db.pool(), item, "aa", NOW + 2).await.unwrap();
+
+    record(db.pool(), item, "YTS", "A.Film", "aa", NOW + 3)
+        .await
+        .unwrap();
+    let live = crate::queries::grab_history::latest_live_for_item(db.pool(), item)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((live.info_hash.as_str(), live.grabbed_at), ("aa", NOW + 3));
+}
