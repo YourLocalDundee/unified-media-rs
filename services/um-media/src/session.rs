@@ -24,10 +24,10 @@
 //! TypeScript already gets right, and it is worth restating because it is the whole point: a
 //! transcode runs linearly to the end of the file, so bounding spawns would bound nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use tokio::sync::{Mutex, Semaphore};
@@ -227,6 +227,9 @@ pub struct TranscodeRegistry {
     cfg: TranscodeConfig,
     slots: Arc<Semaphore>,
     jobs: Arc<Mutex<HashMap<SessionKey, Job>>>,
+    /// Encodes begun again because an earlier one was cut short. Once each: a file ffmpeg gives up
+    /// on part-way plays as far as it got, and must not be encoded afresh at every playlist reload.
+    restarted: std::sync::Mutex<HashSet<SessionKey>>,
 }
 
 impl TranscodeRegistry {
@@ -236,6 +239,7 @@ impl TranscodeRegistry {
             cfg,
             slots,
             jobs: Arc::new(Mutex::new(HashMap::new())),
+            restarted: std::sync::Mutex::default(),
         }
     }
 
@@ -287,7 +291,10 @@ impl TranscodeRegistry {
 
     /// Make sure an HLS manifest exists for this track, and return its path.
     ///
-    /// A cached manifest comes back immediately. Otherwise a transcode starts if one is not
+    /// A cached manifest comes back immediately, unless the encode that wrote it was killed before
+    /// the end of the film: that one stops there for good, so it is encoded again, once.
+    ///
+    /// Otherwise a transcode starts if one is not
     /// already running, and this waits for ffmpeg to write the manifest, which it does after the
     /// first segment. Either way the player is given a head start first
     /// ([`TranscodeConfig::head_start_segments`]) while the transcode is still running.
@@ -305,7 +312,9 @@ impl TranscodeRegistry {
         hw_accel: HwAccelMode,
     ) -> Result<PathBuf, TranscodeError> {
         let manifest = self.manifest_path(key);
-        if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
+        if tokio::fs::try_exists(&manifest).await.unwrap_or(false)
+            && !self.was_cut_short(key, &manifest).await
+        {
             // Cached, but it may belong to a transcode that has only just begun.
             self.wait_for_head_start(key).await;
             return Ok(manifest);
@@ -331,6 +340,14 @@ impl TranscodeRegistry {
                 // Trimming the cache is the caller's cost, before its own transcode adds to it.
                 let mut in_use: Vec<String> = jobs.keys().map(|k| k.media_id.clone()).collect();
                 in_use.push(key.media_id.clone());
+                // The leftover of a cut-short encode, which the new one would otherwise be taken
+                // for until it writes its own.
+                if tokio::fs::remove_file(&manifest).await.is_ok() {
+                    self.restarted
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(key.clone());
+                }
                 evict_lru(&self.cfg.cache_root, self.cfg.max_cache_bytes, &in_use).await;
                 let job = self.spawn(key, file_path, tier).await.map_err(|source| {
                     TranscodeError::Spawn {
@@ -346,6 +363,25 @@ impl TranscodeRegistry {
         let manifest = self.wait_for_manifest(key, &manifest, tier).await?;
         self.wait_for_head_start(key).await;
         Ok(manifest)
+    }
+
+    /// Whether a manifest was left behind by an encode that never finished, and has not been begun
+    /// again since. ffmpeg ends a manifest with `#EXT-X-ENDLIST`; one with no transcode running
+    /// and no ending is as long as it will ever be.
+    async fn was_cut_short(&self, key: &SessionKey, manifest: &Path) -> bool {
+        // Asked first: a transcode that finishes in between has written the ending by then.
+        if self.is_active(key).await {
+            return false;
+        }
+        let retried = self
+            .restarted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(key);
+        !retried
+            && tokio::fs::read_to_string(manifest)
+                .await
+                .is_ok_and(|text| !text.contains("#EXT-X-ENDLIST"))
     }
 
     /// Hold a player back until the transcode has [`TranscodeConfig::head_start_segments`] on disk.
@@ -1014,7 +1050,7 @@ mod tests {
         tokio::fs::create_dir_all(reg.cache_dir_for(&key))
             .await
             .unwrap();
-        tokio::fs::write(reg.manifest_path(&key), "#EXTM3U")
+        tokio::fs::write(reg.manifest_path(&key), "#EXTM3U\n#EXT-X-ENDLIST\n")
             .await
             .unwrap();
 
@@ -1030,6 +1066,48 @@ mod tests {
             .expect("cached manifest");
         assert_eq!(got, reg.manifest_path(&key));
         assert_eq!(reg.active_count().await, 0);
+    }
+
+    /// What a restart of the service in the middle of a film leaves in the cache.
+    #[tokio::test]
+    async fn an_encode_cut_short_is_done_again_but_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Cut short itself, every time, so a second repair would show.
+        let bin = fake_ffmpeg(
+            tmp.path(),
+            "short",
+            r#"echo run >> "$0.runs"; echo '#EXTM3U new' > "$manifest""#,
+        );
+        let runs = tmp.path().join("short.runs");
+        let reg = TranscodeRegistry::new(config(&tmp.path().join("cache"), bin));
+        let key = SessionKey::new("film1", 0);
+        tokio::fs::create_dir_all(reg.cache_dir_for(&key))
+            .await
+            .unwrap();
+        tokio::fs::write(reg.manifest_path(&key), "#EXTM3U old\n")
+            .await
+            .unwrap();
+
+        for _ in 0..3 {
+            let got = reg
+                .ensure_hls(
+                    &key,
+                    Path::new("/media/film.mkv"),
+                    Some("h264"),
+                    Some("aac"),
+                    HwAccelMode::Auto,
+                )
+                .await
+                .expect("manifest");
+            assert_eq!(
+                tokio::fs::read_to_string(&got).await.unwrap().trim(),
+                "#EXTM3U new"
+            );
+            while reg.is_active(&key).await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
     }
 
     #[tokio::test]
