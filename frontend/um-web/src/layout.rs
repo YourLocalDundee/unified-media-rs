@@ -104,19 +104,17 @@ pub fn Shell(children: Children) -> impl IntoView {
 fn Sidebar() -> impl IntoView {
     let auth = use_auth();
     let location = use_location();
+    let prefs = crate::prefs::use_prefs();
+    let labels = move || prefs.display.with(|p| p.sidebar_labels);
     // The reference starts from the display preference; it is read after hydration so the
     // server's render and the first browser render agree.
     let open = RwSignal::new(true);
-    let labels = RwSignal::new(true);
     Effect::new(move |_| {
         if let Some(prefs) = crate::browser::load("unified-display-prefs")
             .and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())
         {
             if prefs["sidebarCollapsed"].as_bool() == Some(true) {
                 open.set(false);
-            }
-            if prefs["sidebarLabels"].as_bool() == Some(false) {
-                labels.set(false);
             }
         }
     });
@@ -148,7 +146,7 @@ fn Sidebar() -> impl IntoView {
                 {move || {
                     let admin = auth.is_admin();
                     let path = location.pathname.get();
-                    let labelled = open.get() && labels.get();
+                    let labelled = open.get() && labels();
                     nav_items()
                         .into_iter()
                         .filter(|item| !item.admin_only || admin)
@@ -361,6 +359,7 @@ fn LoginWidget() -> impl IntoView {
                             disabled=move || pending.get()
                             class="w-full flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 disabled:opacity-50 transition-colors"
                         >
+                            {move || pending.get().then(|| icons::loader2("h-3.5 w-3.5 animate-spin"))}
                             {move || if pending.get() { "Signing in…" } else { "Sign In" }}
                         </button>
                     </form>
