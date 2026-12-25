@@ -23,3 +23,9 @@
 -keepclassmembers class dev.minijoe.unified.MainActivity$Shell {
     @android.webkit.JavascriptInterface <methods>;
 }
+# Full screen: the WebView refuses it unless its client has both of these, and the second only calls
+# its parent, so it was taken out as unneeded.
+-keepclassmembers class dev.minijoe.unified.RustWebChromeClient {
+    public void onShowCustomView(android.view.View, android.webkit.WebChromeClient$CustomViewCallback);
+    public void onHideCustomView();
+}
