@@ -119,10 +119,14 @@ fn parse_seasons(raw: &str) -> Option<Vec<i64>> {
     )
 }
 
-/// A profile's conditions column, with a malformed value treated as "no conditions" — the old app
-/// swallows the parse error rather than failing the grab.
+/// A profile's conditions column. One malformed condition is dropped and the rest still apply; a
+/// column that is not a JSON array at all means "no conditions" rather than failing the grab.
 pub fn parse_conditions(raw: &str) -> Vec<QualityCondition> {
-    serde_json::from_str(raw).unwrap_or_default()
+    let items: Vec<Value> = serde_json::from_str(raw).unwrap_or_default();
+    items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect()
 }
 
 fn pad2(n: i64) -> String {
@@ -808,6 +812,21 @@ mod tests {
     use super::*;
 
     // ── Pack searches ──────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn one_malformed_condition_does_not_discard_the_others() {
+        let parsed = parse_conditions(
+            r#"[{"type":"resolution","value":"1080p","required":true},
+                {"type":"source"}, 7,
+                {"type":"codec","value":"x265"}]"#,
+        );
+        let kept: Vec<_> = parsed
+            .iter()
+            .map(|c| (c.kind.as_str(), c.required))
+            .collect();
+        assert_eq!(kept, [("resolution", true), ("codec", false)]);
+        assert!(parse_conditions("not json").is_empty());
+    }
 
     #[test]
     fn a_season_query_pads_the_season() {
