@@ -213,7 +213,16 @@ async fn run_once(job: &Job, history: &JobHistory) -> Outcome {
 
     let started_at = now_ms();
     let started = Instant::now();
-    let result = (job.body)().await;
+    // In a task of its own, so a panic in the body is this run failing rather than the end of the
+    // job's loop. A set, because dropping it stops the body along with whoever was waiting for it.
+    let mut body = tokio::task::JoinSet::new();
+    let run = Arc::clone(&job.body);
+    body.spawn(async move { run().await });
+    let result = match body.join_next().await {
+        Some(Ok(result)) => result,
+        Some(Err(err)) => Err(anyhow::anyhow!("the job stopped unexpectedly: {err}")),
+        None => Ok(0),
+    };
     let duration = started.elapsed();
 
     let (outcome, error) = match result {
@@ -339,6 +348,24 @@ mod tests {
             runs[0].error.as_deref(),
             Some("download client unreachable second line")
         );
+    }
+
+    #[tokio::test]
+    async fn a_job_that_panics_is_a_failed_run_and_runs_again() {
+        let history = JobHistory::default();
+        let runs = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&runs);
+        let job = Job::new("import", Schedule::every_minutes(2), move || {
+            let counter = Arc::clone(&counter);
+            async move {
+                assert!(counter.fetch_add(1, Ordering::SeqCst) > 0, "first run");
+                Ok(1)
+            }
+        });
+
+        assert_eq!(run_once(&job, &history).await, Outcome::Failed);
+        assert!(history.snapshot().await[0].error.is_some());
+        assert_eq!(run_once(&job, &history).await, Outcome::Ok(1));
     }
 
     #[tokio::test]
