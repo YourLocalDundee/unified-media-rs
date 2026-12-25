@@ -6,13 +6,19 @@ mod common;
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use base64::Engine;
+use lettre::transport::smtp::client::Certificate;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio_rustls::rustls::{self, ServerConfig};
+use tokio_rustls::TlsAcceptor;
 use um_api::mail::{Mailer, SmtpConfig};
 use um_db::testing::TestDb;
 
@@ -33,34 +39,83 @@ struct Received {
     raw: String,
 }
 
+/// How the server speaks: as port 25 without TLS, port 587 or port 465 do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Speaks {
+    Plain,
+    StartTls,
+    Tls,
+}
+
 struct FakeSmtp {
     port: u16,
+    speaks: Speaks,
     inbox: Arc<Mutex<Vec<Received>>>,
+}
+
+const CERTIFICATE: &[u8] = include_bytes!("fixtures/smtp-tls/cert.pem");
+const KEY: &[u8] = include_bytes!("fixtures/smtp-tls/key.pem");
+
+/// The server's side of TLS, with a certificate for 127.0.0.1 it signed itself.
+fn tls_acceptor() -> TlsAcceptor {
+    let config =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(CERTIFICATE).expect("certificate")],
+                PrivateKeyDer::from_pem_slice(KEY).expect("key"),
+            )
+            .expect("a matching pair");
+    TlsAcceptor::from(Arc::new(config))
 }
 
 impl FakeSmtp {
     async fn start() -> Self {
+        Self::speaking(Speaks::Plain).await
+    }
+
+    async fn speaking(speaks: Speaks) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
         let inbox = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&inbox);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(converse(stream, Arc::clone(&kept)));
+                tokio::spawn(serve(stream, speaks, Arc::clone(&kept)));
             }
         });
-        Self { port, inbox }
+        Self {
+            port,
+            speaks,
+            inbox,
+        }
     }
 
     fn mailer(&self) -> Mailer {
         mailer_on(self.port)
     }
 
-    /// The one message that has arrived since the last call.
-    fn take_one(&self) -> Received {
-        let mut inbox = self.inbox.lock().unwrap();
-        assert_eq!(inbox.len(), 1, "expected one message");
-        inbox.remove(0)
+    /// A mailer that expects this server's kind of TLS, trusting its certificate or not.
+    fn tls_mailer(&self, trusted: bool) -> Mailer {
+        let certificate = Certificate::from_pem(CERTIFICATE).expect("certificate");
+        Mailer::smtp_with(
+            config_on(self.port),
+            self.speaks == Speaks::Tls,
+            trusted.then_some(certificate),
+        )
+        .expect("mailer")
+    }
+
+    /// The next message, which is sent after the request that asked for it is answered.
+    async fn take_one(&self) -> Received {
+        eventually("a message", || {
+            let mut inbox = self.inbox.lock().unwrap();
+            assert!(inbox.len() <= 1, "expected one message");
+            inbox.pop()
+        })
+        .await
     }
 
     fn is_empty(&self) -> bool {
@@ -68,22 +123,72 @@ impl FakeSmtp {
     }
 }
 
-fn mailer_on(port: u16) -> Mailer {
-    Mailer::smtp(SmtpConfig {
+/// Wait for something that happens on its own time.
+async fn eventually<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..1000 {
+        if let Some(found) = check() {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what} never came");
+}
+
+fn config_on(port: u16) -> SmtpConfig {
+    SmtpConfig {
         host: "127.0.0.1".into(),
         port,
         user: "postman".into(),
         pass: "sekrit".into(),
         from: "Films <films@example.test>".into(),
-    })
-    .expect("mailer")
+    }
 }
 
-async fn converse(stream: TcpStream, inbox: Arc<Mutex<Vec<Received>>>) {
-    let (read, mut write) = stream.into_split();
+fn mailer_on(port: u16) -> Mailer {
+    Mailer::smtp(config_on(port)).expect("mailer")
+}
+
+async fn serve(mut stream: TcpStream, speaks: Speaks, inbox: Arc<Mutex<Vec<Received>>>) {
+    if speaks == Speaks::StartTls {
+        // Nothing but the upgrade is offered, and nothing else is accepted, before it.
+        let (read, mut write) = stream.split();
+        let mut lines = BufReader::new(read).lines();
+        write.write_all(b"220 fake ready\r\n").await.unwrap();
+        loop {
+            let Ok(Some(line)) = lines.next_line().await else {
+                return;
+            };
+            if line == "STARTTLS" {
+                break;
+            }
+            assert!(line.starts_with("EHLO"), "sent in the clear: {line}");
+            write
+                .write_all(b"250-fake\r\n250 STARTTLS\r\n")
+                .await
+                .unwrap();
+        }
+        write.write_all(b"220 go on\r\n").await.unwrap();
+    }
+    if speaks == Speaks::Plain {
+        return converse(stream, true, inbox).await;
+    }
+    // A client that does not trust the certificate hangs up here.
+    if let Ok(stream) = tls_acceptor().accept(stream).await {
+        converse(stream, speaks == Speaks::Tls, inbox).await;
+    }
+}
+
+async fn converse(
+    stream: impl AsyncRead + AsyncWrite,
+    greet: bool,
+    inbox: Arc<Mutex<Vec<Received>>>,
+) {
+    let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read).lines();
     let mut mail = Received::default();
-    write.write_all(b"220 fake ready\r\n").await.unwrap();
+    if greet {
+        write.write_all(b"220 fake ready\r\n").await.unwrap();
+    }
     while let Ok(Some(line)) = lines.next_line().await {
         let answer = if line.starts_with("EHLO") {
             "250-fake\r\n250 AUTH PLAIN"
@@ -228,7 +333,7 @@ async fn the_mailed_link_sets_a_new_password_once_and_signs_out_everywhere() {
 
     ask_for_reset(&app, "  JOE@Example.test ").await;
 
-    let mail = smtp.take_one();
+    let mail = smtp.take_one().await;
     assert_eq!(mail.login, "|postman|sekrit");
     assert_eq!(mail.from, "<films@example.test>");
     assert_eq!(mail.to, "<joe@example.test>");
@@ -291,9 +396,9 @@ async fn an_old_link_stops_working_when_it_expires_or_a_new_one_is_sent() {
     let app = app_with_mail(db.pool(), smtp.mailer());
 
     ask_for_reset(&app, "joe@example.test").await;
-    let first = token_in(&parts(&smtp.take_one().raw).0);
+    let first = token_in(&parts(&smtp.take_one().await.raw).0);
     ask_for_reset(&app, "joe@example.test").await;
-    let second = token_in(&parts(&smtp.take_one().raw).0);
+    let second = token_in(&parts(&smtp.take_one().await.raw).0);
     assert_ne!(first, second);
     assert_eq!(reset(&app, &first, NEW_PASSWORD).await, refused_link());
 
@@ -349,7 +454,7 @@ async fn resending_mails_a_new_code_and_that_code_finishes_the_registration() {
     .await;
     assert_eq!(answer, (StatusCode::OK, json!({ "ok": true })));
 
-    let mail = smtp.take_one();
+    let mail = smtp.take_one().await;
     assert_eq!(mail.to, "<ada@example.test>");
     let (text, html) = parts(&mail.raw);
     let code: String = text
@@ -380,6 +485,55 @@ async fn resending_mails_a_new_code_and_that_code_finishes_the_registration() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+#[tokio::test]
+async fn mail_goes_out_over_both_kinds_of_tls() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", 0).await;
+    for speaks in [Speaks::StartTls, Speaks::Tls] {
+        let smtp = FakeSmtp::speaking(speaks).await;
+        let app = app_with_mail(db.pool(), smtp.tls_mailer(true));
+        ask_for_reset(&app, "joe@example.test").await;
+        let mail = smtp.take_one().await;
+        assert_eq!(mail.login, "|postman|sekrit", "{speaks:?}");
+        assert_eq!(mail.to, "<joe@example.test>", "{speaks:?}");
+        token_in(&parts(&mail.raw).0);
+    }
+}
+
+/// The password and the link go to nobody whose certificate does not check out.
+#[tokio::test]
+async fn a_mail_server_with_an_untrusted_certificate_gets_nothing() {
+    for speaks in [Speaks::StartTls, Speaks::Tls] {
+        let smtp = FakeSmtp::speaking(speaks).await;
+        let log = log_of_a_reset(smtp.tls_mailer(false), |log| {
+            log.contains("could not send mail")
+        })
+        .await;
+        assert!(
+            log.to_lowercase().contains("certificate"),
+            "{speaks:?}: {log}"
+        );
+        assert!(smtp.is_empty(), "{speaks:?}");
+    }
+}
+
+/// Waiting for the mail server only when the address has an account tells anyone who asks which
+/// addresses do.
+#[tokio::test]
+async fn asking_for_a_reset_does_not_wait_for_the_mail_server() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", 0).await;
+    // Accepts connections and never says a word.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = app_with_mail(db.pool(), mailer_on(silent.local_addr().unwrap().port()));
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        ask_for_reset(&app, "joe@example.test"),
+    )
+    .await
+    .expect("answered without waiting");
+}
+
 // ---------------------------------------------------------------------------------------------
 // What reaches the log
 // ---------------------------------------------------------------------------------------------
@@ -397,8 +551,8 @@ impl Write for Log {
     }
 }
 
-/// Everything logged while a reset for `joe` was asked for with `mailer`.
-async fn log_of_a_reset(mailer: Mailer) -> String {
+/// Everything logged while a reset for `joe` was asked for with `mailer`, until it is `done`.
+async fn log_of_a_reset(mailer: Mailer, done: impl Fn(&str) -> bool) -> String {
     let db = TestDb::new().await.unwrap();
     insert_user(db.pool(), "u1", "joe", 0).await;
     let app = app_with_mail(db.pool(), mailer);
@@ -412,14 +566,18 @@ async fn log_of_a_reset(mailer: Mailer) -> String {
             .finish(),
     );
     ask_for_reset(&app, "joe@example.test").await;
+    let text = eventually("the mail", || {
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        done(&text).then_some(text)
+    })
+    .await;
     drop(guard);
-    let bytes = log.0.lock().unwrap().clone();
-    String::from_utf8(bytes).unwrap()
+    text
 }
 
 #[tokio::test]
 async fn without_a_mail_server_the_message_is_in_the_log() {
-    let log = log_of_a_reset(Mailer::default()).await;
+    let log = log_of_a_reset(Mailer::default(), |log| log.contains("TO: ")).await;
     assert!(log.contains("TO: joe@example.test"), "{log}");
     assert!(
         log.contains("SUBJECT: Unified Media — reset your password"),
@@ -431,8 +589,8 @@ async fn without_a_mail_server_the_message_is_in_the_log() {
 #[tokio::test]
 async fn with_a_mail_server_the_link_is_never_in_the_log() {
     let smtp = FakeSmtp::start().await;
-    let log = log_of_a_reset(smtp.mailer()).await;
-    let token = token_in(&parts(&smtp.take_one().raw).0);
+    let log = log_of_a_reset(smtp.mailer(), |_| !smtp.is_empty()).await;
+    let token = token_in(&parts(&smtp.take_one().await.raw).0);
     assert!(!log.contains(&token) && !log.contains("token="), "{log}");
 
     // Nobody listening: the failure is logged, the link still is not.
@@ -440,7 +598,7 @@ async fn with_a_mail_server_the_link_is_never_in_the_log() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         listener.local_addr().unwrap().port()
     };
-    let log = log_of_a_reset(mailer_on(closed)).await;
+    let log = log_of_a_reset(mailer_on(closed), |log| log.contains("could not send mail")).await;
     assert!(log.contains("could not send mail"), "{log}");
     assert!(!log.contains("token="), "{log}");
 }

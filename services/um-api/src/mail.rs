@@ -12,7 +12,7 @@
 
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 const DEFAULT_PORT: u16 = 587;
@@ -103,10 +103,27 @@ impl Mailer {
     }
 
     pub fn smtp(config: SmtpConfig) -> anyhow::Result<Self> {
+        let implicit_tls = config.port == IMPLICIT_TLS_PORT;
+        Self::smtp_with(config, implicit_tls, None)
+    }
+
+    /// [`Self::smtp`] with TLS from the first byte or not whatever the port, and one more
+    /// certificate to trust. For a test's own mail server, which cannot listen on 465 or hold a
+    /// certificate the public authorities signed.
+    #[doc(hidden)]
+    pub fn smtp_with(
+        config: SmtpConfig,
+        implicit_tls: bool,
+        trusted: Option<Certificate>,
+    ) -> anyhow::Result<Self> {
         use anyhow::Context;
         let from = config.from.parse().context("SMTP_FROM is not an address")?;
-        let parameters = TlsParameters::new(config.host.clone()).context("SMTP_HOST")?;
-        let tls = if config.port == IMPLICIT_TLS_PORT {
+        let mut parameters = TlsParameters::builder(config.host.clone());
+        if let Some(certificate) = trusted {
+            parameters = parameters.add_root_certificate(certificate);
+        }
+        let parameters = parameters.build().context("SMTP_HOST")?;
+        let tls = if implicit_tls {
             Tls::Wrapper(parameters)
         } else {
             Tls::Opportunistic(parameters)

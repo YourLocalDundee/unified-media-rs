@@ -1054,14 +1054,10 @@ async fn forgot_password(
         return ok();
     }
     let link = format!("{}/reset-password?token={token}", state.app_url);
-    state
-        .mailer
-        .send(&mail::password_reset(
-            &account.email,
-            &account.username,
-            &link,
-        ))
-        .await;
+    let message = mail::password_reset(&account.email, &account.username, &link);
+    // Not waited for: the mail server takes long enough that an answer held back for it would say
+    // the address is registered.
+    tokio::spawn(async move { state.mailer.send(&message).await });
     ok()
 }
 
