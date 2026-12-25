@@ -20,7 +20,7 @@
 //! lower tier never is, whatever it scores.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tracing::{info, warn};
 use um_clients::indexer::{IndexerService, SearchParams};
@@ -243,10 +243,12 @@ pub async fn complete(
 
         let current_paths = queries::media::movie_file_paths(pool, row.tmdb_id).await?;
         let old_set: HashSet<&str> = old_paths.iter().map(String::as_str).collect();
+        // On disk as well as in the library: a row can outlive its file.
         let new_paths: Vec<&String> = current_paths
             .iter()
-            .filter(|path| !old_set.contains(path.as_str()))
+            .filter(|path| !old_set.contains(path.as_str()) && Path::new(path).is_file())
             .collect();
+        let old_hash = row.old_info_hash.as_deref().filter(|hash| !hash.is_empty());
 
         if new_paths.is_empty() {
             // Either the replacement overwrote the old file under the same name, or the library
@@ -269,7 +271,7 @@ pub async fn complete(
             }
             // The old torrent is seeding a file that is now the replacement's, so it goes and the
             // file stays.
-            if let Some(hash) = row.old_info_hash.as_deref().filter(|hash| !hash.is_empty()) {
+            if let Some(hash) = old_hash {
                 if let Err(err) = client.delete_torrent_only(hash).await {
                     warn!(hash = %hash, error = %err, "could not remove the superseded torrent");
                 }
@@ -279,16 +281,41 @@ pub async fn complete(
             continue;
         }
 
-        delete_old_torrent(client, row.old_info_hash.as_deref()).await;
+        // With no old paths on record nothing is known to be replaced, the torrent's files
+        // included.
+        if let Some(hash) = old_hash.filter(|_| !old_paths.is_empty()) {
+            match may_delete_old_torrent(pool, client, row.item_id, hash, &old_set).await {
+                Ok(true) => delete_old_torrent(client, hash).await,
+                Ok(false) => info!(
+                    item_id = row.item_id,
+                    hash = %hash,
+                    "kept the old torrent; it holds more than the replaced film"
+                ),
+                Err(err) => {
+                    warn!(item_id = row.item_id, error = %err, "cannot tell what the old torrent holds; finishing the upgrade later");
+                    continue;
+                }
+            }
+        }
+        let replacement = queries::media::items_at_path(pool, new_paths[0])
+            .await?
+            .into_iter()
+            .next();
         for path in &old_paths {
             // Only a path the library still lists and the new release did not claim. Defensive:
             // both conditions should already hold, and the cost of being wrong is a deleted file.
             if current_paths.contains(path) && !new_paths.contains(&path) {
                 if let Err(err) = remove_file(path) {
+                    // Still there, so still in the library.
                     warn!(path = %path, error = %err, "could not delete the superseded file");
+                    continue;
                 }
             }
             for stale in queries::media::items_at_path(pool, path).await? {
+                // How far everyone had got in the film is not the old file's to take with it.
+                if let Some(new) = &replacement {
+                    writes::media::carry_over(pool, &stale, new, false).await?;
+                }
                 writes::media::forget_item(pool, &stale).await?;
             }
         }
@@ -340,13 +367,43 @@ fn written_since(path: &str, since_ms: i64) -> bool {
         .is_some_and(|at| at.as_millis() as i64 > since_ms)
 }
 
+/// Whether the old torrent holds nothing but what is being replaced. A pack can hold other films in
+/// the library, or be what another item was filled from, and deleting it would delete those.
+async fn may_delete_old_torrent(
+    pool: &SqlitePool,
+    client: &dyn TorrentPurger,
+    item_id: i64,
+    hash: &str,
+    old_paths: &HashSet<&str>,
+) -> anyhow::Result<bool> {
+    if queries::grab_history::held_by_another(pool, item_id, hash).await? {
+        return Ok(false);
+    }
+    let torrents = client.list_torrents().await?;
+    let Some(torrent) = torrents
+        .iter()
+        .find(|torrent| torrent.hash.eq_ignore_ascii_case(hash))
+    else {
+        return Ok(true);
+    };
+    let others: Vec<PathBuf> = queries::media::file_paths(pool)
+        .await?
+        .into_iter()
+        .filter(|(_, path)| !old_paths.contains(path.as_str()))
+        .map(|(_, path)| PathBuf::from(path))
+        .collect();
+    Ok(!um_storage::content_holds_any(
+        &torrent.content_path,
+        &torrent.save_path,
+        &torrent.name,
+        &others,
+    ))
+}
+
 /// Best-effort, with files: the old release is being replaced, so its data goes with it. A client
 /// that refuses is logged and the rest of the completion still runs — a torrent left seeding is
 /// tidier to fix than a half-finished upgrade.
-async fn delete_old_torrent(client: &dyn TorrentPurger, hash: Option<&str>) {
-    let Some(hash) = hash.filter(|hash| !hash.is_empty()) else {
-        return;
-    };
+async fn delete_old_torrent(client: &dyn TorrentPurger, hash: &str) {
     if let Err(err) = client.delete_torrent_and_files(hash).await {
         warn!(hash = %hash, error = %err, "could not delete the superseded torrent");
     }
@@ -517,6 +574,16 @@ async fn scan_one(
         return Ok(false);
     }
 
+    // Snapshot what is on disk *before* grabbing. After the replacement imports, the library rows
+    // this names are the only record of what it replaced.
+    //
+    // No copy means the film was deleted, and an upgrade would download it again. More than one
+    // means nothing says which of them the recorded grab is, and finishing would delete them all.
+    let old_paths = queries::media::movie_file_paths(pool, tmdb_id).await?;
+    if old_paths.len() != 1 {
+        return Ok(false);
+    }
+
     let scope = ScopeItem {
         media_type: &item.r#type,
         title: &item.title,
@@ -556,6 +623,13 @@ async fn scan_one(
     let eligible: Vec<usize> = in_scope
         .into_iter()
         .filter(|&index| evaluate_gates(&candidates[index], gates, blocked).is_empty())
+        // The same torrent under another name is not an upgrade: finishing it would delete it.
+        .filter(|&index| {
+            candidates[index].info_hash.is_empty()
+                || !candidates[index]
+                    .info_hash
+                    .eq_ignore_ascii_case(&current.info_hash)
+        })
         .collect();
     let pool_view: Vec<um_rank::Candidate<'_>> =
         eligible.iter().map(|&index| candidates[index]).collect();
@@ -565,10 +639,6 @@ async fn scan_one(
         return Ok(false);
     };
     let release = &results[eligible[local]];
-
-    // Snapshot what is on disk *before* grabbing. After the replacement imports, the library rows
-    // this names are the only record of what it replaced.
-    let old_paths = queries::media::movie_file_paths(pool, tmdb_id).await?;
 
     um_grab::commit(pool, client, item, release, now_ms).await?;
     let info_hash = um_clients::indexer::infohash::resolve_info_hash(

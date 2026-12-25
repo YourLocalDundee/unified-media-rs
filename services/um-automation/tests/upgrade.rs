@@ -23,6 +23,8 @@ struct FakeClient {
     /// Removed from the client with the files left on disk.
     removed_only: Mutex<Vec<String>>,
     delete_fails: bool,
+    torrents: Vec<DetailedTorrent>,
+    listing_fails: bool,
 }
 
 impl FakeClient {
@@ -34,7 +36,10 @@ impl FakeClient {
 #[async_trait]
 impl TorrentLister for FakeClient {
     async fn list_torrents(&self) -> um_clients::download::Result<Vec<DetailedTorrent>> {
-        Ok(Vec::new())
+        if self.listing_fails {
+            return Err(DownloadError::Login("invalid credentials".to_string()));
+        }
+        Ok(self.torrents.clone())
     }
 }
 
@@ -310,7 +315,7 @@ async fn a_file_already_gone_from_disk_still_clears_its_library_row() {
 }
 
 #[tokio::test]
-async fn watch_state_goes_with_the_row_it_belonged_to() {
+async fn watch_state_moves_to_the_replacement() {
     let db = TestDb::new().await.expect("db");
     let dir = tempfile::tempdir().expect("dir");
     let old = write_file(&dir, "arrival-1080p.mkv");
@@ -333,11 +338,16 @@ async fn watch_state_goes_with_the_row_it_belonged_to() {
         .await
         .expect("complete");
 
-    let orphans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_watch_state")
-        .fetch_one(db.pool())
-        .await
-        .expect("count");
-    assert_eq!(orphans, 0, "nothing may be left keyed to a deleted row");
+    let states: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT user_id, media_id, position_ticks FROM media_watch_state")
+            .fetch_all(db.pool())
+            .await
+            .expect("states");
+    assert_eq!(
+        states,
+        [("alice".to_string(), "lib-new".to_string(), 500)],
+        "carried to the replacement, and nothing left keyed to a deleted row"
+    );
 }
 
 #[tokio::test]
@@ -384,11 +394,13 @@ async fn a_malformed_old_paths_column_deletes_nothing() {
         .await
         .expect("corrupt");
 
-    complete(db.pool(), &FakeClient::default(), NOW_MS)
+    let client = FakeClient::default();
+    complete(db.pool(), &client, NOW_MS)
         .await
         .expect("complete");
 
     // No recorded paths means nothing is known to be superseded, so nothing is guessed at.
+    assert!(client.purged().is_empty());
     assert!(PathBuf::from(&old).exists());
     assert_eq!(library_ids(&db).await, ["lib-new", "lib-old"]);
     assert_eq!(upgrade_status(&db, upgrade_id).await.0, "completed");
@@ -862,6 +874,7 @@ async fn a_proper_replaces_an_at_cutoff_copy_that_is_still_inside_its_window() {
         NOW_MS - DAY_MS,
     )
     .await;
+    seed_library(&db, "lib-old", 329865, "/srv/media/arrival.mkv").await;
 
     let server = MockServer::start().await;
     let indexer = indexer_serving(
@@ -953,4 +966,88 @@ fn wall_clock_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_millis() as i64
+}
+
+/// The old copy came in a pack that also holds another film in the library.
+#[tokio::test]
+async fn a_pack_holding_other_films_is_not_deleted_for_one_upgrade() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().expect("dir");
+    let old = write_file(&dir, "arrival-1080p.mkv");
+    let other = write_file(&dir, "dune-1080p.mkv");
+    let elsewhere = tempfile::tempdir().expect("dir");
+    let new = write_file(&elsewhere, "arrival-2160p.mkv");
+    let item_id = seed_item(&db, "imported", 329865).await;
+    seed_library(&db, "lib-old", 329865, &old).await;
+    seed_library(&db, "lib-new", 329865, &new).await;
+    seed_library(&db, "lib-dune", 438631, &other).await;
+    let upgrade = seed_pending(&db, item_id, 329865, Some("oldhash"), &[&old], NOW_MS).await;
+    let mut client = FakeClient {
+        listing_fails: true,
+        ..FakeClient::default()
+    };
+
+    // Without a listing there is no telling what the torrent holds, so it waits.
+    complete(db.pool(), &client, NOW_MS)
+        .await
+        .expect("complete");
+    assert!(client.purged().is_empty() && PathBuf::from(&old).exists());
+    assert_eq!(upgrade_status(&db, upgrade).await.0, "pending");
+
+    client.listing_fails = false;
+    client.torrents = vec![DetailedTorrent {
+        hash: "OLDHASH".to_string(),
+        content_path: dir.path().to_string_lossy().into_owned(),
+        ..DetailedTorrent::default()
+    }];
+    complete(db.pool(), &client, NOW_MS)
+        .await
+        .expect("complete");
+    assert!(client.purged().is_empty(), "the pack still holds Dune");
+    assert!(!PathBuf::from(&old).exists() && PathBuf::from(&other).exists());
+    assert_eq!(upgrade_status(&db, upgrade).await.0, "completed");
+}
+
+#[tokio::test]
+async fn a_replacement_that_is_not_on_disk_costs_nothing() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().expect("dir");
+    let old = write_file(&dir, "arrival-1080p.mkv");
+    let item_id = seed_item(&db, "imported", 329865).await;
+    seed_library(&db, "lib-old", 329865, &old).await;
+    seed_library(&db, "lib-new", 329865, "/no/such/arrival-2160p.mkv").await;
+    let created = i64::MAX / 4;
+    seed_pending(&db, item_id, 329865, Some("oldhash"), &[&old], created).await;
+
+    let client = FakeClient::default();
+    complete(db.pool(), &client, created)
+        .await
+        .expect("complete");
+    assert!(PathBuf::from(&old).exists() && client.purged().is_empty());
+}
+
+/// Deleted since it was imported, held twice, or offered only the torrent it already has: none of
+/// these is a film to upgrade.
+#[tokio::test]
+async fn only_a_film_held_once_is_upgraded_and_never_to_its_own_torrent() {
+    for (copies, hash) in [(0, "new222"), (2, "new222"), (1, "OLD111")] {
+        let db = TestDb::new().await.expect("db");
+        seed_tiers(&db).await;
+        let profile_id = seed_profile(&db, 1, Some(18)).await;
+        let release = "Arrival.2016.1080p.WEB-DL.x264";
+        seed_imported(&db, profile_id, release, NOW_MS - 60 * DAY_MS).await;
+        for n in 0..copies {
+            let path = format!("/srv/media/arrival-{n}.mkv");
+            seed_library(&db, &format!("lib-{n}"), 329865, &path).await;
+        }
+        let server = MockServer::start().await;
+        let results = [search_result("Arrival.2016.2160p.BluRay.x265", hash)];
+        let indexer = indexer_serving(&server, &results).await;
+        let client = AddingClient::default();
+
+        scan(db.pool(), &indexer, &client, NOW_MS)
+            .await
+            .expect("scan");
+        assert!(client.added().is_empty(), "{copies} copies, {hash}");
+    }
 }
