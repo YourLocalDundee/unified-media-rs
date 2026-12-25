@@ -62,6 +62,8 @@ pub struct SessionWithUser {
     pub created_at: i64,
     /// When the id was last replaced. NULL for a session that has not rotated yet.
     pub rotated_at: Option<i64>,
+    /// When the session was last recorded as used.
+    pub last_seen: i64,
     pub username: String,
     pub display_name: Option<String>,
     pub role: String,

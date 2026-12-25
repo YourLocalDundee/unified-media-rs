@@ -70,6 +70,16 @@ pub fn clear(name: &str, options: CookieOptions) -> HeaderValue {
     )
 }
 
+/// Whether a response already sets or clears the named cookie.
+pub fn is_set(headers: &HeaderMap, name: &str) -> bool {
+    headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| value.split_once('='))
+        .any(|(key, _)| key.trim() == name)
+}
+
 /// Append a `Set-Cookie` to a response's headers, keeping any already there.
 pub fn append(headers: &mut HeaderMap, cookie: HeaderValue) {
     headers.append(SET_COOKIE, cookie);

@@ -48,7 +48,15 @@ pub const ROTATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// at once; without this, the ones still carrying the old id were answered with "clear the
 /// cookie", and if one of those landed after the rotation's "set the new cookie" the browser was
 /// signed out, about once a day on every device.
+///
+/// Past the grace the old id still resolves for as long as the new one has never been used: a
+/// device that lost the response carrying the new id (a TV switched off, a dropped connection)
+/// has nothing else to present, and used to be signed out for good. The first use of the new id
+/// ends that, and so does the session's expiry, which the old id cannot push out.
 pub const ROTATION_GRACE: Duration = Duration::from_secs(60);
+/// How often use of a session is written down. A video asks for a segment every few seconds, and
+/// a write for each one queues behind whatever else is writing.
+pub const TOUCH_INTERVAL: Duration = Duration::from_secs(60);
 /// Ceiling from first creation, regardless of activity.
 pub const ABSOLUTE_TTL: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
@@ -145,85 +153,111 @@ pub async fn resolve(pool: &SqlitePool, session_id: Option<&str>, now: i64) -> R
 
     // One read answers both "is this session live" and "is the account still active", so a
     // suspended account cannot keep riding a session that was minted before the suspension.
-    let row = match um_db::queries::users::session_with_user(pool, id, now).await? {
-        Some(row) => row,
-        None => {
-            // An id replaced moments ago by a rotation: still good, and the caller is told the
-            // new id so the browser ends up holding it whichever response lands last.
-            let since = now - ROTATION_GRACE.as_millis() as i64;
-            if let Some(row) =
-                um_db::queries::users::session_by_previous_id(pool, id, now, since).await?
-            {
-                let new_id = row.session_id.clone();
-                return Ok(Outcome {
-                    session: Some(SessionData {
-                        user_id: row.user_id,
-                        username: row.username,
-                        display_name: row.display_name,
-                        role: row.role,
-                        session_id: row.session_id,
-                        force_pw_change: row.force_pw_change.unwrap_or(0) == 1,
-                    }),
-                    cookie: Some(CookieAction::Set(new_id)),
-                });
-            }
-            return Ok(Outcome {
-                session: None,
-                cookie: Some(CookieAction::Clear),
-            });
-        }
-    };
-
-    let session = SessionData {
-        user_id: row.user_id,
-        username: row.username,
-        display_name: row.display_name,
-        role: row.role,
-        session_id: row.session_id,
-        force_pw_change: row.force_pw_change.unwrap_or(0) == 1,
+    let Some(row) = um_db::queries::users::session_with_user(pool, id, now).await? else {
+        return resolve_replaced(pool, id, now).await;
     };
 
     match decide(row.created_at, row.rotated_at, now) {
-        Decision::Expired => {
-            um_db::writes::sessions::delete(pool, &session.session_id).await?;
-            Ok(Outcome {
-                session: None,
-                cookie: Some(CookieAction::Clear),
-            })
-        }
+        Decision::Expired => expire(pool, &row.session_id).await,
         Decision::Rotate => {
             let new_id = make_id();
             let expires_at = now + SESSION_TTL.as_millis() as i64;
-            um_db::writes::sessions::rotate(pool, &session.session_id, &new_id, now, expires_at)
-                .await?;
-            Ok(Outcome {
-                session: Some(SessionData {
-                    session_id: new_id.clone(),
-                    ..session
+            match um_db::writes::sessions::rotate(pool, id, &new_id, now, expires_at).await {
+                Ok(true) => Ok(Outcome {
+                    session: Some(SessionData {
+                        session_id: new_id.clone(),
+                        ..session_data(row)
+                    }),
+                    cookie: Some(CookieAction::Set(new_id)),
                 }),
-                cookie: Some(CookieAction::Set(new_id)),
-            })
+                // Another request replaced the id first; hand out the one it chose.
+                Ok(false) => resolve_replaced(pool, id, now).await,
+                // The id is still good, so a busy database only puts the rotation off.
+                Err(error) => {
+                    tracing::warn!(%error, "could not rotate a session; keeping its id for now");
+                    Ok(Outcome {
+                        session: Some(session_data(row)),
+                        cookie: None,
+                    })
+                }
+            }
         }
         Decision::Current => {
             // `last_seen` and the rolling expiry are telemetry and convenience, not
             // authorization — the session is already known good. A service that opened the
             // database read-only can still authenticate; it just does not get to record the
             // visit. Failing the request over that would be the wrong trade.
-            if let Err(error) = um_db::writes::sessions::touch(
-                pool,
-                &session.session_id,
-                now,
-                now + SESSION_TTL.as_millis() as i64,
-            )
-            .await
-            {
-                tracing::debug!(%error, "could not record session activity");
+            //
+            // The first use of a new id is always recorded: it is what retires the old one.
+            let first_use = row.rotated_at.is_some_and(|at| row.last_seen <= at);
+            let stale = now.saturating_sub(row.last_seen) >= TOUCH_INTERVAL.as_millis() as i64;
+            if first_use || stale {
+                if let Err(error) = um_db::writes::sessions::touch(
+                    pool,
+                    &row.session_id,
+                    now,
+                    now + SESSION_TTL.as_millis() as i64,
+                )
+                .await
+                {
+                    tracing::debug!(%error, "could not record session activity");
+                }
             }
             Ok(Outcome {
-                session: Some(session),
+                session: Some(session_data(row)),
                 cookie: None,
             })
         }
+    }
+}
+
+/// Resolve an id that names no session now, but may have named one before its last rotation.
+///
+/// The caller is told the new id, so the browser ends up holding it whichever response lands
+/// last.
+async fn resolve_replaced(pool: &SqlitePool, id: &str, now: i64) -> Result<Outcome> {
+    let since = now - ROTATION_GRACE.as_millis() as i64;
+    let Some(row) = um_db::queries::users::session_by_previous_id(pool, id, now, since).await?
+    else {
+        return Ok(Outcome {
+            session: None,
+            cookie: Some(CookieAction::Clear),
+        });
+    };
+    if decide(row.created_at, row.rotated_at, now) == Decision::Expired {
+        return expire(pool, &row.session_id).await;
+    }
+    if row.rotated_at.is_some_and(|at| at < since) {
+        // The new id never arrived. Offer it again, and let the rest of this page's requests
+        // carry the old one while it does.
+        if let Err(error) = um_db::writes::sessions::reoffer(pool, &row.session_id, id, now).await {
+            tracing::debug!(%error, "could not restart a session's grace period");
+        }
+    }
+    let new_id = row.session_id.clone();
+    Ok(Outcome {
+        session: Some(session_data(row)),
+        cookie: Some(CookieAction::Set(new_id)),
+    })
+}
+
+/// Drop a session past its absolute ceiling.
+async fn expire(pool: &SqlitePool, session_id: &str) -> Result<Outcome> {
+    um_db::writes::sessions::delete(pool, session_id).await?;
+    Ok(Outcome {
+        session: None,
+        cookie: Some(CookieAction::Clear),
+    })
+}
+
+fn session_data(row: um_models::SessionWithUser) -> SessionData {
+    SessionData {
+        user_id: row.user_id,
+        username: row.username,
+        display_name: row.display_name,
+        role: row.role,
+        session_id: row.session_id,
+        force_pw_change: row.force_pw_change.unwrap_or(0) == 1,
     }
 }
 

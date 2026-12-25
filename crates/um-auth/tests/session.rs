@@ -140,7 +140,14 @@ async fn a_day_old_session_rotates_and_the_old_id_works_only_for_the_grace_perio
     assert_eq!(in_flight.session.expect("a session").session_id, new_id);
     assert_eq!(in_flight.cookie, Some(CookieAction::Set(new_id.clone())));
 
-    // After the grace period the replaced id is gone.
+    // The new one works and does not immediately rotate again.
+    let fresh = session::resolve(db.pool(), Some(&new_id), now + 1000)
+        .await
+        .expect("resolve");
+    assert_eq!(fresh.cookie, None);
+    assert_eq!(fresh.session.expect("a session").user_id, "u1");
+
+    // Used once, and after the grace period, the replaced id is gone.
     let stale = session::resolve(
         db.pool(),
         Some(&id),
@@ -150,13 +157,134 @@ async fn a_day_old_session_rotates_and_the_old_id_works_only_for_the_grace_perio
     .expect("resolve");
     assert_eq!(stale.session, None);
     assert_eq!(stale.cookie, Some(CookieAction::Clear));
+}
 
-    // The new one works and does not immediately rotate again.
-    let fresh = session::resolve(db.pool(), Some(&new_id), now + 1000)
+/// Rotate `id` and return the id that replaced it.
+async fn rotated(db: &TestDb, id: &str, now: i64) -> String {
+    let outcome = session::resolve(db.pool(), Some(id), now)
         .await
         .expect("resolve");
-    assert_eq!(fresh.cookie, None);
-    assert_eq!(fresh.session.expect("a session").user_id, "u1");
+    match outcome.cookie {
+        Some(CookieAction::Set(new_id)) => new_id,
+        other => panic!("expected a new cookie, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_device_that_never_received_its_new_id_stays_signed_in() {
+    let (db, id) = fixture(1).await;
+    let rotated_at = T0 + DAY + HOUR;
+    let new_id = rotated(&db, &id, rotated_at).await;
+
+    // The response was lost. Two days later the device still presents the old id, and a page
+    // sends several requests with it at once.
+    let back = rotated_at + 2 * DAY;
+    for offset in [0, 200, 5_000] {
+        let outcome = session::resolve(db.pool(), Some(&id), back + offset)
+            .await
+            .expect("resolve");
+        assert_eq!(outcome.session.expect("a session").session_id, new_id);
+        assert_eq!(outcome.cookie, Some(CookieAction::Set(new_id.clone())));
+        if offset == 200 {
+            // One response has landed and the new id is in use; the third request was already
+            // on its way with the old one.
+            let used = session::resolve(db.pool(), Some(&new_id), back + 1_000)
+                .await
+                .expect("resolve");
+            assert_eq!(used.cookie, None);
+        }
+    }
+
+    // From here on the old id is worth nothing.
+    let stale = session::resolve(db.pool(), Some(&id), back + 2 * 60_000)
+        .await
+        .expect("resolve");
+    assert_eq!(stale.session, None);
+}
+
+#[tokio::test]
+async fn an_unacknowledged_old_id_cannot_outlive_the_session() {
+    let (db, id) = fixture(1).await;
+    let rotated_at = T0 + DAY + HOUR;
+    rotated(&db, &id, rotated_at).await;
+
+    // Presented every day, which does not push the expiry out.
+    for day in 1..30 {
+        let outcome = session::resolve(db.pool(), Some(&id), rotated_at + day * DAY)
+            .await
+            .expect("resolve");
+        assert!(outcome.session.is_some(), "day {day}");
+    }
+    let outcome = session::resolve(db.pool(), Some(&id), rotated_at + 30 * DAY)
+        .await
+        .expect("resolve");
+    assert_eq!(outcome.session, None);
+}
+
+#[tokio::test]
+async fn the_absolute_ceiling_applies_to_a_replaced_id_too() {
+    let (db, id) = fixture(1).await;
+    let now = T0 + 90 * DAY - 1_000;
+    backdate(db.pool(), &id, T0, Some(now - 2 * DAY)).await;
+    sqlx::query("UPDATE sessions SET expires_at = ?")
+        .bind(now + DAY)
+        .execute(db.pool())
+        .await
+        .expect("extend expiry");
+    rotated(&db, &id, now).await;
+
+    let outcome = session::resolve(db.pool(), Some(&id), now + 2_000)
+        .await
+        .expect("resolve");
+    assert_eq!(outcome.session, None);
+    assert_eq!(outcome.cookie, Some(CookieAction::Clear));
+}
+
+#[tokio::test]
+async fn requests_that_rotate_at_the_same_moment_all_get_the_same_working_id() {
+    let (db, id) = fixture(1).await;
+    let now = T0 + DAY + HOUR;
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let (pool, id) = (db.pool().clone(), id.clone());
+            tokio::spawn(async move { session::resolve(&pool, Some(&id), now).await })
+        })
+        .collect();
+    let mut handed_out = std::collections::HashSet::new();
+    for task in tasks {
+        let outcome = task.await.expect("join").expect("resolve");
+        let session = outcome.session.expect("a session");
+        assert_eq!(
+            outcome.cookie,
+            Some(CookieAction::Set(session.session_id.clone()))
+        );
+        handed_out.insert(session.session_id);
+    }
+    assert_eq!(handed_out.len(), 1, "{handed_out:?}");
+
+    let new_id = handed_out.into_iter().next().expect("an id");
+    let next = session::resolve(db.pool(), Some(&new_id), now + 1_000)
+        .await
+        .expect("resolve");
+    assert!(next.session.is_some());
+}
+
+#[tokio::test]
+async fn steady_use_is_written_down_once_a_minute() {
+    let (db, id) = fixture(1).await;
+    let mut written = std::collections::BTreeSet::new();
+    for second in 0..120 {
+        session::resolve(db.pool(), Some(&id), T0 + second * 1000)
+            .await
+            .expect("resolve");
+        let last_seen: i64 = sqlx::query_scalar("SELECT last_seen FROM sessions WHERE id = ?")
+            .bind(&id)
+            .fetch_one(db.pool())
+            .await
+            .expect("read row");
+        written.insert(last_seen);
+    }
+    assert_eq!(written.into_iter().collect::<Vec<_>>(), [T0, T0 + 60_000]);
 }
 
 #[tokio::test]

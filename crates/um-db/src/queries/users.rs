@@ -80,61 +80,58 @@ pub async fn session_with_user(
     id: &str,
     now_ms: i64,
 ) -> Result<Option<um_models::SessionWithUser>> {
-    let row = sqlx::query_as!(
-        um_models::SessionWithUser,
-        r#"
-        SELECT
-            s.id            AS "session_id!: String",
-            s.user_id,
-            s.created_at,
-            s.rotated_at,
-            u.username,
-            u.display_name,
-            u.role,
-            u.force_pw_change
-        FROM sessions s
-        JOIN users u ON s.user_id = u.id
-        WHERE s.id = ? AND s.expires_at > ? AND u.is_active = 1
-        "#,
-        id,
-        now_ms
+    let row = sqlx::query(
+        "SELECT s.id, s.user_id, s.created_at, s.rotated_at, s.last_seen, u.username,
+                u.display_name, u.role, u.force_pw_change
+         FROM sessions s
+         JOIN users u ON s.user_id = u.id
+         WHERE s.id = ? AND s.expires_at > ? AND u.is_active = 1",
     )
+    .bind(id)
+    .bind(now_ms)
     .fetch_optional(pool)
     .await?;
-    Ok(row)
+    Ok(row.as_ref().map(session_with_user_row))
 }
 
 /// A session found by the id it had before its last rotation, if that rotation happened at or
-/// after `rotated_since`. Same expiry and `is_active` checks as `session_with_user`.
+/// after `rotated_since`, or if the id it was given then has never been used. Same expiry and
+/// `is_active` checks as `session_with_user`.
 pub async fn session_by_previous_id(
     pool: &SqlitePool,
     previous_id: &str,
     now_ms: i64,
     rotated_since: i64,
 ) -> Result<Option<um_models::SessionWithUser>> {
-    use sqlx::Row;
     let row = sqlx::query(
-        "SELECT s.id, s.user_id, s.created_at, s.rotated_at, u.username, u.display_name, u.role,
-                u.force_pw_change
+        "SELECT s.id, s.user_id, s.created_at, s.rotated_at, s.last_seen, u.username,
+                u.display_name, u.role, u.force_pw_change
          FROM sessions s
          JOIN users u ON s.user_id = u.id
-         WHERE s.previous_id = ? AND s.rotated_at >= ? AND s.expires_at > ? AND u.is_active = 1",
+         WHERE s.previous_id = ? AND (s.rotated_at >= ? OR s.last_seen <= s.rotated_at)
+           AND s.expires_at > ? AND u.is_active = 1",
     )
     .bind(previous_id)
     .bind(rotated_since)
     .bind(now_ms)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|r| um_models::SessionWithUser {
+    Ok(row.as_ref().map(session_with_user_row))
+}
+
+fn session_with_user_row(r: &sqlx::sqlite::SqliteRow) -> um_models::SessionWithUser {
+    use sqlx::Row;
+    um_models::SessionWithUser {
         session_id: r.get("id"),
         user_id: r.get("user_id"),
         created_at: r.get("created_at"),
         rotated_at: r.get("rotated_at"),
+        last_seen: r.get("last_seen"),
         username: r.get("username"),
         display_name: r.get("display_name"),
         role: r.get("role"),
         force_pw_change: r.get("force_pw_change"),
-    }))
+    }
 }
 
 /// Look up an account by username, case-insensitively.

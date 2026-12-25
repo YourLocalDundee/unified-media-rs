@@ -47,7 +47,10 @@ pub async fn resolve_session<S: HasAuth + Clone + 'static>(
 
     let mut response = next.run(request).await;
 
-    if let Some(action) = outcome.cookie {
+    // A handler that set the cookie itself has the last word: signing in with a dead cookie, or
+    // signing out when a rotation was due, would otherwise be undone by the line after it.
+    let handled = cookie::is_set(response.headers(), SESSION_COOKIE);
+    if let Some(action) = outcome.cookie.filter(|_| !handled) {
         let options = CookieOptions {
             secure: auth.secure_cookies,
             max_age_secs: SESSION_TTL.as_secs() as i64,

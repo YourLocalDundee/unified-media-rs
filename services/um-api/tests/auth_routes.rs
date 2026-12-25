@@ -537,3 +537,64 @@ async fn me_still_answers_an_account_that_owes_a_password_change_and_says_so() {
     assert_eq!(body["username"], "joe");
     assert_eq!(body["requiresPasswordChange"], true);
 }
+
+/// Every `Set-Cookie` of the session cookie a response carries, as `id` or nothing for a clear.
+fn session_cookies(response: &axum::response::Response) -> Vec<String> {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.strip_prefix("unified-session="))
+        .map(|rest| rest.split(';').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// A browser still holding a dead cookie signs in: the clearing of the old one must not follow the
+/// new one and undo it.
+#[tokio::test]
+async fn signing_in_with_a_dead_cookie_leaves_only_the_new_one() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", "user", 1, 0).await;
+    let mut request = login_request("joe", "10.0.0.5");
+    request
+        .headers_mut()
+        .insert("cookie", "unified-session=long-gone".parse().unwrap());
+    let response = app(db.pool().clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let id: String = sqlx::query_scalar("SELECT id FROM sessions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(session_cookies(&response), [id]);
+}
+
+/// Signing out on the request that rotates the id: the rotated id must not be set after the clear.
+#[tokio::test]
+async fn signing_out_when_a_rotation_is_due_leaves_no_cookie() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", "user", 1, 0).await;
+    insert_session(db.pool(), "s1", "u1").await;
+    sqlx::query("UPDATE sessions SET created_at = created_at - 2 * 86400000")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let response = app(db.pool().clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/logout")
+                .header("origin", ORIGIN)
+                .header("cookie", "unified-session=s1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(session_cookies(&response), [""]);
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}

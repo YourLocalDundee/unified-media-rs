@@ -42,16 +42,19 @@ pub async fn insert(
 ///
 /// `created_at` is deliberately not touched: it is what the absolute ceiling is measured from,
 /// and moving it is what makes that ceiling unreachable in the reference.
+///
+/// Answers whether this call did it: of two requests rotating the same id at once, the second
+/// finds nothing left to replace, and its `new_id` must not be given to anyone.
 pub async fn rotate(
     pool: &SqlitePool,
     old_id: &str,
     new_id: &str,
     now: i64,
     expires_at: i64,
-) -> Result<()> {
+) -> Result<bool> {
     // The old id is kept in `previous_id` so requests already in flight with it still resolve
     // for a short grace period (see `um_auth::session::ROTATION_GRACE`).
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE sessions
          SET id = ?, previous_id = ?, rotated_at = ?, last_seen = ?, expires_at = ?
          WHERE id = ?",
@@ -62,6 +65,24 @@ pub async fn rotate(
     .bind(now)
     .bind(expires_at)
     .bind(old_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Give a session whose current id was never used a fresh grace period for its previous one.
+///
+/// Does nothing once the current id has been used. The expiry is left alone on purpose, so an
+/// id nobody ever acknowledges still runs out.
+pub async fn reoffer(pool: &SqlitePool, id: &str, previous_id: &str, now: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE sessions SET rotated_at = ?, last_seen = ?
+         WHERE id = ? AND previous_id = ? AND last_seen <= rotated_at",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(id)
+    .bind(previous_id)
     .execute(pool)
     .await?;
     Ok(())
