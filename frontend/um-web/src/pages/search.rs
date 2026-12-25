@@ -6,6 +6,7 @@ use leptos_router::hooks::{use_navigate, use_query_map};
 use serde::{Deserialize, Serialize};
 
 use crate::api;
+use crate::auth::use_auth;
 use crate::discover::{annotate, DiscoverItem, DiscoverResults, TmdbResult};
 use crate::ui::{enc, Loading};
 
@@ -27,6 +28,7 @@ struct Found {
 #[component]
 pub fn Search() -> impl IntoView {
     let query = use_query_map();
+    let auth = use_auth();
     let params = Memo::new(move |_| {
         query.with(|p| {
             let q = p.get("q").map(|q| q.trim().to_owned()).unwrap_or_default();
@@ -44,7 +46,7 @@ pub fn Search() -> impl IntoView {
     });
     let found = Resource::new(
         move || params.get(),
-        |(q, page, kind)| async move {
+        move |(q, page, kind)| async move {
             if q.is_empty() {
                 return None;
             }
@@ -57,7 +59,7 @@ pub fn Search() -> impl IntoView {
             Some(Found {
                 total_results: data.total_results,
                 total_pages: data.total_pages,
-                items: annotate(data.results).await,
+                items: annotate(data.results, auth).await,
             })
         },
     );

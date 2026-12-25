@@ -1,6 +1,7 @@
 //! `/library` (the grid, with type tabs, year, sort and page size) and `/library/:id` (one title,
 //! its episodes by season, and titles like it).
 
+use leptos::portal::Portal;
 use leptos::prelude::*;
 use leptos_meta::Title;
 use leptos_router::hooks::{use_params_map, use_query_map};
@@ -8,6 +9,7 @@ use serde::Deserialize;
 
 use crate::api;
 use crate::auth::use_auth;
+use crate::dialog::{close_outside, focus_trap};
 use crate::icons;
 use crate::media::MediaCard;
 use crate::models::MediaItem;
@@ -606,7 +608,7 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
     };
     let title = StoredValue::new(title);
     view! {
-        <div class="relative">
+        <div class="relative" use:close_outside=Callback::new(move |_| menu.set(false))>
             <button
                 type="button"
                 on:click=move |_| menu.update(|m| *m = !*m)
@@ -627,12 +629,13 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
                 </div>
             </Show>
             <Show when=move || confirm.get()>
+                <Portal>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| close()>
-                    <div role="dialog" aria-modal="true" on:click=|ev| ev.stop_propagation() class="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
+                    <div use:focus_trap=Callback::new(move |_| close()) role="dialog" aria-modal="true" aria-labelledby="library-delete-title" on:click=|ev| ev.stop_propagation() class="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
                         <div class="mb-3 flex items-start justify-between">
                             <div class="flex items-center gap-2">
                                 {icons::alert_triangle("h-5 w-5 text-red-400")}
-                                <h2 class="text-base font-semibold text-zinc-100">"Delete from server"</h2>
+                                <h2 id="library-delete-title" class="text-base font-semibold text-zinc-100">"Delete from server"</h2>
                             </div>
                             <button on:click=move |_| close() class="text-zinc-500 hover:text-zinc-300" aria-label="Close">{icons::x("h-5 w-5")}</button>
                         </div>
@@ -657,6 +660,7 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
                         </div>
                     </div>
                 </div>
+                </Portal>
             </Show>
         </div>
     }

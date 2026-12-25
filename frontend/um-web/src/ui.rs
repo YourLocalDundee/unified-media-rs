@@ -88,6 +88,27 @@ pub fn ErrorNote(#[prop(into)] message: String) -> impl IntoView {
     }
 }
 
+/// "Could not load titles: TMDB is not configured": what failed, and the reason when the server
+/// gave one. A request that never got an answer has only the transport's own wording, left out.
+pub fn load_failed(what: &str, err: &crate::api::ApiError) -> String {
+    if err.status == 0 || err.message.is_empty() {
+        format!("Could not load {what}.")
+    } else {
+        format!("Could not load {what}: {}", err.message)
+    }
+}
+
+/// A list or page that failed to load, with a way to ask again.
+#[component]
+pub fn LoadError(#[prop(into)] message: String, on_retry: Callback<()>) -> impl IntoView {
+    view! {
+        <div class="flex h-40 flex-col items-center justify-center gap-3" role="alert">
+            <ErrorNote message=message />
+            <button on:click=move |_| on_retry.run(()) class=button("secondary", "sm")>"Try again"</button>
+        </div>
+    }
+}
+
 /// A modal over the page. Clicking the backdrop or the close button calls `on_close`.
 #[component]
 pub fn Modal(
