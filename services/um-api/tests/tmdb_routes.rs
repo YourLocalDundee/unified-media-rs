@@ -556,3 +556,65 @@ async fn a_tmdb_that_does_not_answer_is_given_up_on() {
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{uri}");
     }
 }
+
+#[tokio::test]
+async fn a_filtered_browse_shows_the_half_tmdb_answered() {
+    let db = TestDb::new().await.expect("test db");
+    let page = json!({ "results": [{ "id": 7, "title": "Seven", "name": "Seven" }],
+        "total_results": 41, "total_pages": 3, "page": 1 });
+    for (answers, fails) in [
+        ("/discover/movie", "/discover/tv"),
+        ("/discover/tv", "/discover/movie"),
+    ] {
+        let tmdb = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(answers))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&page))
+            .mount(&tmdb)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(fails))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&tmdb)
+            .await;
+        let (status, body) = get(
+            app(db.pool().clone(), Some(&tmdb.uri())),
+            "/api/tmdb/browse?sort=rating",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{fails} failing: {body}");
+        assert_eq!(body["results"][0]["tmdbId"], 7, "{fails} failing: {body}");
+        assert_eq!(body["totalPages"], 3, "{fails} failing");
+        assert_eq!(body["totalResults"], 41, "{fails} failing");
+    }
+}
+
+#[tokio::test]
+async fn genres_are_listed_or_tmdb_is_said_to_have_failed() {
+    let db = TestDb::new().await.expect("test db");
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/genre/movie/list"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "genres": [{ "id": 28, "name": "Action" }] })),
+        )
+        .mount(&tmdb)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/genre/tv/list"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&tmdb)
+        .await;
+
+    let app = |base| app(db.pool().clone(), base);
+    let uri = tmdb.uri();
+    let (status, body) = get(app(Some(&uri)), "/api/tmdb/genres/movie").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!([{ "id": 28, "name": "Action" }]));
+    let (status, body) = get(app(Some(&uri)), "/api/tmdb/genres/tv").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    // With no token there is nothing to fail: the page just has no genre buttons.
+    let (status, body) = get(app(None), "/api/tmdb/genres/tv").await;
+    assert_eq!((status, body), (StatusCode::OK, json!([])));
+}

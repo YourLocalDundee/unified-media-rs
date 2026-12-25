@@ -386,8 +386,8 @@ impl TmdbClient {
         })
     }
 
-    /// A type's genres as `(id, name)`; empty when TMDB cannot be reached.
-    pub async fn genres(&self, tv: bool) -> Vec<(i64, String)> {
+    /// A type's genres as `(id, name)`.
+    pub async fn genres(&self, tv: bool) -> Result<Vec<(i64, String)>> {
         #[derive(Deserialize)]
         struct Genre {
             id: i64,
@@ -399,16 +399,13 @@ impl TmdbClient {
             #[serde(default)]
             genres: Vec<Genre>,
         }
-        match self
-            .get::<Genres>(&format!(
+        let list: Genres = self
+            .get(&format!(
                 "/genre/{}/list?language=en-US",
                 if tv { "tv" } else { "movie" }
             ))
-            .await
-        {
-            Ok(list) => list.genres.into_iter().map(|g| (g.id, g.name)).collect(),
-            Err(_) => Vec::new(),
-        }
+            .await?;
+        Ok(list.genres.into_iter().map(|g| (g.id, g.name)).collect())
     }
 
     /// A trending, popular or top-rated feed.
