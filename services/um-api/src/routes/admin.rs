@@ -595,10 +595,13 @@ async fn user_monitoring(
         Ok(None) => return error(StatusCode::NOT_FOUND, "User not found"),
         Err(err) => return server_error("reading a monitored account", err),
     };
-    let sessions = match um_db::queries::admin::user_sessions(&state.pool, &id).await {
+    let mut sessions = match um_db::queries::admin::user_sessions(&state.pool, &id).await {
         Ok(sessions) => sessions,
         Err(err) => return server_error("reading a monitored account's sessions", err),
     };
+    for session in &mut sessions {
+        session.id = crate::routes::account::session_ref(&session.id);
+    }
     let watches = match um_db::queries::admin::user_watches(&state.pool, &id).await {
         Ok(watches) => watches,
         Err(err) => return server_error("reading a monitored account's watches", err),

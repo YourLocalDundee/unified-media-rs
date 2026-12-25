@@ -776,6 +776,15 @@ async fn choosing_a_default_profile_does_not_touch_updated_at() {
 // Sessions
 // ---------------------------------------------------------------------------------------------
 
+/// What the lists call a session. Not its id, which would sign in whoever read it.
+fn sessions_ref(id: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+    digest.as_ref()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 async fn session_ids(pool: &SqlitePool, user_id: &str) -> Vec<String> {
     sqlx::query_scalar("SELECT id FROM sessions WHERE user_id = ? ORDER BY id")
         .bind(user_id)
@@ -815,7 +824,7 @@ async fn the_session_list_is_the_callers_own_with_a_device_name_derived_when_it_
 
     let (status, body) = get_as_user(db.pool(), "/api/auth/profile/sessions").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["currentSessionId"], "s1");
+    assert_eq!(body["currentSessionId"], sessions_ref("s1"));
 
     let sessions = body["sessions"].as_array().expect("a list");
     // Newest first. The current session was just touched, so it leads; the rest follow by
@@ -824,7 +833,7 @@ async fn the_session_list_is_the_callers_own_with_a_device_name_derived_when_it_
         .iter()
         .map(|s| s["id"].as_str().expect("id"))
         .collect();
-    assert_eq!(ids, ["s1", "old", "named"]);
+    assert_eq!(ids, ["s1", "old", "named"].map(sessions_ref));
     // The wire names are the reference's column names, straight out of its SELECT — renaming
     // any of them here would quietly break the settings page.
     let mut keys: Vec<&str> = sessions[0]
@@ -867,7 +876,7 @@ async fn the_current_session_cannot_be_revoked_from_the_settings_page() {
         &app(db.pool().clone()),
         request(
             "DELETE",
-            "/api/auth/profile/sessions/s1",
+            &format!("/api/auth/profile/sessions/{}", sessions_ref("s1")),
             Some("s1"),
             Some(ORIGIN),
             None,
@@ -890,7 +899,7 @@ async fn another_accounts_session_is_not_found_and_survives_the_attempt() {
         &app(db.pool().clone()),
         request(
             "DELETE",
-            "/api/auth/profile/sessions/hers",
+            &format!("/api/auth/profile/sessions/{}", sessions_ref("hers")),
             Some("s1"),
             Some(ORIGIN),
             None,
@@ -927,7 +936,7 @@ async fn revoking_one_of_your_own_sessions_removes_it() {
         &app(db.pool().clone()),
         request(
             "DELETE",
-            "/api/auth/profile/sessions/other",
+            &format!("/api/auth/profile/sessions/{}", sessions_ref("other")),
             Some("s1"),
             Some(ORIGIN),
             None,
@@ -936,6 +945,37 @@ async fn revoking_one_of_your_own_sessions_removes_it() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "ok": true }));
+    assert_eq!(session_ids(db.pool(), "u1").await, ["s1"]);
+}
+
+/// The list was read, the device was given a new id, and only then the button is pressed.
+#[tokio::test]
+async fn a_session_can_be_revoked_by_the_id_it_had_when_the_list_was_read() {
+    let db = TestDb::new().await.unwrap();
+    seed_one_user(db.pool()).await;
+    insert_session_row(db.pool(), "other", "u1", 1_000, None, "curl/8").await;
+    sqlx::query("UPDATE sessions SET id = 'newer', previous_id = 'other' WHERE id = 'other'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    // The id itself is not taken: only a list's reference is.
+    for (id, expected) in [
+        ("newer".to_owned(), StatusCode::NOT_FOUND),
+        (sessions_ref("other"), StatusCode::OK),
+    ] {
+        let (status, _) = send(
+            &app(db.pool().clone()),
+            request(
+                "DELETE",
+                &format!("/api/auth/profile/sessions/{id}"),
+                Some("s1"),
+                Some(ORIGIN),
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(status, expected, "{id}");
+    }
     assert_eq!(session_ids(db.pool(), "u1").await, ["s1"]);
 }
 

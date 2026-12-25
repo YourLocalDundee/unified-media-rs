@@ -199,21 +199,16 @@ pub async fn sessions_for_user(pool: &SqlitePool, user_id: &str) -> Result<Vec<A
     Ok(rows)
 }
 
-/// Whether a session id names a session belonging to this user.
-///
-/// Scoped by `user_id` so that one account cannot learn whether another account's session id
-/// exists — the check and the delete that follows it are both written the same way.
-pub async fn session_belongs_to(pool: &SqlitePool, id: &str, user_id: &str) -> Result<bool> {
-    let found = sqlx::query_scalar!(
-        r#"
-        SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ? AND user_id = ?) AS "found!: i64"
-        "#,
-        id,
-        user_id
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(found == 1)
+/// The ids this user's sessions go by: the current one, and the one it replaced if any.
+pub async fn session_ids(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> Result<Vec<(String, Option<String>)>> {
+    let rows = sqlx::query_as("SELECT id, previous_id FROM sessions WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows)
 }
 
 /// One row of `/api/auth/history`.
@@ -593,12 +588,12 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, ["b", "c", "a"]);
 
-        // Scoped, so one account cannot learn whether another's session id exists.
-        assert!(session_belongs_to(db.pool(), "a", "u1").await.unwrap());
-        assert!(!session_belongs_to(db.pool(), "hers", "u1").await.unwrap());
-        assert!(!session_belongs_to(db.pool(), "nothing", "u1")
-            .await
-            .unwrap());
+        let mut ids = session_ids(db.pool(), "u1").await.unwrap();
+        ids.sort();
+        assert_eq!(
+            ids,
+            [("a".into(), None), ("b".into(), None), ("c".into(), None)]
+        );
     }
 
     #[tokio::test]

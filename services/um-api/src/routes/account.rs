@@ -727,7 +727,7 @@ async fn profile(
     match um_db::queries::account::profile(&state.pool, &session.user_id).await {
         Ok(Some(p)) => {
             let mut body = serde_json::to_value(p).unwrap_or_else(|_| json!({}));
-            body["currentSessionId"] = json!(session.session_id);
+            body["currentSessionId"] = json!(session_ref(&session.session_id));
             Json(body).into_response()
         }
         Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found" }))).into_response(),
@@ -738,6 +738,16 @@ async fn profile(
 // ---------------------------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------------------------
+
+/// What a session is called outside this service. The id itself is the sign-in cookie's value, so
+/// a list that showed it would hand every device's sign-in to whoever can read the list.
+pub(crate) fn session_ref(id: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+    digest.as_ref()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// `GET /api/auth/profile/sessions`.
 ///
@@ -767,12 +777,14 @@ async fn sessions(
         if row.device_name.is_none() {
             row.device_name = Some(device_name::from_user_agent(row.user_agent.as_deref()));
         }
+        row.id = session_ref(&row.id);
     }
 
-    Json(json!({ "sessions": rows, "currentSessionId": session.session_id })).into_response()
+    Json(json!({ "sessions": rows, "currentSessionId": session_ref(&session.session_id) }))
+        .into_response()
 }
 
-/// `DELETE /api/auth/profile/sessions/{id}`.
+/// `DELETE /api/auth/profile/sessions/{id}`, where the id is the list's ([`session_ref`]).
 ///
 /// Two guards, and both matter. The current session cannot be revoked here — signing yourself
 /// out is what `logout` is for, and allowing it would make the settings page able to lock a user
@@ -789,14 +801,21 @@ async fn revoke_session(
         Err(refusal) => return refusal.into_response(),
     };
 
+    // By the replaced id too: the device may have been given a new one since the list was read.
+    let found = match um_db::queries::account::session_ids(&state.pool, &session.user_id).await {
+        Ok(ids) => ids.into_iter().find(|(current, previous)| {
+            session_ref(current) == id
+                || previous
+                    .as_deref()
+                    .is_some_and(|previous| session_ref(previous) == id)
+        }),
+        Err(err) => return server_error("reading a session", err),
+    };
+    let Some((id, _)) = found else {
+        return error(StatusCode::NOT_FOUND, "Session not found");
+    };
     if id == session.session_id {
         return error(StatusCode::BAD_REQUEST, "Cannot revoke current session");
-    }
-
-    match um_db::queries::account::session_belongs_to(&state.pool, &id, &session.user_id).await {
-        Ok(false) => return error(StatusCode::NOT_FOUND, "Session not found"),
-        Ok(true) => {}
-        Err(err) => return server_error("reading a session", err),
     }
 
     match um_db::writes::account::delete_session_for_user(&state.pool, &id, &session.user_id).await

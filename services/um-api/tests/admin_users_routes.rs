@@ -995,6 +995,12 @@ async fn the_detail_page_carries_every_tab_it_renders() {
         "the detail projection names its columns and the hash is not one of them"
     );
     assert_eq!(body["sessions"].as_array().expect("sessions").len(), 1);
+    // A session's id is its sign-in cookie, so the page gets something else to tell them apart.
+    let id: String = sqlx::query_scalar("SELECT id FROM sessions WHERE user_id = 'u1'")
+        .fetch_one(db.pool())
+        .await
+        .expect("session");
+    assert_ne!(body["sessions"][0]["id"], json!(id));
     assert_eq!(body["watches"].as_array().expect("watches").len(), 2);
     assert_eq!(body["auditLog"].as_array().expect("auditLog").len(), 1);
     assert_eq!(
