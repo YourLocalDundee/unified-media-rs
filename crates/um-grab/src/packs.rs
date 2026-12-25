@@ -55,8 +55,8 @@ const TV_CATS: &str = "5000";
 /// Worked out from the row alone, so the choice is testable without an indexer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchShape {
-    /// Absolute-numbered arc pack, for the arc's episode numbers.
-    ArcPack(Vec<i64>),
+    /// Arc pack, for the arc's `(season, episode)` pairs.
+    ArcPack(Vec<(i64, i64)>),
     /// One season's pack.
     SeasonPack(i64),
     /// The scope-derived query and the general decision chain.
@@ -85,7 +85,7 @@ pub fn search_shape(
     // run rather than an arbitrary selection.
     if scope_label.is_some_and(|label| !label.is_empty()) {
         if let Some(raw) = scope_episodes {
-            let episodes = parse_episode_numbers(raw);
+            let episodes = parse_scope_episodes(raw);
             if !episodes.is_empty() {
                 return SearchShape::ArcPack(episodes);
             }
@@ -109,18 +109,13 @@ pub fn search_shape(
     SearchShape::General
 }
 
-/// The absolute episode numbers in a `scope_episodes` column.
+/// The `(season, episode)` pairs in a `scope_episodes` column.
 ///
-/// `[{ "s": 13, "e": 422 }, …]` — only `e` matters to a pack search, and a malformed entry is
-/// skipped rather than failing the parse.
-fn parse_episode_numbers(raw: &str) -> Vec<i64> {
-    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(raw) else {
-        return Vec::new();
-    };
-    entries
-        .iter()
-        .filter_map(|entry| entry.get("e").and_then(Value::as_i64))
-        .filter(|episode| *episode > 0)
+/// `[{ "s": 13, "e": 422 }, …]` — a malformed entry is skipped rather than failing the parse.
+fn parse_scope_episodes(raw: &str) -> Vec<(i64, i64)> {
+    um_rank::grabber::named_episodes(Some(raw))
+        .into_iter()
+        .filter(|(_, episode)| *episode > 0)
         .collect()
 }
 
@@ -148,7 +143,7 @@ pub async fn search_candidates_for_item(
     match shape {
         SearchShape::ArcPack(episodes) => {
             let results = keep_named(
-                arc_pack_search(indexer, &item.title, &episodes).await,
+                arc_pack_search(indexer, &item.title, &numbers_of(&episodes)).await,
                 &item.title,
                 item.alternative_titles.as_deref(),
             );
@@ -197,6 +192,10 @@ async fn search_once(indexer: &IndexerService, query: &str, cats: &str) -> Vec<S
             Vec::new()
         }
     }
+}
+
+fn numbers_of(episodes: &[(i64, i64)]) -> Vec<i64> {
+    episodes.iter().map(|(_, episode)| *episode).collect()
 }
 
 /// The arc's two queries, unioned and de-duplicated in order.
@@ -339,20 +338,23 @@ async fn score_pack_pool(
 /// * **The pool is not narrowed by title.** `select_covering_packs` reads the range out of each
 ///   title itself, so pre-filtering would only hide packs from it.
 ///
-/// Returns the chosen packs and the episode numbers they cover between them; the caller fans out
-/// per-episode singles for whatever is left.
+/// `episodes` are `(season, episode)` pairs, and `absolute` the seasons whose numbers run on from the
+/// season before; see [`um_rank::select_covering_packs`]. Returns the chosen packs and the episodes
+/// they cover between them; the caller fans out per-episode singles for whatever is left.
 #[allow(clippy::too_many_arguments)]
 pub async fn find_covering_packs(
     pool: &SqlitePool,
     indexer: &IndexerService,
     title: &str,
-    episodes: &[i64],
+    episodes: &[(i64, i64)],
+    absolute: &[i64],
     quality_profile_id: i64,
     language: &str,
     audio_mode: &str,
     tiers: &TierTable,
-) -> anyhow::Result<(Vec<um_rank::ChosenPack<SearchResult>>, Vec<i64>)> {
-    let mut wanted: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
+) -> anyhow::Result<(Vec<um_rank::ChosenPack<SearchResult>>, Vec<(i64, i64)>)> {
+    let mut wanted: Vec<i64> = numbers_of(episodes);
+    wanted.retain(|n| *n > 0);
     wanted.sort_unstable();
     wanted.dedup();
     if wanted.is_empty() {
@@ -401,7 +403,9 @@ pub async fn find_covering_packs(
         })
         .collect();
 
-    Ok(um_rank::select_covering_packs(&wanted, candidates))
+    Ok(um_rank::select_covering_packs(
+        episodes, absolute, candidates,
+    ))
 }
 
 #[cfg(test)]
@@ -421,7 +425,7 @@ mod tests {
         let episodes = r#"[{"s":13,"e":422},{"s":13,"e":456}]"#;
         assert_eq!(
             search_shape("tv", Some("Impel Down"), None, None, Some(episodes)),
-            SearchShape::ArcPack(vec![422, 456])
+            SearchShape::ArcPack(vec![(13, 422), (13, 456)])
         );
         // A label with no episodes, and episodes with no label, are both general.
         assert_eq!(
@@ -449,7 +453,7 @@ mod tests {
                 Some("[13]"),
                 Some(episodes)
             ),
-            SearchShape::ArcPack(vec![422])
+            SearchShape::ArcPack(vec![(13, 422)])
         );
     }
 
@@ -491,9 +495,9 @@ mod tests {
     #[test]
     fn episode_numbers_skip_malformed_entries() {
         assert_eq!(
-            parse_episode_numbers(r#"[{"s":1,"e":5},{"s":1},{"e":0},{"e":7}]"#),
-            vec![5, 7]
+            parse_scope_episodes(r#"[{"s":1,"e":5},{"s":1},{"e":0},{"e":7}]"#),
+            vec![(1, 5), (0, 7)]
         );
-        assert!(parse_episode_numbers("nonsense").is_empty());
+        assert!(parse_scope_episodes("nonsense").is_empty());
     }
 }
