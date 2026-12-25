@@ -317,6 +317,7 @@ async fn a_series_is_matched_against_the_type_the_scanner_writes() {
     // monitored_items calls it 'tv'; media_items calls it 'series'. Matching on the wrong one
     // leaves every show stuck at 'grabbed' forever.
     seed_library(&db, "lib-1", 1399, "series").await;
+    seed_episode(&db, "ep", "lib-1", (1, 1), NOW_MS).await;
     seed_request(&db, "alice", 1399, "tv", "quick").await;
     let sink = Collected::default();
 
@@ -454,4 +455,47 @@ async fn the_copy_an_upgrade_replaces_does_not_confirm_the_upgrade() {
         .await
         .expect("sweep");
     assert_eq!(item_row(&db, item_id).await.0, "grabbed");
+}
+
+/// An episode as the scanner writes it: under its show, with no catalog id of its own.
+async fn seed_episode(db: &TestDb, id: &str, series: &str, number: (i64, i64), added_at: i64) {
+    sqlx::query(
+        "INSERT INTO media_items
+             (id, type, title, file_path, series_id, season_number, episode_number, added_at, updated_at)
+         VALUES (?, 'episode', 'Some Show', ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(format!("/srv/media/tv/{id}.mkv"))
+    .bind(series)
+    .bind(number.0)
+    .bind(number.1)
+    .bind(added_at)
+    .bind(added_at)
+    .execute(db.pool())
+    .await
+    .expect("episode");
+}
+
+/// Someone who has season one asks for season two. Having the show is not having the season.
+#[tokio::test]
+async fn a_new_season_is_available_only_once_an_episode_of_it_arrives() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_item(&db, "tv", Some(1399), "aabbcc").await;
+    sqlx::query("UPDATE monitored_items SET scope_type = 'seasons', scope_seasons = '[2]'")
+        .execute(db.pool())
+        .await
+        .expect("scope");
+    seed_library(&db, "show", 1399, "series").await;
+    seed_episode(&db, "old", "show", (1, 1), NOW_MS - 100 * HOUR_MS).await;
+    // Another item's season, arriving meanwhile.
+    seed_episode(&db, "other", "show", (3, 1), NOW_MS).await;
+    let client = FakeClient::unreachable();
+
+    let sweep = || check_availability(db.pool(), &client, &Discard, NOW_MS);
+    assert_eq!(sweep().await.expect("sweep"), 0);
+    assert_eq!(item_row(&db, item_id).await.0, "grabbed");
+
+    seed_episode(&db, "new", "show", (2, 1), NOW_MS).await;
+    assert_eq!(sweep().await.expect("sweep"), 1);
+    assert_eq!(item_row(&db, item_id).await.0, "imported");
 }

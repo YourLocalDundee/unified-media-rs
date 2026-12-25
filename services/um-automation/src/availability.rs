@@ -90,6 +90,46 @@ pub async fn mark_completed_downloads(
     Ok(stamped)
 }
 
+/// Whether what an item asked for is in the library.
+///
+/// A film is, once it has a row. A show may have been there for years before this item asked for
+/// more of it, so for one it takes an episode the item covers that arrived after the grab, or every
+/// one of the episodes it names. The show's own row says nothing: it can outlive its episodes.
+pub(crate) async fn has_arrived(
+    pool: &SqlitePool,
+    item: &um_models::MonitoredItem,
+    tmdb_id: i64,
+) -> um_db::Result<bool> {
+    if item.r#type == "movie" {
+        return queries::media::is_owned(pool, tmdb_id, "movie").await;
+    }
+    let (seasons, episodes) = (
+        item.scope_seasons.as_deref(),
+        item.scope_episodes.as_deref(),
+    );
+    let there: Vec<_> = queries::media::items_for_request(pool, tmdb_id, "tv")
+        .await?
+        .into_iter()
+        .filter(|row| row.kind == "episode")
+        .filter(|row| {
+            um_rank::grabber::scope_covers(seasons, episodes, row.season_number, row.episode_number)
+        })
+        .collect();
+    let grabbed_at = queries::grab_history::latest_live_for_item(pool, item.id)
+        .await?
+        .map_or(0, |grab| grab.grabbed_at);
+    if there.iter().any(|row| row.added_at >= grabbed_at) {
+        return Ok(true);
+    }
+    let named = um_rank::grabber::named_episodes(episodes);
+    Ok(!named.is_empty()
+        && named.iter().all(|&(season, episode)| {
+            there
+                .iter()
+                .any(|row| (row.season_number, row.episode_number) == (Some(season), Some(episode)))
+        }))
+}
+
 /// Run one sweep, returning how many items became `imported`.
 pub async fn check_availability(
     pool: &SqlitePool,
@@ -113,8 +153,7 @@ pub async fn check_availability(
         let Some(tmdb_id) = item.tmdb_id else {
             continue;
         };
-        let library_type = queries::media::library_type(&item.r#type);
-        if !queries::media::is_owned(pool, tmdb_id, library_type).await? {
+        if !has_arrived(pool, &item, tmdb_id).await? {
             continue;
         }
         // What the library has may be the copy an upgrade is still replacing.

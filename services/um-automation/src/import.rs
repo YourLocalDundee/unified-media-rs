@@ -25,7 +25,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use tracing::{info, warn};
 use um_clients::notify::MediaAvailable;
 use um_db::{queries, writes, SqlitePool};
@@ -46,9 +48,6 @@ const COMPLETE_STATES: [&str; 7] = [
     "queuedUP",
     "checkingUP",
 ];
-
-/// What gets moved out of a multi-file download.
-const VIDEO_EXTENSIONS: [&str; 6] = ["mkv", "mp4", "avi", "m4v", "mov", "wmv"];
 
 /// How many significant tokens of the release name a directory has to share before it is accepted
 /// as the same release. Four is high enough that two unrelated films never collide and low enough
@@ -122,6 +121,45 @@ pub fn match_score(release: &str, entry: &str) -> usize {
         .count()
 }
 
+/// The season and episode marks in a release name (`s01`, `s01e05`), sorted.
+pub(crate) fn episode_marks(name: &str) -> Vec<String> {
+    let mut marks: Vec<String> = normalise_name(name)
+        .split(' ')
+        .filter(|token| EPISODE_MARK.is_match(token))
+        .map(str::to_owned)
+        .collect();
+    marks.sort();
+    marks.dedup();
+    marks
+}
+
+static EPISODE_MARK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^s\d{1,2}(e\d{1,3})*$").expect("episode mark"));
+static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(19|20)\d{2}$").expect("year"));
+
+/// Whether an entry carries a release's title and year, and the same season and episode.
+///
+/// The rest of a release name (resolution, source, codec, group) is shared by any number of other
+/// films, so sharing that says nothing.
+fn is_same_title(release: &str, entry: &str) -> bool {
+    let (release_name, entry_name) = (normalise_name(release), normalise_name(entry));
+    let words = |name: &str| -> Vec<String> {
+        name.split(' ')
+            .map(|word| word.chars().filter(|c| c.is_alphanumeric()).collect())
+            .filter(|word: &String| !word.is_empty())
+            .collect()
+    };
+    let (wanted, there) = (words(&release_name), words(&entry_name));
+    // Up to and including the year or the episode; a title can itself start with a year.
+    let end = wanted
+        .iter()
+        .skip(1)
+        .position(|word| YEAR.is_match(word) || EPISODE_MARK.is_match(word))
+        .map_or(wanted.len(), |at| at + 2);
+    wanted[..end].iter().all(|word| there.contains(word))
+        && episode_marks(release) == episode_marks(entry)
+}
+
 /// The entry that best matches a release name, or `None` when none is close enough.
 ///
 /// Ties keep the first entry seen, so a directory listing that changes order does not change which
@@ -129,6 +167,9 @@ pub fn match_score(release: &str, entry: &str) -> usize {
 pub fn best_match<'a>(release_title: &str, entries: &[&'a str]) -> Option<&'a str> {
     let mut best: Option<(&str, usize)> = None;
     for entry in entries {
+        if !is_same_title(release_title, entry) {
+            continue;
+        }
         let score = match_score(release_title, entry);
         if score >= MIN_MATCH_SCORE && best.is_none_or(|(_, best_score)| score > best_score) {
             best = Some((entry, score));
@@ -291,13 +332,8 @@ async fn place_without_client(
 ) -> anyhow::Result<Placement> {
     // Route 2: the scanner or a human got there first.
     if let Some(tmdb_id) = item.tmdb_id {
-        let library_type = match MediaKind::of(&item.r#type) {
-            MediaKind::Movie => "movie",
-            // A show is in the library once any of its episodes is.
-            MediaKind::Tv => "episode",
-        };
         // Unless that is the copy an upgrade is still replacing.
-        if queries::media::is_owned(pool, tmdb_id, library_type).await?
+        if crate::availability::has_arrived(pool, item, tmdb_id).await?
             && !crate::upgrade::replacement_outstanding(pool, item.id).await?
         {
             info!(item_id = item.id, tmdb_id, "already in the library");
@@ -331,8 +367,14 @@ async fn place_without_client(
     };
 
     let source = importer.downloads_complete.join(matched);
-    std::fs::create_dir_all(&target)?;
-    move_into(&source, &target)?;
+    if !move_into(&source, &target)? {
+        warn!(
+            item_id = item.id,
+            source = %source.display(),
+            "the finished download holds no video; left where it is"
+        );
+        return Ok(Placement::NotYet);
+    }
     importer.scanner.scan(&target).await;
     info!(
         item_id = item.id,
@@ -347,44 +389,90 @@ fn target_for(roots: &MediaRoots, item: &um_models::MonitoredItem) -> Option<Pat
     roots.target_dir(MediaKind::of(&item.r#type), &item.title, item.year)
 }
 
-/// Move a finished download into the library, so the library holds the only copy.
+/// Move a finished download into the library, so the library holds the only copy. `false` when it
+/// holds no video (an unpacked archive, say), and then nothing is touched.
 ///
 /// The reference hard-linked here, leaving the download folder with a second name for the same
 /// data; when the library's name was later deleted, the data stayed on disk under the other one.
 /// A rename is as free as a link on one filesystem; across filesystems it is a copy and then a
-/// delete. What is left of a release folder once its videos have gone (samples, text files) is
-/// removed with it.
-fn move_into(source: &Path, target: &Path) -> std::io::Result<()> {
+/// delete. Folders inside the release (one per season) are kept. What is left of it once its videos
+/// have gone (samples, text files) is removed with it.
+fn move_into(source: &Path, target: &Path) -> std::io::Result<bool> {
     if source.is_dir() {
-        for entry in std::fs::read_dir(source)?.flatten() {
-            let path = entry.path();
-            let is_video = path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .map(str::to_ascii_lowercase)
-                .is_some_and(|extension| VIDEO_EXTENSIONS.contains(&extension.as_str()));
-            if is_video {
-                move_file(&path, &target.join(entry.file_name()))?;
-            }
+        let mut videos = Vec::new();
+        find_videos(source, &mut videos)?;
+        for video in &videos {
+            let inside = video.strip_prefix(source).unwrap_or(video);
+            move_file(video, &target.join(inside))?;
+        }
+        if videos.is_empty() {
+            return Ok(false);
         }
         // Only once every video is safely in the library.
-        return std::fs::remove_dir_all(source);
+        std::fs::remove_dir_all(source)?;
+        return Ok(true);
     }
 
-    let Some(name) = source.file_name() else {
-        return Ok(());
+    let Some(name) = source.file_name().filter(|_| um_storage::is_video(source)) else {
+        return Ok(false);
     };
-    move_file(source, &target.join(name))
+    move_file(source, &target.join(name))?;
+    Ok(true)
 }
 
-fn move_file(source: &Path, destination: &Path) -> std::io::Result<()> {
-    match std::fs::rename(source, destination) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            std::fs::copy(source, destination)?;
-            std::fs::remove_file(source)
+/// Every video in a release, samples aside. A folder that cannot be read is an error: what is in it
+/// would be deleted with the rest.
+fn find_videos(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let path = entry?.path();
+        let name = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if path.is_dir() {
+            if name != "sample" && name != "samples" {
+                find_videos(&path, found)?;
+            }
+        } else if um_storage::is_video(&path) && name != "sample" && !name.ends_with("-sample") {
+            found.push(path);
         }
     }
+    Ok(())
+}
+
+/// Move one file, never over another: a file already there may be a different release's.
+fn move_file(source: &Path, wanted: &Path) -> std::io::Result<()> {
+    if let Some(folder) = wanted.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let destination = free_name(wanted);
+    if std::fs::rename(source, &destination).is_ok() {
+        return Ok(());
+    }
+    // Copied under a name the scanner does not index, so half a file is never taken for the film.
+    let mut partial = destination.clone().into_os_string();
+    partial.push(".part");
+    let partial = PathBuf::from(partial);
+    if let Err(err) =
+        std::fs::copy(source, &partial).and_then(|_| std::fs::rename(&partial, &destination))
+    {
+        let _ = std::fs::remove_file(&partial);
+        return Err(err);
+    }
+    std::fs::remove_file(source)
+}
+
+/// The path itself, or with a number after its name when something is already there.
+fn free_name(wanted: &Path) -> PathBuf {
+    let stem = wanted.file_stem().unwrap_or_default().to_string_lossy();
+    let ending = wanted
+        .extension()
+        .map(|ending| format!(".{}", ending.to_string_lossy()))
+        .unwrap_or_default();
+    std::iter::once(wanted.to_owned())
+        .chain((2..).map(|n| wanted.with_file_name(format!("{stem} ({n}){ending}"))))
+        .find(|path| std::fs::symlink_metadata(path).is_err())
+        .expect("an endless list of names")
 }
 
 /// Flip this title's approved requests to available, returning who to tell.
@@ -520,7 +608,7 @@ mod tests {
         std::fs::write(release.join("release.nfo"), b"x").expect("write");
         std::fs::write(release.join("Sample/readme.txt"), b"x").expect("write");
 
-        move_into(&release, &target).expect("move");
+        assert!(move_into(&release, &target).expect("move"));
 
         assert_eq!(
             std::fs::read(target.join("show.s01e01.mkv")).expect("read"),
@@ -538,7 +626,68 @@ mod tests {
         // A single file, not a folder.
         let single = disk.path().join("downloads/film.mkv");
         std::fs::write(&single, b"film").expect("write");
-        move_into(&single, &target).expect("move");
+        assert!(move_into(&single, &target).expect("move"));
         assert!(target.join("film.mkv").exists() && !single.exists());
+    }
+
+    #[test]
+    fn videos_inside_a_releases_own_folders_are_moved_not_deleted() {
+        let disk = tempfile::tempdir().expect("tempdir");
+        let release = disk.path().join("downloads/Show.S01-S02");
+        let target = disk.path().join("tv/Show");
+        for file in ["Season 1/e1.mkv", "Season 2/e1.m2ts", "Sample/sample.mkv"] {
+            let path = release.join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, file).expect("write");
+        }
+
+        assert!(move_into(&release, &target).expect("move"));
+        assert!(target.join("Season 1/e1.mkv").exists());
+        assert!(target.join("Season 2/e1.m2ts").exists());
+        assert!(!target.join("Sample").exists() && !release.exists());
+    }
+
+    #[test]
+    fn a_release_with_no_video_is_left_where_it_is() {
+        let disk = tempfile::tempdir().expect("tempdir");
+        let release = disk.path().join("downloads/Film.2020");
+        std::fs::create_dir_all(&release).expect("mkdir");
+        std::fs::write(release.join("film.rar"), b"packed").expect("write");
+
+        assert!(!move_into(&release, &disk.path().join("movies/Film")).expect("move"));
+        assert!(release.join("film.rar").exists());
+    }
+
+    #[test]
+    fn a_file_already_in_the_library_is_not_overwritten() {
+        let disk = tempfile::tempdir().expect("tempdir");
+        let target = disk.path().join("tv/Show");
+        std::fs::create_dir_all(&target).expect("mkdir");
+        std::fs::write(target.join("01.mkv"), b"old").expect("write");
+        let source = disk.path().join("01.mkv");
+        std::fs::write(&source, b"new").expect("write");
+
+        assert!(move_into(&source, &target).expect("move"));
+        let read = |name: &str| std::fs::read(target.join(name)).expect("read");
+        assert_eq!(read("01.mkv"), b"old");
+        assert_eq!(read("01 (2).mkv"), b"new");
+    }
+
+    #[test]
+    fn sharing_everything_but_the_title_is_not_a_match() {
+        let release = "Arrival.2016.1080p.BluRay.x264-GROUP";
+        for other in [
+            "Moonlight.2016.1080p.BluRay.x264-GROUP",
+            "Arrival.1996.1080p.BluRay.x264-GROUP",
+        ] {
+            assert_eq!(best_match(release, &[other]), None, "{other}");
+        }
+        let episode = "Show.S01E02.1080p.WEB-DL.x264-GROUP";
+        assert_eq!(
+            best_match(episode, &["Show.S01E03.1080p.WEB-DL.x264-GROUP"]),
+            None
+        );
+        let spaced = "Show S01E02 1080p WEB-DL x264-GROUP";
+        assert_eq!(best_match(episode, &[spaced]), Some(spaced));
     }
 }
