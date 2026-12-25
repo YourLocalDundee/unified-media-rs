@@ -439,11 +439,19 @@ pub struct SubtitleWantRow {
     pub updated_at: i64,
 }
 
-/// The newest 200 wants, optionally only those with one status.
+/// How many wants [`list_wants`] answers at a time. Its queries spell the number out.
+pub const WANTS_PAGE: i64 = 200;
+
+/// [`WANTS_PAGE`] wants, newest first and after the first `offset`, optionally only those with one
+/// status.
 ///
 /// Two literal queries rather than one with a variable clause, because `query_as!` checks a
 /// literal (see the module notes in `queries::media`).
-pub async fn list_wants(pool: &SqlitePool, status: Option<&str>) -> Result<Vec<SubtitleWantRow>> {
+pub async fn list_wants(
+    pool: &SqlitePool,
+    status: Option<&str>,
+    offset: i64,
+) -> Result<Vec<SubtitleWantRow>> {
     let rows = match status {
         None => {
             sqlx::query_as!(
@@ -454,9 +462,10 @@ pub async fn list_wants(pool: &SqlitePool, status: Option<&str>) -> Result<Vec<S
                        subtitle_file_id, subtitle_path, created_at AS "created_at!: i64",
                        updated_at AS "updated_at!: i64"
                 FROM subtitle_wants
-                ORDER BY created_at DESC
-                LIMIT 200
-                "#
+                ORDER BY created_at DESC, id DESC
+                LIMIT 200 OFFSET ?
+                "#,
+                offset
             )
             .fetch_all(pool)
             .await?
@@ -471,16 +480,27 @@ pub async fn list_wants(pool: &SqlitePool, status: Option<&str>) -> Result<Vec<S
                        updated_at AS "updated_at!: i64"
                 FROM subtitle_wants
                 WHERE status = ?
-                ORDER BY created_at DESC
-                LIMIT 200
+                ORDER BY created_at DESC, id DESC
+                LIMIT 200 OFFSET ?
                 "#,
-                status
+                status,
+                offset
             )
             .fetch_all(pool)
             .await?
         }
     };
     Ok(rows)
+}
+
+/// How many wants there are with each status that has any.
+pub async fn count_wants(pool: &SqlitePool) -> Result<Vec<(String, i64)>> {
+    let rows = sqlx::query!(
+        r#"SELECT status, COUNT(*) AS "count!: i64" FROM subtitle_wants GROUP BY status"#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.status, r.count)).collect())
 }
 
 /// One want by id.
