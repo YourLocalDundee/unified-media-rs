@@ -60,13 +60,18 @@ pub async fn latest_per_job(pool: &SqlitePool) -> Result<Vec<JobRunRow>> {
     Ok(rows)
 }
 
-/// Drop runs older than `before` (unix ms), returning how many went.
+/// Drop runs older than `before` (unix ms), returning how many went. The last run of each job is
+/// kept whatever its age: it is what the health page shows for a job that runs rarely or stopped.
 ///
 /// Without this the table grows by roughly 800 rows a day from the eight jobs alone, forever — the
 /// same slow bloat the old app had to add a prune for on its auth tables.
 pub async fn prune(pool: &SqlitePool, before: i64) -> Result<u64> {
-    let result = sqlx::query!("DELETE FROM job_runs WHERE started_at < ?", before)
-        .execute(pool)
-        .await?;
+    let result = sqlx::query(
+        "DELETE FROM job_runs
+         WHERE started_at < ? AND id NOT IN (SELECT max(id) FROM job_runs GROUP BY name)",
+    )
+    .bind(before)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected())
 }

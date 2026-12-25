@@ -20,8 +20,8 @@ use um_automation::config::{Config, DEFAULT_ADDR};
 use um_automation::notify::Configured;
 use um_automation::scan::{Library, SETTLE};
 use um_automation::{
-    auto_delete, availability, dedupe, grab, import, import_lists, reap, upgrade, Importer, Job,
-    JobHistory, Schedule, Scheduler,
+    auto_delete, availability, dedupe, grab, import, import_lists, maintenance, reap, upgrade,
+    Importer, Job, JobHistory, Schedule, Scheduler,
 };
 
 fn now_ms() -> i64 {
@@ -317,7 +317,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         Schedule::every_hours_at(1, 0),
         move || {
             let pool = pool_.clone();
-            async move { Ok(um_db::writes::auth::prune_auth_tables(&pool, now_ms()).await?) }
+            async move { Ok(maintenance::run(&pool, now_ms()).await?) }
         },
     ));
 

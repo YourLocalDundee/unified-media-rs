@@ -23,6 +23,7 @@ pub mod dedupe;
 pub mod grab;
 pub mod import;
 pub mod import_lists;
+pub mod maintenance;
 pub mod notify;
 pub mod reap;
 pub mod scan;
