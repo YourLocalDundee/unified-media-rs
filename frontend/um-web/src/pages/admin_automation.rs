@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api::{self, Method};
+use crate::dialog::focus_trap;
 use crate::grab::{n, s, GrabConfirm, GrabTarget};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
@@ -700,10 +701,10 @@ pub fn Automation() -> impl IntoView {
                 <ImportLists profiles=profiles />
 
                 <Show when=move || modal.get()>
-                    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" on:keydown=move |ev| if ev.key() == "Escape" { close_modal() }>
-                        <div role="dialog" aria-modal="true" class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
+                    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+                        <div use:focus_trap=Callback::new(move |_| close_modal()) role="dialog" aria-modal="true" aria-labelledby="add-item-title" class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
                             <div class="flex items-center justify-between mb-5">
-                                <h2 class="text-lg font-semibold">"Add Monitored Item"</h2>
+                                <h2 id="add-item-title" class="text-lg font-semibold">"Add Monitored Item"</h2>
                                 <button on:click=move |_| close_modal() class="rounded p-1 hover:bg-muted" aria-label="Close">{icons::x("h-4 w-4")}</button>
                             </div>
                             <form class="space-y-4" on:submit=move |ev| { ev.prevent_default(); create(); }>

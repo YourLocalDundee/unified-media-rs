@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use serde_json::{json, Map, Value};
 
 use crate::api::{self, Method};
+use crate::dialog::focus_trap;
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
@@ -558,9 +559,9 @@ pub fn Indexers() -> impl IntoView {
                     })
                 }}
                 <Show when=move || modal.get()>
-                    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60" on:click=move |ev| { if ev.target() == ev.current_target() { close() } } on:keydown=move |ev| if ev.key() == "Escape" { close() }>
-                        <div role="dialog" aria-modal="true" class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl mx-4">
-                            <h2 class="text-lg font-semibold mb-5">{move || if editing.get().is_some() { "Edit Indexer" } else { "Add Indexer" }}</h2>
+                    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60" on:click=move |ev| { if ev.target() == ev.current_target() { close() } }>
+                        <div use:focus_trap=Callback::new(move |_| close()) role="dialog" aria-modal="true" aria-labelledby="indexer-modal-title" class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl mx-4">
+                            <h2 id="indexer-modal-title" class="text-lg font-semibold mb-5">{move || if editing.get().is_some() { "Edit Indexer" } else { "Add Indexer" }}</h2>
                             <form class="space-y-4" on:submit=move |ev| { ev.prevent_default(); submit(); }>
                                 {field("Name", true, Box::new(|f| f.name.clone()), |f, v| f.name = v, Signal::derive(|| "e.g. My Tracker".to_owned()), false, false)}
                                 {move || form_errors.get().0.map(|e| view! { <p class="-mt-3 text-xs text-red-400">{e}</p> })}

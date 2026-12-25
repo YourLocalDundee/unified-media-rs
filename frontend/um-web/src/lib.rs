@@ -12,6 +12,7 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod browser;
+pub mod dialog;
 pub mod discover;
 pub mod grab;
 pub mod icons;
