@@ -936,3 +936,59 @@ async fn a_folder_that_still_holds_a_disc_image_or_a_linked_video_is_kept() {
     um_storage::prune_videoless(&roots, &linked);
     assert!(linked.exists());
 }
+
+/// A pack of two films: deleting the one that arrived must not take the download the other is
+/// still waiting for, nor its place in the queue.
+#[tokio::test]
+async fn a_pack_another_title_is_waiting_for_is_left_alone() {
+    let db = TestDb::new().await.expect("db");
+    insert_item(
+        db.pool(),
+        "m1",
+        "movie",
+        "Arrival",
+        Some(329865),
+        Some("/downloads/Pack/Arrival.mkv"),
+        None,
+    )
+    .await;
+    seed_grab_history(db.pool(), 329865, "movie", &["pack", "own"]).await;
+    sqlx::query(
+        "INSERT INTO monitored_items (id, tmdb_id, type, title, quality_profile_id, scope_key,
+                                      status, created_at, updated_at)
+         VALUES (3, 5, 'movie', 'Another', 1, 'movie', 'grabbed', 0, 0)",
+    )
+    .execute(db.pool())
+    .await
+    .expect("item");
+    sqlx::query(
+        "INSERT INTO grab_history (item_id, indexer, release_title, info_hash, grabbed_at)
+         VALUES (3, 'x', 'Pack', 'PACK', 0)",
+    )
+    .execute(db.pool())
+    .await
+    .expect("grab");
+
+    let client = StubClient {
+        listed: vec![("pack", "/downloads/Pack".to_owned())],
+        ..StubClient::new()
+    };
+    purge_media_item(
+        db.pool(),
+        &MediaRoots::parse("/media/movies"),
+        Some(&client),
+        "m1",
+    )
+    .await
+    .expect("purge")
+    .expect("summary");
+    assert_eq!(client.deleted(), ["own"]);
+    assert_eq!(
+        count(
+            db.pool(),
+            "SELECT COUNT(*) FROM monitored_items WHERE id = 3"
+        )
+        .await,
+        1
+    );
+}

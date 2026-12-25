@@ -591,6 +591,25 @@ pub async fn purge_media_item_with_links(
                     summary.errors.push(format!("torrent list: {err}"));
                 }
             }
+            // A pack another title is still waiting for is left for that title. Once that one is in
+            // the library, its own file is what the check above goes by.
+            if let Some(tmdb_id) = target.tmdb_id {
+                let mut waited_for = Vec::new();
+                for hash in hashes.iter().chain(&found_by_path) {
+                    let others = um_db::queries::grab_history::other_titles_holding(
+                        pool,
+                        tmdb_id,
+                        target.media_type(),
+                        hash,
+                    )
+                    .await?;
+                    if others.iter().any(|status| status != "imported") {
+                        waited_for.push(hash.to_lowercase());
+                    }
+                }
+                hashes.retain(|hash| !waited_for.contains(&hash.to_lowercase()));
+                found_by_path.retain(|hash| !waited_for.contains(hash));
+            }
             for hash in &found_by_path {
                 if !hashes.iter().any(|h| h.eq_ignore_ascii_case(hash)) {
                     hashes.push(hash.clone());
