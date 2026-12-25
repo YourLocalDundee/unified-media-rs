@@ -45,9 +45,9 @@ manifest entries merge into the app's. It uses the session of whoever is signed 
 
 Android Auto lists a sideloaded app only with its developer setting "Unknown sources" on.
 
-um-media does not serve height-capped streams (`a0h480`, answered 404), so the car plays the
-full-size one: about 6 Mbps instead of the 2 to 4 the old server gave it. The app asks for the
-capped stream first and will use it if um-media gains it.
+The car asks for a stream no taller than its screen (`a0h480`), which um-media has served since
+2026-12-24, so it uses less mobile data than the full-size one. If the server answers 404 to that,
+the app plays the full-size stream instead.
 
 Tested 2026-12-23 on emulators. The release build, from a separate app through the same browser
 interface Android Auto uses: the lists, against the live site, signed out. The debug build, against
