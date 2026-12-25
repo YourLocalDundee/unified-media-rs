@@ -54,6 +54,12 @@ pub struct TranscodeConfig {
     pub segment_wait: Duration,
     /// How often those two waits look at the filesystem.
     pub poll_interval: Duration,
+    /// How many segments to have on disk before a player is given the manifest. Handed over at the
+    /// first one, the player stays a few seconds behind the encoder and stalls at every top-up;
+    /// after this many the encoder, which is far faster than realtime, stays ahead. Zero is no wait.
+    pub head_start_segments: usize,
+    /// The longest the head start may hold a player up.
+    pub head_start_wait: Duration,
     /// Size the segment cache is trimmed back under before a new transcode starts.
     pub max_cache_bytes: u64,
 }
@@ -70,6 +76,8 @@ impl Default for TranscodeConfig {
             manifest_wait: Duration::from_secs(60),
             segment_wait: Duration::from_secs(10),
             poll_interval: Duration::from_millis(250),
+            head_start_segments: 8,
+            head_start_wait: Duration::from_secs(20),
             max_cache_bytes: 4096 * 1024 * 1024,
         }
     }
@@ -108,6 +116,9 @@ impl TranscodeConfig {
             max_concurrent: number("TRANSCODE_MAX_CONCURRENT")
                 .map(|n| (n as usize).max(1))
                 .unwrap_or(defaults.max_concurrent),
+            head_start_segments: number("HLS_HEAD_START_SEGMENTS")
+                .map(|n| n as usize)
+                .unwrap_or(defaults.head_start_segments),
             max_cache_bytes: number("TRANSCODE_CACHE_MAX_MB")
                 .map(|mb| mb.saturating_mul(1024 * 1024))
                 .unwrap_or(defaults.max_cache_bytes),
@@ -176,23 +187,10 @@ impl Drop for FinishedOnDrop {
     }
 }
 
-#[derive(Debug)]
-enum JobState {
-    /// Claimed, but the process has not been spawned yet. Present so a second request for the same
-    /// track waits rather than starting its own.
-    Starting,
-    Running(Job),
-}
-
-impl JobState {
+impl Job {
     /// Whether this entry is done with and should be reaped.
     fn is_finished(&self) -> bool {
-        match self {
-            // A claim is never stale: whoever made it is between the claim and the spawn, both of
-            // which it holds the registry through.
-            Self::Starting => false,
-            Self::Running(job) => job.finished.load(Ordering::SeqCst),
-        }
+        self.finished.load(Ordering::SeqCst)
     }
 }
 
@@ -228,7 +226,7 @@ pub enum TranscodeError {
 pub struct TranscodeRegistry {
     cfg: TranscodeConfig,
     slots: Arc<Semaphore>,
-    jobs: Arc<Mutex<HashMap<SessionKey, JobState>>>,
+    jobs: Arc<Mutex<HashMap<SessionKey, Job>>>,
 }
 
 impl TranscodeRegistry {
@@ -291,7 +289,8 @@ impl TranscodeRegistry {
     ///
     /// A cached manifest comes back immediately. Otherwise a transcode starts if one is not
     /// already running, and this waits for ffmpeg to write the manifest, which it does after the
-    /// first segment.
+    /// first segment. Either way the player is given a head start first
+    /// ([`TranscodeConfig::head_start_segments`]) while the transcode is still running.
     ///
     /// `hw_accel` applies only to a transcode this call actually starts. The cache is keyed by
     /// track and not by tier, so an encode already in progress is reused whatever the caller would
@@ -307,6 +306,8 @@ impl TranscodeRegistry {
     ) -> Result<PathBuf, TranscodeError> {
         let manifest = self.manifest_path(key);
         if tokio::fs::try_exists(&manifest).await.unwrap_or(false) {
+            // Cached, but it may belong to a transcode that has only just begun.
+            self.wait_for_head_start(key).await;
             return Ok(manifest);
         }
 
@@ -317,39 +318,54 @@ impl TranscodeRegistry {
 
         // Claim and spawn under one lock. Two requests for the same track arriving together is the
         // normal case, not the rare one — a player asks for the manifest and the first segment at
-        // once — so the check and the claim cannot be separated by an await.
+        // once — so the check and the claim cannot be separated.
+        //
+        // The entry goes in only once there is a job to put in it. This future is dropped at
+        // whichever await it has reached when the viewer goes away, and an entry made ahead of the
+        // spawn would then stay for good, with every later request waiting on a transcode that was
+        // never started.
         {
             let mut jobs = self.jobs.lock().await;
+            reap(&mut jobs);
             if !jobs.contains_key(key) {
-                jobs.insert(key.clone(), JobState::Starting);
                 // Trimming the cache is the caller's cost, before its own transcode adds to it.
-                drop(jobs);
-                evict_lru(
-                    &self.cfg.cache_root,
-                    self.cfg.max_cache_bytes,
-                    &self.active_ids().await,
-                )
-                .await;
-                match self.spawn(key, file_path, tier).await {
-                    Ok(job) => {
-                        self.jobs
-                            .lock()
-                            .await
-                            .insert(key.clone(), JobState::Running(job));
+                let mut in_use: Vec<String> = jobs.keys().map(|k| k.media_id.clone()).collect();
+                in_use.push(key.media_id.clone());
+                evict_lru(&self.cfg.cache_root, self.cfg.max_cache_bytes, &in_use).await;
+                let job = self.spawn(key, file_path, tier).await.map_err(|source| {
+                    TranscodeError::Spawn {
+                        media_id: key.media_id.clone(),
+                        audio_idx: key.audio_idx,
+                        source,
                     }
-                    Err(source) => {
-                        self.jobs.lock().await.remove(key);
-                        return Err(TranscodeError::Spawn {
-                            media_id: key.media_id.clone(),
-                            audio_idx: key.audio_idx,
-                            source,
-                        });
-                    }
-                }
+                })?;
+                jobs.insert(key.clone(), job);
             }
         }
 
-        self.wait_for_manifest(key, &manifest, tier).await
+        let manifest = self.wait_for_manifest(key, &manifest, tier).await?;
+        self.wait_for_head_start(key).await;
+        Ok(manifest)
+    }
+
+    /// Hold a player back until the transcode has [`TranscodeConfig::head_start_segments`] on disk.
+    ///
+    /// Never an error: when the transcode ends first (a short file, or everything already cached)
+    /// nothing more is coming, and when the wait runs out the player starts with what there is.
+    async fn wait_for_head_start(&self, key: &SessionKey) {
+        if self.cfg.head_start_segments == 0 {
+            return;
+        }
+        let dir = self.cache_dir_for(key);
+        let deadline = tokio::time::Instant::now() + self.cfg.head_start_wait;
+        while tokio::time::Instant::now() < deadline {
+            if count_segments(&dir).await >= self.cfg.head_start_segments
+                || !self.is_active(key).await
+            {
+                return;
+            }
+            tokio::time::sleep(self.cfg.poll_interval).await;
+        }
     }
 
     /// Poll for the manifest until it appears, ffmpeg gives up, or the wait runs out.
@@ -405,13 +421,6 @@ impl TranscodeRegistry {
             }
         }
         false
-    }
-
-    /// The media ids with a transcode claimed or running, which LRU eviction must not delete.
-    async fn active_ids(&self) -> Vec<String> {
-        let mut jobs = self.jobs.lock().await;
-        reap(&mut jobs);
-        jobs.keys().map(|k| k.media_id.clone()).collect()
     }
 
     /// Create the cache directory, spawn ffmpeg, and hand the child to a task that waits on it.
@@ -560,8 +569,22 @@ impl Drop for TranscodeRegistry {
 ///
 /// Called on the paths that ask what is running, which the manifest poll already walks every
 /// interval, so a finished job is reaped within one poll of exiting rather than on a timer.
-fn reap(jobs: &mut HashMap<SessionKey, JobState>) {
-    jobs.retain(|_, state| !state.is_finished());
+fn reap(jobs: &mut HashMap<SessionKey, Job>) {
+    jobs.retain(|_, job| !job.is_finished());
+}
+
+/// How many segments are in a track's cache directory. None when it cannot be read.
+async fn count_segments(dir: &Path) -> usize {
+    let Ok(mut read) = tokio::fs::read_dir(dir).await else {
+        return 0;
+    };
+    let mut count = 0;
+    while let Ok(Some(item)) = read.next_entry().await {
+        if item.path().extension().is_some_and(|ext| ext == "ts") {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// What to add to an early-exit message. Empty unless the tier that failed is the one whose
@@ -863,7 +886,9 @@ mod tests {
             ("VAAPI_DEVICE", "/dev/dri/renderD129"),
             ("TRANSCODE_MAX_CONCURRENT", "4"),
             ("TRANSCODE_CACHE_MAX_MB", "8192"),
+            ("HLS_HEAD_START_SEGMENTS", "3"),
         ]));
+        assert_eq!(cfg.head_start_segments, 3);
         assert_eq!(cfg.ffmpeg_bin, PathBuf::from("/usr/local/bin/ffmpeg"));
         assert_eq!(cfg.cache_root, PathBuf::from("/var/cache/transcode"));
         assert_eq!(
@@ -946,6 +971,8 @@ mod tests {
             manifest_wait: Duration::from_secs(5),
             segment_wait: Duration::from_millis(400),
             poll_interval: Duration::from_millis(25),
+            // The fixtures write a manifest and no segments; the head start has its own tests.
+            head_start_segments: 0,
             ..TranscodeConfig::default()
         }
     }
@@ -1199,61 +1226,208 @@ mod tests {
     #[tokio::test]
     async fn the_concurrency_cap_bounds_encoding_not_spawning() {
         let tmp = tempfile::tempdir().unwrap();
-        let running = tmp.path().join("running");
-        // Each run records that it started, then writes its manifest and keeps encoding. The
-        // trailing sleep is the point of the fixture: a real transcode goes on long after the
-        // manifest appears, and the slot has to stay held for all of it.
+        let log = tmp.path().join("log");
+        // Each run records when it starts and when it ends, with its manifest in between. The
+        // sleep after the manifest is the point of the fixture: a real transcode goes on long after
+        // the manifest appears, and the slot has to stay held for all of it.
         let bin = fake_ffmpeg(
             tmp.path(),
             "slot",
             &format!(
-                "echo x >> {r}\nsleep 0.2\necho '#EXTM3U' > \"$manifest\"\nsleep 1",
-                r = running.display()
+                "echo start >> {l}\necho '#EXTM3U' > \"$manifest\"\nsleep 1\necho end >> {l}",
+                l = log.display()
             ),
         );
         let mut cfg = config(&tmp.path().join("cache"), bin);
         cfg.max_concurrent = 1;
         let reg = Arc::new(TranscodeRegistry::new(cfg));
 
-        let second = {
-            let reg = Arc::clone(&reg);
-            tokio::spawn(async move {
-                reg.ensure_hls(
-                    &SessionKey::new("film2", 0),
-                    Path::new("/m/g.mkv"),
-                    Some("h264"),
-                    Some("aac"),
-                    HwAccelMode::Auto,
-                )
-                .await
-                .map(|_| ())
-            })
-        };
+        // The first has its manifest, and so the only slot, before the second is asked for. Asking
+        // for both at once would leave it to the scheduler which of them got the slot.
+        reg.ensure_hls(
+            &SessionKey::new("film1", 0),
+            Path::new("/m/f.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("first manifest");
 
-        let first = Arc::clone(&reg);
-        first
-            .ensure_hls(
-                &SessionKey::new("film1", 0),
+        // The second gets its manifest too, once it has a slot. A cap that only bounded the spawn
+        // moment would start it while the first is still encoding: a transcode runs linearly to the
+        // end of the file, so the slot has to be held for its whole life to bound anything.
+        reg.ensure_hls(
+            &SessionKey::new("film2", 0),
+            Path::new("/m/g.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("second manifest, once a slot frees");
+
+        let log = tokio::fs::read_to_string(&log).await.unwrap_or_default();
+        assert_eq!(
+            log.lines().take(3).collect::<Vec<_>>(),
+            ["start", "end", "start"],
+            "the second started while the first was still encoding"
+        );
+    }
+
+    /// Writes its manifest with the first segment, then a segment every 50 ms up to `total`.
+    fn segment_writer(dir: &Path, total: u32) -> PathBuf {
+        fake_ffmpeg(
+            dir,
+            "segments",
+            &format!(
+                "dir=$(dirname \"$manifest\")\ni=0\nwhile [ $i -lt {total} ]; do\n\
+                 echo x > \"$dir/seg$i.ts\"\necho '#EXTM3U' > \"$manifest\"\n\
+                 i=$((i+1))\nsleep 0.05\ndone"
+            ),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_player_is_given_a_head_start_before_it_gets_the_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = config(&tmp.path().join("cache"), segment_writer(tmp.path(), 60));
+        cfg.head_start_segments = 5;
+        let reg = TranscodeRegistry::new(cfg);
+        let key = SessionKey::new("film1", 0);
+
+        // The second time the manifest is already there, and the transcode still running.
+        for wanted in [5, 5] {
+            reg.ensure_hls(
+                &key,
                 Path::new("/m/f.mkv"),
                 Some("h264"),
                 Some("aac"),
                 HwAccelMode::Auto,
             )
             .await
-            .expect("first manifest");
+            .expect("manifest");
+            assert!(count_segments(&reg.cache_dir_for(&key)).await >= wanted);
+        }
+    }
 
-        // While the first still holds the only slot, the second is claimed but not spawned. A cap
-        // that only bounded the spawn moment would have let both run: a transcode runs linearly to
-        // the end of the file, so the slot has to be held for its whole life to bound anything.
-        let started = tokio::fs::read_to_string(&running)
+    #[tokio::test]
+    async fn a_manifest_found_just_after_the_encode_began_waits_for_the_head_start_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = config(&tmp.path().join("cache"), segment_writer(tmp.path(), 60));
+        cfg.head_start_segments = 5;
+        let reg = Arc::new(TranscodeRegistry::new(cfg));
+        let key = SessionKey::new("film1", 0);
+        let ask = |reg: Arc<TranscodeRegistry>, key: SessionKey| async move {
+            reg.ensure_hls(
+                &key,
+                Path::new("/m/f.mkv"),
+                Some("h264"),
+                Some("aac"),
+                HwAccelMode::Auto,
+            )
             .await
-            .unwrap_or_default();
-        assert_eq!(started.lines().count(), 1, "both ran at once: {started:?}");
+        };
 
-        second
-            .await
-            .unwrap()
-            .expect("second manifest, once a slot frees");
+        let first = tokio::spawn(ask(Arc::clone(&reg), key.clone()));
+        while !reg.manifest_path(&key).exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        ask(Arc::clone(&reg), key.clone()).await.expect("manifest");
+        assert!(count_segments(&reg.cache_dir_for(&key)).await >= 5);
+        first.await.unwrap().expect("manifest");
+    }
+
+    #[tokio::test]
+    async fn the_head_start_does_not_wait_for_segments_that_are_not_coming() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A file shorter than the head start: the transcode is over after two segments.
+        let mut cfg = config(&tmp.path().join("cache"), segment_writer(tmp.path(), 2));
+        cfg.head_start_segments = 100;
+        let reg = TranscodeRegistry::new(cfg);
+
+        let started = std::time::Instant::now();
+        reg.ensure_hls(
+            &SessionKey::new("short", 0),
+            Path::new("/m/f.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("manifest");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "waited {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_head_start_gives_up_when_the_encode_is_slow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(
+            tmp.path(),
+            "slow",
+            "echo '#EXTM3U' > \"$manifest\"\nsleep 30",
+        );
+        let mut cfg = config(&tmp.path().join("cache"), bin);
+        cfg.head_start_segments = 8;
+        cfg.head_start_wait = Duration::from_millis(300);
+        let reg = TranscodeRegistry::new(cfg);
+
+        let started = std::time::Instant::now();
+        reg.ensure_hls(
+            &SessionKey::new("film1", 0),
+            Path::new("/m/f.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("the manifest is there, just with less behind it");
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Run `fut` for `steps` polls, then drop it wherever it has got to.
+    async fn abandon_after<F: std::future::Future>(fut: F, steps: usize) {
+        let mut fut = Box::pin(fut);
+        let mut left = steps;
+        std::future::poll_fn(|cx| {
+            if left == 0 {
+                return std::task::Poll::Ready(());
+            }
+            left -= 1;
+            fut.as_mut().poll(cx).map(|_| ())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_viewer_leaving_while_a_transcode_starts_does_not_block_the_next_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), "ok", r#"echo '#EXTM3U' > "$manifest""#);
+        let mut cfg = config(&tmp.path().join("cache"), bin);
+        cfg.manifest_wait = Duration::from_secs(2);
+        let reg = TranscodeRegistry::new(cfg);
+
+        // Whichever await the request is dropped at, the next request for the track must work.
+        for steps in 1..=12 {
+            let key = SessionKey::new(format!("film{steps}"), 0);
+            let ask = || {
+                reg.ensure_hls(
+                    &key,
+                    Path::new("/m/f.mkv"),
+                    Some("h264"),
+                    Some("aac"),
+                    HwAccelMode::Auto,
+                )
+            };
+            abandon_after(ask(), steps).await;
+            let again = ask().await;
+            assert!(again.is_ok(), "left after {steps} polls: {again:?}");
+        }
     }
 
     #[tokio::test]

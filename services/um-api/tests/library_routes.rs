@@ -1,4 +1,4 @@
-//! The seven database-only `/api/media` routes in `routes::library`.
+//! The database-only `/api/media` routes in `routes::library`.
 //!
 //! Three auth levels in one module, so every route's gate is asserted here as well as its answer.
 //! The two `PATCH` overrides are also in `refusal_ordering.rs`, which is the only place the
@@ -283,6 +283,62 @@ async fn episodes_need_a_session() {
     let app = app_with(db.pool()).await;
     let (status, _) = send(&app, get("/api/media/seasons/s1/episodes", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// ── a series' seasons and episodes ─────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_series_seasons_are_counted_from_its_episodes_without_a_session() {
+    let db = TestDb::new().await.expect("db");
+    let app = app_with(db.pool()).await;
+
+    let (status, body) = send(&app, get("/api/media/series/show/seasons", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!([
+            { "season_number": 1, "episode_count": 2, "poster_path": "/e101.jpg" },
+            // No episode of this one has a poster, so it is the show's.
+            { "season_number": 2, "episode_count": 2, "poster_path": "/show.jpg" },
+        ])
+    );
+    let (status, body) = send(&app, get("/api/media/series/nope/seasons", None)).await;
+    assert_eq!((status, body), (StatusCode::OK, json!([])));
+}
+
+#[tokio::test]
+async fn a_series_episodes_are_public_and_carry_progress_only_for_a_viewer() {
+    let db = TestDb::new().await.expect("db");
+    let app = app_with(db.pool()).await;
+    watched(db.pool(), "u1", "e102", 500, 0).await;
+    let ids = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .expect("array")
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let uri = "/api/media/series/show/episodes?season=1";
+    let (status, body) = send(&app, get(uri, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&body), ["e101", "e102"]);
+    assert_eq!(body[1]["position_ticks"], 0);
+    // Clients pick the playable rows by it.
+    assert_eq!(body[0]["type"], "episode");
+    assert_eq!(body[1]["series_poster_path"], "/show.jpg");
+
+    let (_, body) = send(&app, get(uri, Some("s-alice"))).await;
+    assert_eq!(body[1]["position_ticks"], 500);
+
+    // Without a season, or with something that is not one, the whole series in order.
+    for uri in [
+        "/api/media/series/show/episodes",
+        "/api/media/series/show/episodes?season=x",
+    ] {
+        let (_, body) = send(&app, get(uri, None)).await;
+        assert_eq!(ids(&body), ["e101", "e102", "e201", "e202"], "{uri}");
+    }
 }
 
 // ── next episode ───────────────────────────────────────────────────────────────────────────────

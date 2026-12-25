@@ -4,7 +4,7 @@
 //! left to prove here is the client around them: which endpoint is called, what a failure turns
 //! into, and that the arc cache does not memoise a transient error.
 
-use um_clients::tmdb::{MediaKind, TmdbClient, TmdbError};
+use um_clients::tmdb::{MediaKind, SearchKind, TmdbClient, TmdbError};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -250,4 +250,28 @@ async fn alternative_titles_are_empty_on_failure() {
         .expect("requests")
         .first()
         .expect("one");
+}
+
+#[tokio::test]
+async fn a_null_in_one_result_does_not_lose_the_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"page":1,"total_pages":1,"total_results":2,"results":[
+                {"id":1,"title":"Undescribed","overview":null,"release_date":null},
+                {"id":2,"title":"Described","overview":"Words.","release_date":"1999-03-31"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    let client = client(&server);
+
+    let page = client
+        .search("x", SearchKind::Movie, 1)
+        .await
+        .expect("a page");
+    assert_eq!(page.results.len(), 2);
+    assert_eq!(page.results[0].overview, "");
+
+    let movie = client.search_movie("x", None).await.expect("a match");
+    assert_eq!((movie.id, movie.overview.as_str()), (1, ""));
 }

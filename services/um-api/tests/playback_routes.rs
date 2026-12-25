@@ -217,3 +217,72 @@ async fn the_software_preference_and_the_not_ready_answer_both_pass_through() {
     );
     assert_eq!(response.headers()["retry-after"], "5");
 }
+
+#[tokio::test]
+async fn a_redirect_to_another_audio_track_reaches_the_player() {
+    let media = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/hls/m1/a5/master.m3u8"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", "../a0/master.m3u8"))
+        .mount(&media)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/hls/m1/a0/master.m3u8"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("#EXTM3U\n"))
+        .mount(&media)
+        .await;
+    let db = TestDb::new().await.expect("db");
+    let url = media.uri();
+    let app = app_with_state(db.pool().clone(), |state| state.with_media_url(Some(url)));
+
+    // Followed here instead, the player would have a playlist for a0 under the address of a5 and
+    // every segment in it would be looked for under a5.
+    let response = raw(&app, get("/api/media/hls/m1/a5/master.m3u8", None)).await;
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(response.headers()["location"], "../a0/master.m3u8");
+}
+
+#[tokio::test]
+async fn a_subtitle_that_is_not_plain_utf_8_is_still_served() {
+    let db = TestDb::new().await.expect("db");
+    seed_admin_and_user(db.pool()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let app = app(db.pool().clone());
+    for (name, bytes, starts, has) in [
+        // Latin-1: the e-acute is one byte, which is not UTF-8.
+        (
+            "latin1.srt",
+            &b"1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9\n"[..],
+            "WEBVTT",
+            "Caf\u{fffd}",
+        ),
+        // A byte-order mark in front of a header that is already there.
+        (
+            "bom.vtt",
+            &b"\xef\xbb\xbfWEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n"[..],
+            "WEBVTT\n\n00:00:01.000",
+            "Hello",
+        ),
+    ] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, bytes).expect("write");
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO subtitle_wants (media_item_id, title, language, status, subtitle_path,
+                                         created_at, updated_at)
+             VALUES (?, 'Film', 'en', 'downloaded', ?, 0, 0) RETURNING id",
+        )
+        .bind(name)
+        .bind(file.to_str().unwrap())
+        .fetch_one(db.pool())
+        .await
+        .expect("insert want");
+
+        let uri = format!("/api/media/subtitles/want/{id}");
+        let response = raw(&app, request("GET", &uri, Some("s-alice"), None, None)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        let text = String::from_utf8(body_bytes(response).await).unwrap();
+        assert!(text.starts_with(starts), "{name}: {text:?}");
+        assert!(text.contains(has), "{name}: {text:?}");
+        assert_eq!(text.matches("WEBVTT").count(), 1, "{name}: {text:?}");
+    }
+}

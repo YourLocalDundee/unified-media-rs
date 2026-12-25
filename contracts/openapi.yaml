@@ -1641,6 +1641,63 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/MediaEpisodeWithProgress' } }
         '3XX': { $ref: '#/components/responses/AuthRedirect' }
 
+  /api/media/series/{id}/seasons:
+    get:
+      operationId: getMediaSeriesByIdSeasons
+      tags: [media]
+      x-auth-level: public
+      summary: A series' seasons, counted from its episodes
+      description: Returns an empty array (200) for an unknown series.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    season_number: { type: [integer, 'null'] }
+                    episode_count: { type: integer }
+                    poster_path: { type: [string, 'null'] }
+
+  /api/media/series/{id}/episodes:
+    get:
+      operationId: getMediaSeriesByIdEpisodes
+      tags: [media]
+      x-auth-level: public-optional-session
+      summary: A series' episodes in order, one season or all, with the caller's watch state
+      description: Without a session position_ticks and played are 0.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: season
+          in: query
+          description: Every season when missing or not a number.
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/MediaEpisodeWithProgress'
+                    - type: object
+                      properties:
+                        type: { type: string, enum: [episode] }
+
   /api/media/series/{id}/next-episode:
     get:
       operationId: getMediaSeriesByIdNextEpisode

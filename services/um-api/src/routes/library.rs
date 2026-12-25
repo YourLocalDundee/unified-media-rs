@@ -2,11 +2,13 @@
 //! season's episodes, the next episode for autoplay, matching a release name to a title, the
 //! Arcs/Seasons display override, and the subtitle-numbering panel and its override.
 //!
-//! Seven operations across three auth levels, which is why they are not in [`super::media`] with
+//! Ten operations across three auth levels, which is why they are not in [`super::media`] with
 //! the public browse reads:
 //!
 //! * **public, optional session** — `series/{id}/next-episode`. Autoplay runs for anonymous
 //!   viewers too; with no session nothing has been watched and the next episode is simply the next.
+//!   `series/{id}/seasons` and `series/{id}/episodes`, which the car app browses by, are public
+//!   the same way.
 //! * **signed in** — `seasons/{seasonId}/episodes` and `match-torrent`, as `RequireUser`.
 //! * **admin** — `stats` and the numbering panel as `RequireAdmin`, and the two `PATCH` overrides
 //!   through `admin_refusal`, so the origin is refused before the session is considered.
@@ -42,6 +44,8 @@ pub fn router() -> Router<Arc<AppState>> {
             get(season_episodes),
         )
         .route("/api/media/series/{id}/next-episode", get(next_episode))
+        .route("/api/media/series/{id}/seasons", get(series_seasons))
+        .route("/api/media/series/{id}/episodes", get(series_episodes))
         .route("/api/media/match-torrent", get(match_torrent))
         .route("/api/media/display-mode/{tmdb_id}", patch(set_display_mode))
         .route("/api/media/series/subtitle-numbering", get(numbering_panel))
@@ -94,6 +98,40 @@ async fn season_episodes(
     {
         Ok(episodes) => Json(episodes).into_response(),
         Err(err) => server_error("listing a season's episodes", err),
+    }
+}
+
+/// `GET /api/media/series/{id}/seasons` — `[{ season_number, episode_count, poster_path }]`.
+async fn series_seasons(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    match um_db::queries::library::series_seasons(&state.pool, &id).await {
+        Ok(seasons) => Json(seasons).into_response(),
+        Err(err) => server_error("listing a series' seasons", err),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SeriesEpisodesQuery {
+    season: Option<String>,
+}
+
+/// `GET /api/media/series/{id}/episodes?season=N` — one season's episodes, or every episode when
+/// `season` is missing or not a number. Progress is the caller's, or zero without a session.
+async fn series_episodes(
+    State(state): State<Arc<AppState>>,
+    session: MaybeSession,
+    Path(id): Path<String>,
+    Query(query): Query<SeriesEpisodesQuery>,
+) -> Response {
+    let season = query
+        .season
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        // A number too long to hold is a season no show has.
+        .map(|s| s.parse().unwrap_or(i64::MAX));
+    match um_db::queries::library::series_episodes(&state.pool, session.user_id(), &id, season)
+        .await
+    {
+        Ok(episodes) => Json(episodes).into_response(),
+        Err(err) => server_error("listing a series' episodes", err),
     }
 }
 

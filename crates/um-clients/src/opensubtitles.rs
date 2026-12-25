@@ -100,8 +100,20 @@ pub struct SubtitleAttributes {
     pub release: Option<String>,
     #[serde(default)]
     pub upload_date: Option<String>,
+    /// `srt`, `ass` and so on, when the API says.
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub uploader: Option<Uploader>,
     #[serde(default)]
     pub files: Vec<SubtitleFile>,
+}
+
+/// Who put a subtitle up.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Default)]
+pub struct Uploader {
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// One search result.

@@ -336,8 +336,9 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         ));
     }
 
-    // Every fifteen minutes: add library files that have no row yet. The reference watched the
-    // tree; a walk that skips every known path is cheap enough to stand in for the watcher.
+    // Every fifteen minutes: add library files that have no row yet and drop the rows of files that
+    // are gone. The reference watched the tree; a walk that skips every known path is cheap enough
+    // to stand in for the watcher.
     let library_roots = um_library::scanner::roots_from_env();
     if library_roots.is_empty() {
         tracing::warn!("MEDIA_ROOTS is not set; the library-scan job is not registered");
@@ -350,7 +351,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
                 let (pool, roots) = (pool_.clone(), Arc::clone(&roots_));
                 async move {
                     let probe = um_library::scanner::Ffprobe::from_env();
-                    Ok(um_library::scanner::scan_all(&pool, &roots, &probe).await?)
+                    Ok(um_library::scanner::watch_pass(&pool, &roots, &probe).await?)
                 }
             },
         ));

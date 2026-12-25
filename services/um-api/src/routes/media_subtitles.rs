@@ -133,8 +133,8 @@ async fn search(
                 "hi": attrs.hearing_impaired,
                 "fromTrusted": attrs.from_trusted,
                 "downloadCount": attrs.download_count,
-                "format": "srt",
-                "uploader": "",
+                "format": attrs.format.as_deref().unwrap_or("srt"),
+                "uploader": attrs.uploader.as_ref().and_then(|u| u.name.as_deref()).unwrap_or(""),
             }))
         })
         .collect();

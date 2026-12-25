@@ -4,7 +4,10 @@
 //! rather than made consistent: `/api/tmdb/collections/search` and the season route swallow
 //! errors, the rest report them.
 
+mod common;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -461,5 +464,95 @@ async fn the_tmdb_routes_need_no_session() {
     ] {
         let (status, _) = get(app(db.pool().clone(), Some(&tmdb.uri())), uri).await;
         assert_eq!(status, StatusCode::OK, "{uri} should be public");
+    }
+}
+
+/// An app whose TMDB client gives up quickly.
+fn impatient_app(pool: um_db::SqlitePool, base: &str) -> axum::Router {
+    common::app_with_state(pool, |state| {
+        state.with_tmdb(Some(
+            TmdbClient::new("test-token", reqwest::Client::new())
+                .with_base_url(base)
+                .with_timeout(Duration::from_millis(200)),
+        ))
+    })
+}
+
+const BROWSES: [&str; 5] = [
+    "/api/tmdb/browse",
+    "/api/tmdb/browse?q=matrix",
+    "/api/tmdb/browse?type=movie",
+    "/api/tmdb/browse?type=tv",
+    "/api/tmdb/browse?sort=rating",
+];
+
+#[tokio::test]
+async fn browse_says_so_when_tmdb_fails() {
+    let db = TestDb::new().await.expect("test db");
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&tmdb)
+        .await;
+    for uri in BROWSES {
+        let (status, body) = get(app(db.pool().clone(), Some(&tmdb.uri())), uri).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{uri}: {body}");
+        assert!(body["error"].is_string(), "{uri}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn browse_with_nothing_found_is_still_an_empty_list() {
+    let db = TestDb::new().await.expect("test db");
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({ "results": [], "total_results": 0, "total_pages": 1, "page": 1 }),
+        ))
+        .mount(&tmdb)
+        .await;
+    for uri in BROWSES {
+        let (status, body) = get(app(db.pool().clone(), Some(&tmdb.uri())), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(body["results"], json!([]), "{uri}");
+        assert_eq!(body["totalResults"], 0, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_title_page_tells_a_missing_title_from_a_failing_tmdb() {
+    let db = TestDb::new().await.expect("test db");
+    for (theirs, ours) in [
+        (404, StatusCode::NOT_FOUND),
+        (401, StatusCode::BAD_GATEWAY),
+        (500, StatusCode::BAD_GATEWAY),
+    ] {
+        let tmdb = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(theirs))
+            .mount(&tmdb)
+            .await;
+        for uri in ["/api/tmdb/movie/603/page", "/api/tmdb/tv/1399/page"] {
+            let (status, _) = get(app(db.pool().clone(), Some(&tmdb.uri())), uri).await;
+            assert_eq!(status, ours, "{uri} when TMDB says {theirs}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_tmdb_that_does_not_answer_is_given_up_on() {
+    let db = TestDb::new().await.expect("test db");
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(list_page(json!([])))
+                .set_delay(Duration::from_secs(3)),
+        )
+        .mount(&tmdb)
+        .await;
+    for uri in ["/api/tmdb/browse", "/api/tmdb/movie/603/page"] {
+        let (status, _) = get(impatient_app(db.pool().clone(), &tmdb.uri()), uri).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{uri}");
     }
 }

@@ -28,9 +28,27 @@ const PAUSE_BETWEEN_DOWNLOADS: Duration = Duration::from_secs(1);
 /// What a scan did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScanSummary {
+    /// Playable files looked at.
+    pub scanned: u32,
     pub created: u32,
     pub pruned: u64,
     pub series_renumbered: u32,
+}
+
+/// What the admin's subtitle list calls a file: `Show S01E02 - Title`, or `Film (1999)`.
+fn want_title(item: &q::ScannableItem) -> String {
+    if item.media_type == "episode" {
+        format!(
+            "{} S{:02}E{:02} - {}",
+            item.series_title.as_deref().unwrap_or("Unknown Series"),
+            item.season_number.unwrap_or(0),
+            item.episode_number.unwrap_or(0),
+            item.title
+        )
+    } else {
+        let year = item.year.map_or_else(|| "?".to_owned(), |y| y.to_string());
+        format!("{} ({year})", item.title)
+    }
 }
 
 /// The subtitle pipeline.
@@ -125,13 +143,24 @@ impl SubtitleService {
             } else {
                 "Episode"
             };
+            let title = want_title(&item);
+            // OpenSubtitles wants the number alone.
+            let imdb_id = item.imdb_id.as_deref().map(|id| match id.get(..2) {
+                Some(prefix) if prefix.eq_ignore_ascii_case("tt") => &id[2..],
+                _ => id,
+            });
             for language in &self.languages {
+                // One picked by hand in the player counts, whichever kind it was: looking for
+                // another would spend the day's allowance on a file that has its subtitles.
+                if q::has_live_want(&self.pool, &item.id, language).await? {
+                    continue;
+                }
                 let created = q::upsert_want(
                     &self.pool,
                     &item.id,
                     want_type,
-                    &item.title,
-                    item.imdb_id.as_deref(),
+                    &title,
+                    imdb_id.filter(|id| !id.is_empty()),
                     Some(&item.file_path),
                     language,
                     false,
@@ -143,9 +172,11 @@ impl SubtitleService {
                     summary.created += 1;
                 }
             }
+            summary.scanned += 1;
         }
 
         info!(
+            scanned = summary.scanned,
             created = summary.created,
             pruned = summary.pruned,
             series = summary.series_renumbered,

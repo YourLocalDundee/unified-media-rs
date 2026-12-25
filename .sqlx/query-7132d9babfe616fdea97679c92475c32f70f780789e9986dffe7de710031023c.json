@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT mi.id             AS \"id!: String\",\n               mi.type           AS \"media_type!: String\",\n               mi.title          AS \"title!: String\",\n               mi.year           AS \"year: i64\",\n               mi.imdb_id        AS \"imdb_id: String\",\n               mi.file_path      AS \"file_path!: String\",\n               mi.series_id      AS \"series_id: String\",\n               s.title           AS \"series_title?: String\",\n               mi.season_number  AS \"season_number: i64\",\n               mi.episode_number AS \"episode_number: i64\"\n        FROM media_items mi\n        LEFT JOIN media_items s ON s.id = mi.series_id\n        WHERE mi.type IN ('movie', 'episode') AND mi.file_path IS NOT NULL AND mi.file_path <> ''\n        ORDER BY mi.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "media_type!: String",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "year: i64",
+        "ordinal": 3,
+        "type_info": "Integer"
+      },
+      {
+        "name": "imdb_id: String",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "file_path!: String",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_id: String",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "series_title?: String",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "season_number: i64",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_number: i64",
+        "ordinal": 9,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "7132d9babfe616fdea97679c92475c32f70f780789e9986dffe7de710031023c"
+}
