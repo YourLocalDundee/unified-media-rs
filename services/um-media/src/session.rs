@@ -1199,61 +1199,53 @@ mod tests {
     #[tokio::test]
     async fn the_concurrency_cap_bounds_encoding_not_spawning() {
         let tmp = tempfile::tempdir().unwrap();
-        let running = tmp.path().join("running");
-        // Each run records that it started, then writes its manifest and keeps encoding. The
-        // trailing sleep is the point of the fixture: a real transcode goes on long after the
-        // manifest appears, and the slot has to stay held for all of it.
+        let log = tmp.path().join("log");
+        // Each run records when it starts and when it ends, with its manifest in between. The
+        // sleep after the manifest is the point of the fixture: a real transcode goes on long after
+        // the manifest appears, and the slot has to stay held for all of it.
         let bin = fake_ffmpeg(
             tmp.path(),
             "slot",
             &format!(
-                "echo x >> {r}\nsleep 0.2\necho '#EXTM3U' > \"$manifest\"\nsleep 1",
-                r = running.display()
+                "echo start >> {l}\necho '#EXTM3U' > \"$manifest\"\nsleep 1\necho end >> {l}",
+                l = log.display()
             ),
         );
         let mut cfg = config(&tmp.path().join("cache"), bin);
         cfg.max_concurrent = 1;
         let reg = Arc::new(TranscodeRegistry::new(cfg));
 
-        let second = {
-            let reg = Arc::clone(&reg);
-            tokio::spawn(async move {
-                reg.ensure_hls(
-                    &SessionKey::new("film2", 0),
-                    Path::new("/m/g.mkv"),
-                    Some("h264"),
-                    Some("aac"),
-                    HwAccelMode::Auto,
-                )
-                .await
-                .map(|_| ())
-            })
-        };
+        // The first has its manifest, and so the only slot, before the second is asked for. Asking
+        // for both at once would leave it to the scheduler which of them got the slot.
+        reg.ensure_hls(
+            &SessionKey::new("film1", 0),
+            Path::new("/m/f.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("first manifest");
 
-        let first = Arc::clone(&reg);
-        first
-            .ensure_hls(
-                &SessionKey::new("film1", 0),
-                Path::new("/m/f.mkv"),
-                Some("h264"),
-                Some("aac"),
-                HwAccelMode::Auto,
-            )
-            .await
-            .expect("first manifest");
+        // The second gets its manifest too, once it has a slot. A cap that only bounded the spawn
+        // moment would start it while the first is still encoding: a transcode runs linearly to the
+        // end of the file, so the slot has to be held for its whole life to bound anything.
+        reg.ensure_hls(
+            &SessionKey::new("film2", 0),
+            Path::new("/m/g.mkv"),
+            Some("h264"),
+            Some("aac"),
+            HwAccelMode::Auto,
+        )
+        .await
+        .expect("second manifest, once a slot frees");
 
-        // While the first still holds the only slot, the second is claimed but not spawned. A cap
-        // that only bounded the spawn moment would have let both run: a transcode runs linearly to
-        // the end of the file, so the slot has to be held for its whole life to bound anything.
-        let started = tokio::fs::read_to_string(&running)
-            .await
-            .unwrap_or_default();
-        assert_eq!(started.lines().count(), 1, "both ran at once: {started:?}");
-
-        second
-            .await
-            .unwrap()
-            .expect("second manifest, once a slot frees");
+        let log = tokio::fs::read_to_string(&log).await.unwrap_or_default();
+        assert_eq!(
+            log.lines().take(3).collect::<Vec<_>>(),
+            ["start", "end", "start"],
+            "the second started while the first was still encoding"
+        );
     }
 
     #[tokio::test]
