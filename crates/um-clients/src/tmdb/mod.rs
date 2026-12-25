@@ -13,6 +13,7 @@ pub mod browse;
 pub mod detail;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,6 +26,10 @@ pub use browse::{CollectionSearchResult, SearchKind, SearchPage, SearchResult, T
 pub use detail::{EpisodeDetail, MovieDetail, TvDetail};
 
 const BASE: &str = "https://api.themoviedb.org/3";
+
+/// The longest one call may take, body included. A call has a page or a job waiting on it, and
+/// TMDB normally answers well inside a second.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub type Result<T> = std::result::Result<T, TmdbError>;
 
@@ -193,6 +198,7 @@ pub struct TmdbClient {
     http: reqwest::Client,
     token: String,
     base: String,
+    timeout: Duration,
     /// Arc structure is static per series, so the two-step episode-group resolution runs once per
     /// series per process. Failures are deliberately not cached, so a transient error retries.
     arc_cache: Mutex<HashMap<i64, Vec<SeriesArc>>>,
@@ -204,6 +210,7 @@ impl TmdbClient {
             http,
             token: token.into(),
             base: BASE.to_string(),
+            timeout: REQUEST_TIMEOUT,
             arc_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -223,11 +230,18 @@ impl TmdbClient {
         self
     }
 
+    /// Give up on a call after `timeout` instead. For tests.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         let response = self
             .http
             .get(format!("{}{path}", self.base))
             .bearer_auth(&self.token)
+            .timeout(self.timeout)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .send()
             .await?;

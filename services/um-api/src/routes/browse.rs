@@ -17,7 +17,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use um_auth::extract::MaybeSession;
-use um_clients::tmdb::{SearchKind, SearchPage, SearchResult, TmdbClient, TrendingCategory};
+use um_clients::tmdb::{
+    SearchKind, SearchPage, SearchResult, TmdbClient, TmdbError, TrendingCategory,
+};
 
 use crate::routes::{error, server_error};
 use crate::state::AppState;
@@ -93,20 +95,36 @@ fn sort_results(list: &mut [SearchResult], sort: &str, asc: bool) {
     });
 }
 
-/// TMDB pages `start .. start + n`, concurrently; failures are empty pages, as in the reference.
-async fn pages<F, Fut>(start: i64, n: i64, fetch: F) -> Vec<Option<SearchPage>>
+/// TMDB did not answer, or answered with an error. The cause goes to the log.
+fn tmdb_failed(doing: &str, err: &TmdbError) -> Response {
+    tracing::warn!(error = %err, "TMDB failed while {doing}");
+    error(axum::http::StatusCode::BAD_GATEWAY, "TMDB did not answer")
+}
+
+/// TMDB pages `start .. start + n`, concurrently.
+///
+/// The first page carries the totals, so without it there is nothing to show and its failure is
+/// the whole call's. A later one that fails is an empty page, as in the reference.
+async fn pages<F, Fut>(
+    start: i64,
+    n: i64,
+    fetch: F,
+) -> um_clients::tmdb::Result<Vec<Option<SearchPage>>>
 where
     F: Fn(i64) -> Fut,
     Fut: std::future::Future<Output = um_clients::tmdb::Result<SearchPage>>,
 {
-    futures::future::join_all((0..n).map(|i| fetch(start + i)))
+    let mut got = futures::future::join_all((0..n).map(|i| fetch(start + i)))
         .await
-        .into_iter()
-        .map(Result::ok)
-        .collect()
+        .into_iter();
+    let first = got.next().transpose()?;
+    Ok(std::iter::once(first).chain(got.map(Result::ok)).collect())
 }
 
-async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i64) {
+async fn fetch(
+    tmdb: &TmdbClient,
+    q: &BrowseQuery,
+) -> um_clients::tmdb::Result<(Vec<SearchResult>, i64, i64)> {
     let count = number(q.count.as_deref())
         .filter(|c| [10, 15, 20, 25, 50, 75, 100].contains(c))
         .unwrap_or(20);
@@ -131,7 +149,7 @@ async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i
             "tv" => SearchKind::Tv,
             _ => SearchKind::All,
         };
-        let got = pages(start, needed, |p| tmdb.search(text, search_kind, p)).await;
+        let got = pages(start, needed, |p| tmdb.search(text, search_kind, p)).await?;
         let total_pages = got
             .first()
             .and_then(|r| r.as_ref())
@@ -150,7 +168,7 @@ async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i
         }
         sort_results(&mut results, sort, dir == "asc");
         results.truncate(count as usize);
-        return (results, browse_pages(total_pages), total);
+        return Ok((results, browse_pages(total_pages), total));
     }
 
     if kind == "all" {
@@ -160,7 +178,7 @@ async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i
             let got = pages(start, needed, |p| {
                 tmdb.trending(TrendingCategory::Trending, p)
             })
-            .await;
+            .await?;
             let total_pages = got
                 .first()
                 .and_then(|r| r.as_ref())
@@ -172,16 +190,16 @@ async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i
             let mut results: Vec<SearchResult> =
                 got.into_iter().flatten().flat_map(|r| r.results).collect();
             results.truncate(count as usize);
-            return (results, browse_pages(total_pages), total);
+            return Ok((results, browse_pages(total_pages), total));
         }
         let movies = pages(start, needed, |p| {
             tmdb.discover(false, None, sort, dir, year, min_rating, p)
         })
-        .await;
+        .await?;
         let shows = pages(start, needed, |p| {
             tmdb.discover(true, None, sort, dir, year, min_rating, p)
         })
-        .await;
+        .await?;
         let first = |l: &Vec<Option<SearchPage>>| {
             l.first()
                 .and_then(|r| r.as_ref())
@@ -197,14 +215,14 @@ async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i
             ));
         }
         results.truncate(count as usize);
-        return (results, browse_pages(mp.max(tp)), mt + tt);
+        return Ok((results, browse_pages(mp.max(tp)), mt + tt));
     }
 
     let tv = kind == "tv";
     let got = pages(start, needed, |p| {
         tmdb.discover(tv, genre, sort, dir, year, min_rating, p)
     })
-    .await;
+    .await?;
     let total_pages = got
         .first()
         .and_then(|r| r.as_ref())
@@ -216,10 +234,11 @@ async fn fetch(tmdb: &TmdbClient, q: &BrowseQuery) -> (Vec<SearchResult>, i64, i
     let mut results: Vec<SearchResult> =
         got.into_iter().flatten().flat_map(|r| r.results).collect();
     results.truncate(count as usize);
-    (results, browse_pages(total_pages), total)
+    Ok((results, browse_pages(total_pages), total))
 }
 
-/// `GET /api/tmdb/browse` — `{ results, totalPages, totalResults }`.
+/// `GET /api/tmdb/browse` — `{ results, totalPages, totalResults }`, or 502 when TMDB fails: an
+/// empty list would say nothing matched.
 async fn browse(
     State(state): State<Arc<AppState>>,
     session: MaybeSession,
@@ -231,7 +250,10 @@ async fn browse(
             "TMDB is not configured",
         );
     };
-    let (mut results, total_pages, total_results) = fetch(tmdb, &query).await;
+    let (mut results, total_pages, total_results) = match fetch(tmdb, &query).await {
+        Ok(found) => found,
+        Err(err) => return tmdb_failed("browsing", &err),
+    };
     let watched = query.watched.as_deref().unwrap_or("any");
     if watched != "any" && !results.is_empty() {
         let ids: Vec<i64> = results.iter().map(|r| r.tmdb_id).collect();
@@ -303,8 +325,12 @@ async fn detail_page(
             Vec::new()
         }
     });
-    let Ok(detail) = detail else {
-        return error(axum::http::StatusCode::NOT_FOUND, "Not found");
+    let detail = match detail {
+        Ok(detail) => detail,
+        Err(TmdbError::Http { status: 404, .. }) => {
+            return error(axum::http::StatusCode::NOT_FOUND, "Not found")
+        }
+        Err(err) => return tmdb_failed("reading a title", &err),
     };
     let library_id = um_db::queries::media::ids_by_tmdb(&state.pool, &[tmdb_id])
         .await
