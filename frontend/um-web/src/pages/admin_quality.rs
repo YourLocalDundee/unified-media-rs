@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api::{self, Method};
+use crate::dialog::focus_trap;
 use crate::grab::{n, s};
 use crate::pages::admin::AdminLayout;
 use crate::pages::settings::condition_editor;
@@ -74,9 +75,9 @@ fn AddFormat(on_close: Callback<()>, on_add: Callback<(String, Vec<Value>)>) -> 
         })
     };
     view! {
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70" on:keydown=move |ev| if ev.key() == "Escape" { on_close.run(()) }>
-            <div role="dialog" aria-modal="true" class="bg-zinc-900 rounded-xl border border-zinc-700 p-6 w-full max-w-lg mx-4">
-                <h3 class="text-lg font-semibold text-white mb-4">"New Custom Format"</h3>
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+            <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="add-format-title" class="bg-zinc-900 rounded-xl border border-zinc-700 p-6 w-full max-w-lg mx-4">
+                <h3 id="add-format-title" class="text-lg font-semibold text-white mb-4">"New Custom Format"</h3>
                 <div class="mb-4">
                     <label class=LABEL>"Name"</label>
                     <input bind:value=name class=FIELD placeholder="e.g. Remux, 4K HDR, Proper" />

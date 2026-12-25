@@ -2,10 +2,12 @@
 //! `ArcCard`, `EpisodeGrabList` and the admin `SeasonGrabControl` (grab a season or arc pack,
 //! pick a release, or queue it episode by episode).
 
+use leptos::portal::Portal;
 use leptos::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api;
+use crate::dialog::focus_trap;
 use crate::grab::{n, s, GrabConfirm, GrabTarget, LANGUAGE_OPTIONS};
 use crate::icons;
 use crate::ui::{bytes, enc};
@@ -401,16 +403,19 @@ pub fn SeasonGrab(
             {icons::download("h-3 w-3")} " Grab"
         </button>
         <Show when=move || open.get()>
+            <Portal>
             <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| open.set(false)>
                 <div
+                    use:focus_trap=Callback::new(move |_| open.set(false))
                     role="dialog"
                     aria-modal="true"
+                    aria-labelledby="season-grab-title"
                     on:click=|ev| ev.stop_propagation()
                     class=move || format!("w-full {} rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl", if ui.get() == "choosing" { "max-w-2xl" } else { "max-w-sm" })
                 >
                     <div class="mb-4 flex items-start justify-between">
                         <div>
-                            <h2 class="text-base font-semibold text-zinc-100">{format!("Grab {kind}")}</h2>
+                            <h2 id="season-grab-title" class="text-base font-semibold text-zinc-100">{format!("Grab {kind}")}</h2>
                             <p class="mt-0.5 text-xs text-zinc-400 line-clamp-1">{format!("{} — {}", title.get_value(), label.get_value())}</p>
                         </div>
                         <button on:click=move |_| open.set(false) class="text-zinc-500 hover:text-zinc-300" aria-label="Close">{icons::x("h-5 w-5")}</button>
@@ -504,6 +509,7 @@ pub fn SeasonGrab(
                     </div>
                 </div>
             </div>
+            </Portal>
         </Show>
     }
 }

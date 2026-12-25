@@ -8,15 +8,16 @@ use leptos_router::hooks::{use_params_map, use_query_map};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::api;
+use crate::api::{self, ApiError};
 use crate::auth::use_auth;
-use crate::discover::{annotate, DiscoverItem, DiscoverResults, TmdbResult};
+use crate::discover::{annotate, own_requests, DiscoverItem, DiscoverResults, TmdbResult};
 use crate::grab::{n, s};
 use crate::icons;
 use crate::models::{MediaItem, Request};
+use crate::pages::library::thousands;
 use crate::request::RequestOptions;
 use crate::season::{ArcCard, SeasonCard};
-use crate::ui::{enc, Loading};
+use crate::ui::{enc, load_failed, LoadError, Loading};
 
 const SORTS: [(&str, &str); 5] = [
     ("popularity", "Popularity"),
@@ -117,11 +118,24 @@ struct BrowseData {
     total_results: i64,
 }
 
+/// "1,204 results for “x”", over a search's results.
+fn result_count(total: i64, query: &str) -> String {
+    let plural = if total == 1 { "" } else { "s" };
+    format!("{} result{plural} for “{query}”", thousands(total))
+}
+
+/// What a title's page shows when it could not be read: a missing title is the 404 page (`None`),
+/// anything else is a failure to say so.
+fn detail_failure(err: &ApiError) -> Option<String> {
+    (err.status != 404).then(|| load_failed("this title", err))
+}
+
 const SELECT: &str = "rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-white/20 cursor-pointer";
 
 #[component]
 pub fn Browse() -> impl IntoView {
     let query = use_query_map();
+    let auth = use_auth();
     let f = Memo::new(move |_| {
         query.with(|p| {
             let num = |k: &str| p.get(k).and_then(|v| v.trim().parse::<i64>().ok());
@@ -166,7 +180,7 @@ pub fn Browse() -> impl IntoView {
     });
     let data = Resource::new(
         move || f.get(),
-        |f| async move {
+        move |f| async move {
             let mut url = format!(
                 "/api/tmdb/browse?type={}&sort={}&dir={}&page={}&count={}&watched={}",
                 f.discover_type(),
@@ -188,14 +202,15 @@ pub fn Browse() -> impl IntoView {
             if let Some(g) = f.genre {
                 url.push_str(&format!("&genre={g}"));
             }
-            let page: Value = api::get(url).await.unwrap_or_default();
+            // A failed call is an error to show, not an empty list.
+            let page: Value = api::get(url).await?;
             let results: Vec<TmdbResult> =
                 serde_json::from_value(page["results"].clone()).unwrap_or_default();
-            BrowseData {
-                items: annotate(results).await,
+            Ok::<_, ApiError>(BrowseData {
+                items: annotate(results, auth).await,
                 total_pages: page["totalPages"].as_i64().unwrap_or(1),
                 total_results: page["totalResults"].as_i64().unwrap_or(0),
-            }
+            })
         },
     );
     let genres = Resource::new(
@@ -282,6 +297,10 @@ pub fn Browse() -> impl IntoView {
                 </div>
                 <Suspense fallback=skeleton>
                     {move || data.get().map(|d| {
+                        let d = match d {
+                            Ok(d) => d,
+                            Err(e) => return view! { <LoadError message=load_failed("titles", &e) on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
+                        };
                         let f = f.get();
                         let fg = f.clone();
                         let chip = |active: bool| format!("rounded-full px-3 py-1 text-xs font-medium transition-colors {}", if active { "bg-white text-black" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" });
@@ -301,7 +320,7 @@ pub fn Browse() -> impl IntoView {
                                 })}
                                 {f.query.clone().filter(|_| !d.items.is_empty()).map(|q| view! {
                                     <p class="text-sm text-zinc-400">
-                                        {format!("{} result{} for “{q}”", d.total_results, if d.total_results == 1 { "" } else { "s" })}
+                                        {result_count(d.total_results, &q)}
                                         {(f.year.is_some() || f.min_rating.is_some() || f.sort != "popularity").then_some(" (sort/filters applied to this page)")}
                                     </p>
                                 })}
@@ -315,6 +334,7 @@ pub fn Browse() -> impl IntoView {
                                 })}
                             </div>
                         }
+                            .into_any()
                     })}
                 </Suspense>
             </div>
@@ -426,12 +446,12 @@ pub fn BrowseDetail() -> impl IntoView {
 pub fn LibraryRequest(item: MediaItem) -> impl IntoView {
     let media_type = if item.kind == "movie" { "movie" } else { "tv" };
     let tmdb_id = item.tmdb_id.unwrap_or(0);
+    let auth = use_auth();
     let existing = Resource::new(
         || (),
         move |_| async move {
-            api::get::<Vec<Request>>("/api/requests")
+            own_requests(auth)
                 .await
-                .unwrap_or_default()
                 .into_iter()
                 .find(|r| r.tmdb_id == tmdb_id && r.media_type == media_type)
         },
@@ -468,24 +488,30 @@ pub fn Discover() -> impl IntoView {
             )
         })
     };
-    let data = Resource::new(key, |(kind, id)| async move {
-        let id = id?;
+    let data = Resource::new(key, move |(kind, id)| async move {
+        let missing = ApiError {
+            status: 404,
+            message: String::new(),
+        };
+        let id = id.ok_or(missing.clone())?;
         if kind != "movie" && kind != "tv" {
-            return None;
+            return Err(missing);
         }
-        let page: Value = api::get(format!("/api/tmdb/{kind}/{id}/page")).await.ok()?;
-        let request = api::get::<Vec<Request>>("/api/requests")
+        let page: Value = api::get(format!("/api/tmdb/{kind}/{id}/page")).await?;
+        let request = own_requests(auth)
             .await
-            .unwrap_or_default()
             .into_iter()
             .find(|r| r.tmdb_id == id && r.media_type == kind);
-        Some(DiscoverPage { page, request })
+        Ok(DiscoverPage { page, request })
     });
     view! {
         <Suspense fallback=|| view! { <Loading /> }>
             {move || data.get().map(|d| match d {
-                None => view! { <crate::pages::NotFound /> }.into_any(),
-                Some(d) => {
+                Err(e) => match detail_failure(&e) {
+                    None => view! { <crate::pages::NotFound /> }.into_any(),
+                    Some(message) => view! { <LoadError message=message on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
+                },
+                Ok(d) => {
                     let (kind, id) = key();
                     discover_page(kind, id.unwrap_or(0), d, auth).into_any()
                 }
@@ -565,7 +591,7 @@ fn discover_page(
                                 {title.clone()}
                                 {year.map(|y| view! { <span class="ml-2 text-xl font-normal text-zinc-400">{format!("({y})")}</span> })}
                             </h1>
-                            {detail["tagline"].as_str().map(|tl| view! { <p class="mt-1 text-base italic text-zinc-400">{tl.to_owned()}</p> })}
+                            {detail["tagline"].as_str().filter(|tl| !tl.is_empty()).map(|tl| view! { <p class="mt-1 text-base italic text-zinc-400">{tl.to_owned()}</p> })}
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             {star_rating(detail["voteAverage"].as_f64())}
@@ -718,5 +744,38 @@ fn DisplayModeToggle(tmdb_id: i64, mode: &'static str) -> impl IntoView {
                 }).collect_view()}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_result_count_groups_its_digits() {
+        assert_eq!(result_count(12_345, "dune"), "12,345 results for “dune”");
+        assert_eq!(result_count(1, "dune"), "1 result for “dune”");
+    }
+
+    #[test]
+    fn only_a_missing_title_is_a_404_page() {
+        let err = |status, message: &str| ApiError {
+            status,
+            message: message.to_owned(),
+        };
+        assert_eq!(detail_failure(&err(404, "Not found")), None);
+        assert_eq!(
+            detail_failure(&err(503, "TMDB is not configured")).as_deref(),
+            Some("Could not load this title: TMDB is not configured")
+        );
+        // The transport's wording names the server's own address: not for the page.
+        assert_eq!(
+            detail_failure(&err(
+                0,
+                "error sending request for url (http://um-api:8084/x)"
+            ))
+            .as_deref(),
+            Some("Could not load this title.")
+        );
     }
 }

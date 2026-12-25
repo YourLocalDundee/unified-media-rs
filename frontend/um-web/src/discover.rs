@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::api;
+use crate::auth::Auth;
 use crate::models::Request;
 use crate::request::RequestOptions;
 
@@ -32,9 +33,27 @@ pub struct DiscoverItem {
     pub request_type: Option<String>,
 }
 
+/// The viewer's own requests out of what `/api/requests` answers. It gives an admin everyone's,
+/// and a title someone else asked for is not one the admin asked for.
+fn own(requests: Vec<Request>, user_id: &str) -> Vec<Request> {
+    requests
+        .into_iter()
+        .filter(|r| r.user_id == user_id)
+        .collect()
+}
+
+/// The viewer's own requests, or none when signed out.
+pub async fn own_requests(auth: Auth) -> Vec<Request> {
+    let Some(user) = auth.user.await else {
+        return Vec::new();
+    };
+    let all = api::get("/api/requests").await.unwrap_or_default();
+    own(all, &user.user_id)
+}
+
 /// Mark results with their library row and the viewer's request, as the reference's pages did
 /// before rendering them. Anonymous viewers have no requests; that is not an error.
-pub async fn annotate(results: Vec<TmdbResult>) -> Vec<DiscoverItem> {
+pub async fn annotate(results: Vec<TmdbResult>, auth: Auth) -> Vec<DiscoverItem> {
     let ids: Vec<String> = results.iter().map(|r| r.tmdb_id.to_string()).collect();
     let library: HashMap<String, String> = if ids.is_empty() {
         HashMap::new()
@@ -43,7 +62,7 @@ pub async fn annotate(results: Vec<TmdbResult>) -> Vec<DiscoverItem> {
             .await
             .unwrap_or_default()
     };
-    let requests: Vec<Request> = api::get("/api/requests").await.unwrap_or_default();
+    let requests = own_requests(auth).await;
     let mut by_key: HashMap<String, (String, Option<String>)> = HashMap::new();
     for r in requests.into_iter().filter(|r| r.status != "expired") {
         by_key.insert(
@@ -169,4 +188,20 @@ pub fn DiscoverResults(
         </div>
     }
         .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_admin_is_not_shown_other_peoples_requests_as_their_own() {
+        let request = |id, user: &str| Request {
+            id,
+            user_id: user.to_owned(),
+            ..Request::default()
+        };
+        let mine = own(vec![request(1, "ann"), request(2, "bob")], "bob");
+        assert_eq!(mine.iter().map(|r| r.id).collect::<Vec<_>>(), [2]);
+    }
 }

@@ -9,6 +9,7 @@ use leptos_meta::Title;
 use serde_json::{json, Value};
 
 use crate::api;
+use crate::dialog::{close_outside, focus_trap};
 use crate::grab::{n, s};
 use crate::models::{torrent_state_label, Torrent};
 use crate::pages::AdminOnly;
@@ -467,8 +468,9 @@ fn DownloadsPage() -> impl IntoView {
                                 <span class="text-green-600 dark:text-green-400">{format!("↑ {}", speed(n(&t, "up_info_speed")))}</span>
                                 <span class="text-gray-600 dark:text-gray-400">{move || format!("{} active", torrents.with(|l| l.iter().filter(|(x, _)| is_active(&x.state)).count()))}</span>
                                 {t["free_space_on_disk"].as_f64().map(|f| view! { <span class="text-gray-500 dark:text-gray-400">{format!("💾 Free: {}", bytes(f))}</span> })}
-                                <SpeedLimit />
                             })}
+                            // Outside the block above, which is drawn anew on every poll and would close the menu.
+                            <Show when=move || transfer.with(Option::is_some)><SpeedLimit /></Show>
                             <button
                                 on:click=move |_| show_settings.update(|v| *v = !*v)
                                 title="UMT Settings"
@@ -646,9 +648,9 @@ fn DownloadsPage() -> impl IntoView {
             <Show when=move || show_settings.get()>
                 <div class="fixed inset-0 z-50 flex">
                     <div class="flex-1 bg-black/60" on:click=move |_| show_settings.set(false)></div>
-                    <div role="dialog" aria-modal="true" class="w-full max-w-2xl bg-background border-l border-border overflow-y-auto flex flex-col">
+                    <div use:focus_trap=Callback::new(move |_| show_settings.set(false)) role="dialog" aria-modal="true" aria-labelledby="umt-settings-title" class="w-full max-w-2xl bg-background border-l border-border overflow-y-auto flex flex-col">
                         <div class="flex items-center justify-between px-4 py-3 border-b border-border sticky top-0 bg-background">
-                            <h2 class="text-sm font-semibold text-foreground">"UMT Settings"</h2>
+                            <h2 id="umt-settings-title" class="text-sm font-semibold text-foreground">"UMT Settings"</h2>
                             <button on:click=move |_| show_settings.set(false) class="text-muted-foreground hover:text-foreground" aria-label="Close"><span aria-hidden="true">"✕"</span></button>
                         </div>
                         <div class="flex-1 p-4"><crate::pages::torrent_settings::TorrentSettings /></div>
@@ -695,9 +697,9 @@ fn DownloadsPage() -> impl IntoView {
                 let allow_files = prefs.get_untracked().confirm_delete_files;
                 let h2 = hashes.clone();
                 view! {
-                    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" on:keydown=move |ev| if ev.key() == "Escape" { pending_delete.set(None) }>
-                        <div role="dialog" aria-modal="true" class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl">
-                            <h2 class="mb-2 text-base font-semibold text-foreground">"Delete torrent?"</h2>
+                    <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+                        <div use:focus_trap=Callback::new(move |_| pending_delete.set(None)) role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title" class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl">
+                            <h2 id="delete-confirm-title" class="mb-2 text-base font-semibold text-foreground">"Delete torrent?"</h2>
                             <p class="mb-5 truncate text-sm text-muted-foreground" title=name.clone()>{name.clone()}</p>
                             <div class="flex flex-col gap-2">
                                 <button on:click=move |_| { delete(hashes.clone(), false, "Failed to delete torrent."); pending_delete.set(None); } class="w-full rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring">"Delete torrent only"</button>
@@ -905,7 +907,7 @@ fn SpeedLimit() -> impl IntoView {
         });
     };
     view! {
-        <div class="relative">
+        <div class="relative" use:close_outside=Callback::new(move |_| open.set(false))>
             <button on:click=move |_| open.update(|o| *o = !*o) title="Set download speed limit" class="flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700">
                 <svg class="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1ZM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm9 3H7V7h2v4Zm0-5H7V4h2v2Z" /></svg>
                 {move || format!("DL: {}", if limit.get() == 0.0 { "∞".to_owned() } else { format!("{}/s", bytes(limit.get())) })}
@@ -1528,9 +1530,9 @@ fn CreateTorrent(on_close: Callback<()>) -> impl IntoView {
     let check_label = "flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer select-none";
     view! {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div role="dialog" aria-modal="true" class="flex max-h-[90vh] w-full max-w-lg flex-col rounded-xl border border-border bg-card shadow-xl">
+            <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="create-torrent-title" class="flex max-h-[90vh] w-full max-w-lg flex-col rounded-xl border border-border bg-card shadow-xl">
                 <div class="flex items-center justify-between border-b border-border px-5 py-3">
-                    <h2 class="text-base font-semibold text-foreground">"Create Torrent"</h2>
+                    <h2 id="create-torrent-title" class="text-base font-semibold text-foreground">"Create Torrent"</h2>
                     <button on:click=move |_| on_close.run(()) class="rounded p-1 text-muted-foreground hover:text-foreground" aria-label="Close"><span aria-hidden="true">"✕"</span></button>
                 </div>
                 <div class="overflow-y-auto px-5 py-4">

@@ -5,10 +5,12 @@
 //! Releases are kept as the JSON um-api sent, because `/api/grab/confirm` wants the release back
 //! exactly as it was given; the accessors below read the fields the dialogs show.
 
+use leptos::portal::Portal;
 use leptos::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api;
+use crate::dialog::focus_trap;
 use crate::ui::enc;
 
 pub fn s(v: &Value, key: &str) -> String {
@@ -235,6 +237,12 @@ pub async fn torrent_search(query: String, media_type: String) -> Result<Vec<Val
 /// What the picker does with the chosen release, given its retention, language and audio.
 pub type OnSubmit = Callback<(Value, String, String, String), ()>;
 
+/// A pick is on its way from the moment it is sent until it fails (a pick that worked closes the
+/// dialog), so the button cannot send it twice.
+fn in_flight(sent: RwSignal<bool>, error: RwSignal<Option<String>>) -> Signal<bool> {
+    Signal::derive(move || sent.get() && error.with(Option::is_none))
+}
+
 /// The reference's `TorrentPickModal`. With `on_submit` the pick is handed back (an override);
 /// without it the pick becomes an interactive request.
 #[component]
@@ -278,8 +286,9 @@ pub fn TorrentPick(
     });
     let language = RwSignal::new(default_language);
     let audio_mode = RwSignal::new(default_audio);
-    let submitting = RwSignal::new(false);
+    let sent = RwSignal::new(false);
     let local_error = submit_error.unwrap_or_else(|| RwSignal::new(None));
+    let submitting = in_flight(sent, local_error);
     let seasons = RwSignal::new(Vec::<Value>::new());
     let scope_season = RwSignal::new(None::<i64>);
     let scope_episode = RwSignal::new(None::<i64>);
@@ -419,11 +428,10 @@ pub fn TorrentPick(
             language.get_untracked(),
             audio_mode.get_untracked(),
         );
-        submitting.set(true);
+        sent.set(true);
         local_error.set(None);
         if let Some(handler) = on_submit {
             handler.run((release, dur, lang_v, audio_v));
-            submitting.set(false);
             return;
         }
         let t = target.get_value();
@@ -458,7 +466,6 @@ pub fn TorrentPick(
                     } else {
                         err.message
                     }));
-                    submitting.set(false);
                 }
             }
         });
@@ -474,10 +481,13 @@ pub fn TorrentPick(
     let t = target.get_value();
 
     view! {
+        <Portal>
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" on:click=move |_| on_close.run(())>
             <div
+                use:focus_trap=on_close
                 role="dialog"
                 aria-modal="true"
+                aria-labelledby="torrent-pick-title"
                 on:click=|ev| ev.stop_propagation()
                 class="flex flex-col w-full max-w-4xl max-h-[90vh] rounded-xl border border-border bg-card shadow-2xl overflow-hidden"
             >
@@ -487,7 +497,7 @@ pub fn TorrentPick(
                             <img src=format!("https://image.tmdb.org/t/p/w92{p}") alt=t.title.clone() width="40" height="56" class="h-14 w-10 rounded object-cover shrink-0" />
                         })}
                         <div class="min-w-0">
-                            <h2 class="font-semibold text-white truncate">{t.title.clone()}</h2>
+                            <h2 id="torrent-pick-title" class="font-semibold text-white truncate">{t.title.clone()}</h2>
                             <p class="text-xs text-zinc-500">
                                 {format!("{} · {} · Choose a release", t.year.map(|y| y.to_string()).unwrap_or_default(), if is_tv { "TV Show" } else { "Movie" })}
                             </p>
@@ -733,6 +743,7 @@ pub fn TorrentPick(
                 </div>
             </div>
         </div>
+        </Portal>
     }
 }
 
@@ -922,7 +933,13 @@ pub fn GrabConfirm(
                 .is_some_and(|d| d["needsSearch"].as_bool() == Some(true))
         })
     };
-    let t = target.get_value();
+    let heading = StoredValue::new(target.with_value(|t| {
+        format!(
+            "{}{} — ",
+            t.title,
+            t.year.map(|y| format!(" ({y})")).unwrap_or_default()
+        )
+    }));
     let btn_main = "flex-1 rounded-md bg-sky-700 px-3 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-50";
     let btn_alt = "flex-1 rounded-md bg-zinc-700 px-3 py-2 text-sm text-white hover:bg-zinc-600 disabled:opacity-50";
     let btn_cancel =
@@ -945,13 +962,14 @@ pub fn GrabConfirm(
                 }
             }
         >
+            <Portal>
             <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>
-                <div role="dialog" aria-modal="true" on:click=|ev| ev.stop_propagation() class="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
+                <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="grab-confirm-title" on:click=|ev| ev.stop_propagation() class="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
                     <div class="mb-4 flex items-start justify-between">
                         <div>
-                            <h2 class="text-base font-semibold text-zinc-100">"Confirm grab"</h2>
+                            <h2 id="grab-confirm-title" class="text-base font-semibold text-zinc-100">"Confirm grab"</h2>
                             <p class="mt-0.5 text-xs text-zinc-400 line-clamp-1">
-                                {format!("{}{} — ", t.title, t.year.map(|y| format!(" ({y})")).unwrap_or_default())}{header}
+                                {heading.get_value()}{header}
                             </p>
                         </div>
                         <button on:click=move |_| on_close.run(()) class="text-zinc-500 hover:text-zinc-300" aria-label="Close">"✕"</button>
@@ -1095,6 +1113,29 @@ pub fn GrabConfirm(
                     })}
                 </div>
             </div>
+            </Portal>
         </Show>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_stays_in_flight_until_it_fails() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let (sent, error) = (RwSignal::new(false), RwSignal::new(None));
+            let busy = in_flight(sent, error);
+            assert!(!busy.get_untracked());
+            sent.set(true);
+            assert!(busy.get_untracked());
+            error.set(Some("HTTP 502".to_owned()));
+            assert!(!busy.get_untracked());
+            // Sending again clears the message first.
+            error.set(None);
+            assert!(busy.get_untracked());
+        });
     }
 }

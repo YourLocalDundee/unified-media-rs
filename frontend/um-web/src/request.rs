@@ -3,10 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use leptos::portal::Portal;
 use leptos::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api;
+use crate::dialog::focus_trap;
 use crate::grab::{n, s, GrabConfirm, GrabTarget, TorrentPick, LANGUAGE_OPTIONS};
 
 const AUDIO_LONG: [(&str, &str); 3] = [
@@ -354,6 +356,7 @@ pub fn SeriesScope(
     on_confirm: Callback<Scope>,
     on_close: Callback<()>,
 ) -> impl IntoView {
+    let title = StoredValue::new(title);
     let kind = RwSignal::new("full");
     let monitor = RwSignal::new(false);
     let seasons = RwSignal::new(Vec::<Value>::new());
@@ -487,12 +490,13 @@ pub fn SeriesScope(
         }
     };
     view! {
+        <Portal>
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>
-            <div role="dialog" aria-modal="true" on:click=|ev| ev.stop_propagation() class="relative w-full max-w-lg bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl flex flex-col max-h-[90vh]">
+            <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="series-scope-title" on:click=|ev| ev.stop_propagation() class="relative w-full max-w-lg bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl flex flex-col max-h-[90vh]">
                 <div class="flex items-start justify-between px-5 pt-5 pb-3 flex-shrink-0">
                     <div>
-                        <h2 class="text-base font-semibold text-zinc-100 leading-tight">"Request Series"</h2>
-                        <p class="text-xs text-zinc-400 mt-0.5 line-clamp-1">{title}</p>
+                        <h2 id="series-scope-title" class="text-base font-semibold text-zinc-100 leading-tight">"Request Series"</h2>
+                        <p class="text-xs text-zinc-400 mt-0.5 line-clamp-1">{title.get_value()}</p>
                     </div>
                     <button on:click=move |_| on_close.run(()) class="text-zinc-500 hover:text-zinc-300 transition-colors ml-4 flex-shrink-0" aria-label="Close">
                         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
@@ -629,5 +633,6 @@ pub fn SeriesScope(
                 </div>
             </div>
         </div>
+        </Portal>
     }
 }
