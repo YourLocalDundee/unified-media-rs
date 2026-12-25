@@ -784,8 +784,8 @@ fn PlayerPage(series_redirect: bool) -> impl IntoView {
     let title = move || {
         data.with(|d| {
             d.as_ref()
-                .map(|d| format!("{} — minime", d.display_title()))
-                .unwrap_or_else(|| "Watch — minime".into())
+                .map(|d| format!("{} — Unified Media", d.display_title()))
+                .unwrap_or_else(|| "Watch — Unified Media".into())
         })
     };
     view! {

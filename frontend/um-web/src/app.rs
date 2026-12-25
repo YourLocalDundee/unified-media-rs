@@ -27,6 +27,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta name="apple-mobile-web-app-title" content="Unified" />
                 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
                 <meta name="description" content="Unified media dashboard" />
+                <link rel="manifest" href="/manifest.webmanifest" />
                 <link rel="icon" href="/favicon.ico" />
                 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
                 <script inner_html=THEME_RESTORE></script>
@@ -52,7 +53,7 @@ pub fn App() -> impl IntoView {
     Effect::new(|_| register_service_worker());
     view! {
         <Stylesheet id="leptos" href="/pkg/um-web.css" />
-        <Title text="minime" />
+        <Title text="Unified Media" />
         <Router>
             <Shell>
                 <Routes fallback=|| view! { <pages::NotFound /> }>
@@ -118,5 +119,58 @@ fn register_service_worker() {
         if window.is_secure_context() && !container.is_undefined() && !container.is_null() {
             let _ = navigator.service_worker().register("/sw.js");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    const WORKER: &str = include_str!("../public/sw.js");
+
+    /// The worker's install fails, taking push and the offline page with it, if one file it
+    /// stores up front is missing.
+    #[test]
+    fn every_file_the_service_worker_stores_exists() {
+        let list = WORKER
+            .split_once("const PRECACHE_URLS = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .expect("the list")
+            .0;
+        let mut urls: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+        assert!(list.contains("OFFLINE_URL"));
+        urls.push("/offline.html");
+        assert!(urls.len() > 4, "{urls:?}");
+        for url in urls {
+            let file = format!("{}/public{url}", env!("CARGO_MANIFEST_DIR"));
+            assert!(std::path::Path::new(&file).is_file(), "{url} is not served");
+        }
+        assert!(
+            !WORKER.contains("/unified/"),
+            "the app is served at the root"
+        );
+    }
+
+    #[test]
+    fn the_manifest_opens_the_app_at_the_root() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../public/manifest.webmanifest")).unwrap();
+        assert_eq!(manifest["start_url"], "/");
+        assert_eq!(manifest["scope"], "/");
+        for icon in manifest["icons"].as_array().unwrap() {
+            let file = format!(
+                "{}/public{}",
+                env!("CARGO_MANIFEST_DIR"),
+                icon["src"].as_str().unwrap()
+            );
+            assert!(std::path::Path::new(&file).is_file(), "{file}");
+        }
+    }
+
+    /// The offline page is shown at the address that was asked for, so trying again must reload
+    /// it, not go to the dashboard.
+    #[test]
+    fn trying_again_offline_keeps_the_address() {
+        let page = include_str!("../public/offline.html");
+        assert!(page.contains("location.reload()"));
+        assert!(!page.contains("href="));
     }
 }
