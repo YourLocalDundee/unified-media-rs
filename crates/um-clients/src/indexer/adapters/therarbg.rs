@@ -6,9 +6,9 @@
 
 use serde::Deserialize;
 
-use super::js::{encode_uri_component, to_utc_string};
+use super::js::{encode_uri_component, rows_from, to_utc_string};
 use super::knaben::contains_word;
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::normalize_info_hash;
 
 const BASE_URL: &str = "https://therarbg.to";
@@ -25,10 +25,10 @@ fn is_adult_category(category: &str) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Payload {
-    Rows(Vec<Row>),
+    Rows(Vec<serde_json::Value>),
     Wrapped {
         #[serde(default)]
-        results: Option<Vec<Row>>,
+        results: Option<Vec<serde_json::Value>>,
     },
 }
 
@@ -71,6 +71,10 @@ impl NativeAdapter for TheRarbg {
         "TheRARBG"
     }
 
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
+    }
+
     fn url(&self, params: &SearchParams) -> Option<String> {
         let q = params.q.as_ref()?;
         Some(format!(
@@ -86,7 +90,8 @@ impl NativeAdapter for TheRarbg {
             Err(_) => return Vec::new(),
         };
 
-        rows.into_iter()
+        rows_from::<Row>(rows)
+            .into_iter()
             .filter_map(|row| {
                 let title = row.n.unwrap_or_default().trim().to_string();
                 let info_hash = normalize_info_hash(row.h.as_deref().unwrap_or_default());

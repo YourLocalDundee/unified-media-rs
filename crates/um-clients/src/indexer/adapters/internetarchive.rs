@@ -8,7 +8,7 @@
 use serde::Deserialize;
 
 use super::js::encode_uri_component;
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 
 const SEARCH_URL: &str = "https://archive.org/advancedsearch.php";
 
@@ -29,7 +29,7 @@ struct Response {
 
 #[derive(Debug, Deserialize)]
 struct Docs {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     docs: Option<Vec<Doc>>,
 }
 
@@ -58,6 +58,10 @@ impl NativeAdapter for InternetArchive {
 
     fn indexer_name(&self) -> &'static str {
         "Internet Archive"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

@@ -143,6 +143,31 @@ pub fn date_string_to_utc_string(input: &str) -> String {
     }
 }
 
+/// Read each row on its own, so one the shape does not fit costs that row and not the response.
+///
+/// A `null` counts as a missing field: the old app reads these with `?? 0`, `|| 0` or `?.`, all of
+/// which treat the two alike.
+pub fn rows_from<T: serde::de::DeserializeOwned>(rows: Vec<serde_json::Value>) -> Vec<T> {
+    rows.into_iter()
+        .filter_map(|mut row| {
+            if let serde_json::Value::Object(fields) = &mut row {
+                fields.retain(|_, value| !value.is_null());
+            }
+            serde_json::from_value(row).ok()
+        })
+        .collect()
+}
+
+/// [`rows_from`] for a list inside a response: `#[serde(default, deserialize_with = "rows")]`.
+pub fn rows<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let rows: Option<Vec<serde_json::Value>> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(rows.map(rows_from))
+}
+
 /// Deserialize a JSON object into its entries **in document order**.
 ///
 /// `serde_json`'s map is sorted by key unless its `preserve_order` feature is on, while JavaScript

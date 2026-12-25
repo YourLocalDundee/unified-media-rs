@@ -34,6 +34,9 @@ pub enum IndexerError {
     #[error("XML parse error: {0}")]
     Xml(String),
 
+    #[error("JSON parse error: {0}")]
+    Json(String),
+
     /// Payload above the 5 MB cap — see `MAX_XML_BYTES` in the Torznab client.
     #[error("response too large: {0} bytes")]
     ResponseTooLarge(usize),
@@ -57,6 +60,7 @@ impl IndexerError {
             IndexerError::InvalidUrl { .. } => "invalid_url",
             IndexerError::MissingUrl(_) => "missing_url",
             IndexerError::Xml(_) => "xml",
+            IndexerError::Json(_) => "json",
             IndexerError::ResponseTooLarge(_) => "too_large",
             IndexerError::FlareSolverr(_) => "flaresolverr",
             IndexerError::UnsupportedSearchType(_) => "unsupported",

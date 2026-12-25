@@ -9,7 +9,7 @@
 use serde::Deserialize;
 
 use super::js::{date_string_to_utc_string, encode_uri_component};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::normalize_info_hash;
 
 const SEARCH_URL: &str = "https://solidtorrents.to/api/v1/search";
@@ -21,7 +21,7 @@ const ADULT_CATEGORY: i64 = 5;
 
 #[derive(Debug, Deserialize)]
 struct Response {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     results: Option<Vec<Row>>,
 }
 
@@ -52,6 +52,10 @@ impl NativeAdapter for SolidTorrents {
 
     fn indexer_name(&self) -> &'static str {
         "SolidTorrents"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

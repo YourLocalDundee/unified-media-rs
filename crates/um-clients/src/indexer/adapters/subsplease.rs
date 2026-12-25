@@ -7,7 +7,7 @@
 use serde::Deserialize;
 
 use super::js::{encode_uri_component, json_object_in_order};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::{js_parse_int_or_zero, normalize_info_hash};
 
 const SEARCH_URL: &str = "https://subsplease.org/api/";
@@ -77,6 +77,10 @@ impl NativeAdapter for SubsPlease {
 
     fn indexer_name(&self) -> &'static str {
         "SubsPlease"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

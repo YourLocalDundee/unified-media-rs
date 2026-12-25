@@ -3,7 +3,7 @@
 
 use super::js::encode_uri_component;
 use super::rss::{field, items};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::js_parse_int_or_zero;
 
 const NYAA_RSS: &str = "https://nyaa.si/?page=rss";
@@ -41,6 +41,10 @@ impl NativeAdapter for Nyaa {
 
     fn indexer_name(&self) -> &'static str {
         "Nyaa"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Rss
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

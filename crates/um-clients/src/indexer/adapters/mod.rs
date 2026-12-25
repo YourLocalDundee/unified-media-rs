@@ -65,6 +65,37 @@ pub enum Transport {
     FlareSolverr,
 }
 
+/// What an adapter's source answers with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyFormat {
+    Html,
+    Json,
+    Rss,
+}
+
+impl BodyFormat {
+    /// Refuse a body that is not this format at all, such as an error or parking page sent with a
+    /// 200. The old app's JSON and XML parsers throw on one, which counts against the indexer;
+    /// read as "no results" it would count as healthy.
+    fn check(self, body: &str) -> Result<()> {
+        match self {
+            Self::Html => Ok(()),
+            Self::Json => serde_json::from_str::<serde::de::IgnoredAny>(body)
+                .map(|_| ())
+                .map_err(|err| IndexerError::Json(err.to_string())),
+            Self::Rss => {
+                let start: String = body.trim_start().chars().take(14).collect();
+                let start = start.to_lowercase();
+                if start.starts_with("<!doctype html") || start.starts_with("<html") {
+                    Err(IndexerError::Xml("the answer is a web page".to_string()))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
 /// Whether a response is a Cloudflare interstitial rather than the page that was asked for.
 ///
 /// Both halves have to hold. The status codes alone are ordinary rejections that a solver cannot
@@ -80,7 +111,8 @@ pub fn is_cloudflare_challenge(status: u16, body: &str) -> bool {
         "__cf_chl",
         "cf_chl_opt",
     ];
-    let head = &body[..body.len().min(4096)].to_lowercase();
+    // By characters, not bytes: a byte cut can land inside one, and these pages are often Chinese.
+    let head = body.chars().take(4096).collect::<String>().to_lowercase();
     MARKERS.iter().any(|marker| head.contains(marker))
 }
 
@@ -105,13 +137,18 @@ pub trait NativeAdapter: Send + Sync {
         Transport::Direct
     }
 
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Html
+    }
+
     /// A JSON body to POST instead of issuing a GET. Only Bangumi Moe's API works this way.
     fn json_body(&self, _params: &SearchParams) -> Option<String> {
         None
     }
 
-    /// Turn one response body into results. A body that parses to nothing is an empty list, never
-    /// an error: an empty result set from a healthy response must not feed the circuit breaker.
+    /// Turn one response body, already known to be in [`NativeAdapter::format`], into results.
+    /// Nothing found is an empty list, never an error: an empty result set from a healthy response
+    /// must not feed the circuit breaker.
     fn parse(&self, body: &str) -> Vec<SearchResult>;
 }
 
@@ -220,6 +257,7 @@ impl IndexerClient for NativeClient {
             Transport::FlareSolverr => self.solve(&url).await?,
         };
 
+        self.adapter.format().check(&body)?;
         let mut results = self.adapter.parse(&body);
         for result in &mut results {
             result.indexer_id = self.id;
@@ -372,5 +410,43 @@ mod tests {
         assert!(!is_cloudflare_challenge(500, interstitial));
         // A page that merely mentions Cloudflare, served normally.
         assert!(!is_cloudflare_challenge(200, interstitial));
+    }
+
+    /// A parking or error page sent with a 200. Read as "no results" it would count as healthy.
+    #[test]
+    fn a_body_in_the_wrong_format_is_refused() {
+        for adapter in all_adapters() {
+            let page = adapter
+                .format()
+                .check("<!DOCTYPE html><html><body>Down</body></html>");
+            match adapter.format() {
+                BodyFormat::Html => assert!(page.is_ok()),
+                _ => assert!(page.is_err(), "{}", adapter.search_type()),
+            }
+        }
+        assert!(BodyFormat::Json.check("[]").is_ok());
+        assert!(BodyFormat::Rss
+            .check("<?xml version=\"1.0\"?><rss></rss>")
+            .is_ok());
+    }
+
+    #[test]
+    fn one_odd_row_does_not_lose_the_others() {
+        let body = r#"{"torrents":[
+            {"infohash":"AA","name":"One","size_bytes":1,"created_unix":1,"seeders":null,"leechers":2},
+            {"infohash":"BB","name":["not","text"]},
+            {"infohash":"CC","name":"Three","size_bytes":3,"created_unix":1,"seeders":4,"leechers":0}]}"#;
+        let results = adapter_for("torrentscsv").expect("adapter").parse(body);
+        let found: Vec<(&str, u32)> = results
+            .iter()
+            .map(|r| (r.title.as_str(), r.seeders))
+            .collect();
+        assert_eq!(found, [("One", 0), ("Three", 4)]);
+    }
+
+    #[test]
+    fn a_challenge_check_survives_a_page_that_is_not_ascii() {
+        let page = format!("a{}", "\u{756a}".repeat(4096));
+        assert!(!is_cloudflare_challenge(403, &page));
     }
 }
