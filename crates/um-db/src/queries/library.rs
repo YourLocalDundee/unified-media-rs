@@ -115,6 +115,98 @@ pub async fn season_episodes(
     Ok(rows)
 }
 
+/// One season of a series, counted from its episodes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SeriesSeason {
+    pub season_number: Option<i64>,
+    pub episode_count: i64,
+    pub poster_path: Option<String>,
+}
+
+/// A series' seasons, derived from its episodes: the scanner makes no `season` rows, so asking for
+/// those would find nothing.
+pub async fn series_seasons(pool: &SqlitePool, series_id: &str) -> Result<Vec<SeriesSeason>> {
+    let rows = sqlx::query_as!(
+        SeriesSeason,
+        r#"
+        SELECT
+            e.season_number                                    AS "season_number: i64",
+            COUNT(*)                                           AS "episode_count!: i64",
+            COALESCE(MAX(e.poster_path), MAX(s.poster_path))   AS "poster_path: String"
+        FROM media_items e
+        LEFT JOIN media_items s ON s.id = e.series_id
+        WHERE e.series_id = ? AND e.type = 'episode'
+        GROUP BY e.season_number
+        ORDER BY e.season_number ASC
+        "#,
+        series_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// An episode in a series listing. [`SeasonEpisode`] with its `type`, which clients filter
+/// playable rows on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SeriesEpisode {
+    pub id: String,
+    pub r#type: String,
+    pub title: String,
+    pub episode_title: Option<String>,
+    pub episode_number: Option<i64>,
+    pub season_number: Option<i64>,
+    pub overview: Option<String>,
+    pub runtime_ticks: Option<i64>,
+    pub poster_path: Option<String>,
+    pub series_id: Option<String>,
+    pub series_poster_path: Option<String>,
+    pub position_ticks: i64,
+    pub played: i64,
+}
+
+/// A series' episodes in order, one season of them or all, with `user_id`'s watch state joined on.
+/// With no user nothing has been watched: a `NULL` never equals a `user_id`.
+pub async fn series_episodes(
+    pool: &SqlitePool,
+    user_id: Option<&str>,
+    series_id: &str,
+    season: Option<i64>,
+) -> Result<Vec<SeriesEpisode>> {
+    let rows = sqlx::query_as!(
+        SeriesEpisode,
+        r#"
+        SELECT
+            e.id                            AS "id!: String",
+            e.type                          AS "type!: String",
+            e.title                         AS "title!: String",
+            e.episode_title,
+            e.episode_number,
+            e.season_number,
+            e.overview,
+            e.runtime_ticks,
+            e.poster_path,
+            e.series_id,
+            s.poster_path                   AS "series_poster_path?: String",
+            COALESCE(w.position_ticks, 0)   AS "position_ticks!: i64",
+            COALESCE(w.played, 0)           AS "played!: i64"
+        FROM media_items e
+        LEFT JOIN media_items s ON s.id = e.series_id
+        LEFT JOIN media_watch_state w ON w.media_id = e.id AND w.user_id = ?
+        WHERE e.series_id = ? AND e.type = 'episode'
+          AND (? IS NULL OR e.season_number = ?)
+        ORDER BY e.season_number ASC, e.episode_number ASC
+        "#,
+        user_id,
+        series_id,
+        season,
+        season
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 /// The episode autoplay moves on to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextEpisode {

@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            e.season_number                                    AS \"season_number: i64\",\n            COUNT(*)                                           AS \"episode_count!: i64\",\n            COALESCE(MAX(e.poster_path), MAX(s.poster_path))   AS \"poster_path: String\"\n        FROM media_items e\n        LEFT JOIN media_items s ON s.id = e.series_id\n        WHERE e.series_id = ? AND e.type = 'episode'\n        GROUP BY e.season_number\n        ORDER BY e.season_number ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_number: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "episode_count!: i64",
+        "ordinal": 1,
+        "type_info": "Null"
+      },
+      {
+        "name": "poster_path: String",
+        "ordinal": 2,
+        "type_info": "Null"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "8d6f123847daa8e3cb2c29759985463c1d569dba0160ed67506f1ecf609241b6"
+}
