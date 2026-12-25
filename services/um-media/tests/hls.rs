@@ -161,6 +161,8 @@ esac"#,
             manifest_wait: Duration::from_secs(5),
             segment_wait: Duration::from_millis(300),
             poll_interval: Duration::from_millis(25),
+            // The stand-in writes one segment and no more.
+            head_start_segments: 0,
             ..TranscodeConfig::default()
         };
 
