@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT username FROM users WHERE email = ? AND is_active = 1",
+  "query": "SELECT username FROM users WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -16,5 +16,5 @@
       false
     ]
   },
-  "hash": "4abf915178ec8537ebf7b3fe726b559857dda6c8237b8a2c676804ad07f5e9a2"
+  "hash": "06c945e50567c6801f1346d436cdc86a82a4e13dd45d8286295ba37cdbdc045e"
 }

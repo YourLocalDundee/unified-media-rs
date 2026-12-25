@@ -184,6 +184,95 @@ pub async fn bump_pending_attempts(pool: &SqlitePool, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Give a pending registration a new code, with a fresh attempt count and expiry.
+pub async fn replace_pending_code(
+    pool: &SqlitePool,
+    id: &str,
+    code: &str,
+    expires_at: i64,
+) -> Result<()> {
+    sqlx::query!(
+        "UPDATE pending_registrations SET code = ?, attempts = 0, expires_at = ? WHERE id = ?",
+        code,
+        expires_at,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Record a password-reset link by the hash of its token, replacing any the account already had
+/// and clearing out everyone's expired ones.
+pub async fn insert_password_reset(
+    pool: &SqlitePool,
+    id: &str,
+    user_id: &str,
+    token_hash: &str,
+    expires_at: i64,
+    now: i64,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!(
+        "DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?",
+        user_id,
+        now
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO password_resets (id, user_id, token_hash, expires_at, used, created_at)
+         VALUES (?, ?, ?, ?, 0, ?)",
+        id,
+        user_id,
+        token_hash,
+        expires_at,
+        now
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Spend a reset link: set the new password, clear the forced-change flag and sign the account
+/// out everywhere. `false`, with nothing changed, when the link was already used.
+///
+/// One transaction, so a link cannot be spent without the password changing or the other way
+/// round, and two requests holding the same link cannot both win.
+pub async fn complete_password_reset(
+    pool: &SqlitePool,
+    token_hash: &str,
+    user_id: &str,
+    password_hash: &str,
+    now: i64,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let claimed = sqlx::query!(
+        "UPDATE password_resets SET used = 1 WHERE token_hash = ? AND used = 0",
+        token_hash
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if claimed == 0 {
+        return Ok(false);
+    }
+    sqlx::query!(
+        "UPDATE users SET password_hash = ?, updated_at = ?, force_pw_change = 0 WHERE id = ?",
+        password_hash,
+        now,
+        user_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query!("DELETE FROM sessions WHERE user_id = ?", user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// Drop a pending registration. Not finding one is success — every caller is either finishing it
 /// or abandoning it, and both want the row gone.
 pub async fn delete_pending_registration(pool: &SqlitePool, id: &str) -> Result<()> {

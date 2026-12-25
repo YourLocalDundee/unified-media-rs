@@ -167,6 +167,12 @@ async fn main() -> anyhow::Result<()> {
             .with_indexer(indexer)
             .with_subtitles(Some(subtitles), Some(opensubtitles))
             .with_vapid(um_clients::webpush::Vapid::from_env())
+            .with_mail(
+                um_api::mail::Mailer::from_env(),
+                std::env::var("NEXT_PUBLIC_APP_URL")
+                    .ok()
+                    .filter(|url| !url.trim().is_empty()),
+            )
             .with_media_url(
                 std::env::var("UM_MEDIA_URL")
                     .ok()

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE users SET password_hash = ?, updated_at = ?, force_pw_change = 0 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c415f37598f958333d3084f4a9b1df04f7e4ab360c2cac92eb5203799bff4011"
+}

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use axum::routing::get;
 use axum::Router;
 
+pub mod mail;
 pub mod routes;
 pub mod state;
 

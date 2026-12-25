@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE pending_registrations SET code = ?, attempts = 0, expires_at = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "289f866126bcc91608f4f75defac7ae8b6b06c340e9b7dd98e810d206735e5bc"
+}

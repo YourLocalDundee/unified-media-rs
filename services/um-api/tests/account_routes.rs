@@ -1503,7 +1503,7 @@ async fn a_breached_forgot_password_limit_is_still_a_two_hundred() {
 }
 
 #[tokio::test]
-async fn every_reset_token_is_refused_because_none_can_have_been_issued() {
+async fn a_reset_token_that_was_never_issued_is_refused() {
     let db = TestDb::new().await.unwrap();
 
     let cases = [
@@ -1831,7 +1831,7 @@ async fn an_unknown_pending_id_says_nothing_about_whether_one_ever_existed() {
 }
 
 #[tokio::test]
-async fn resending_a_verification_leaves_the_existing_code_in_place() {
+async fn resending_a_verification_replaces_the_code() {
     let db = TestDb::new().await.unwrap();
     insert_pending(
         db.pool(),
@@ -1858,14 +1858,18 @@ async fn resending_a_verification_leaves_the_existing_code_in_place() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({ "ok": true }));
 
-    // Nothing rotated: with no mail transport, replacing the code would replace one the user may
-    // still have with one nobody can learn. Recorded as unimplemented rather than faked.
+    // With no mail server the new code is only in the log, but it replaces the old one all the
+    // same. `mail_routes.rs` covers the code that arrives by mail.
     let row = sqlx::query("SELECT code, attempts FROM pending_registrations WHERE id = 'p1'")
         .fetch_one(db.pool())
         .await
         .expect("the pending row");
-    assert_eq!(row.get::<String, _>("code"), "123456");
-    assert_eq!(row.get::<i64, _>("attempts"), 2);
+    let code = row.get::<String, _>("code");
+    assert!(
+        code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()),
+        "{code}"
+    );
+    assert_eq!(row.get::<i64, _>("attempts"), 0);
 
     // An expired row and an unknown one are the same refusal, which is what stops the route
     // saying whether a registration was ever started.

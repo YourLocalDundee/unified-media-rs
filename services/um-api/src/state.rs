@@ -46,6 +46,11 @@ pub struct AppState {
     pub media_url: Option<String>,
     /// The VAPID identity for Web Push. `None` means push is off.
     pub vapid: Option<Arc<um_clients::webpush::Vapid>>,
+    /// Password-reset links and registration codes. Writes them to the log when no mail server is
+    /// configured, see [`crate::mail`].
+    pub mailer: crate::mail::Mailer,
+    /// Where the app is reached, for the link in a reset mail (`NEXT_PUBLIC_APP_URL`).
+    pub app_url: String,
     /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
     /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
     pub rate_limiter: RateLimiter,
@@ -72,6 +77,8 @@ impl AppState {
             opensubtitles: None,
             media_url: None,
             vapid: None,
+            mailer: crate::mail::Mailer::default(),
+            app_url: "http://localhost:3001".to_owned(),
             rate_limiter: RateLimiter::new(),
             started_at: std::time::Instant::now(),
         }
@@ -97,6 +104,15 @@ impl AppState {
     /// Attach the VAPID identity, switching Web Push on.
     pub fn with_vapid(mut self, vapid: Option<um_clients::webpush::Vapid>) -> Self {
         self.vapid = vapid.map(Arc::new);
+        self
+    }
+
+    /// Attach the mail server, and the address reset links point at.
+    pub fn with_mail(mut self, mailer: crate::mail::Mailer, app_url: Option<String>) -> Self {
+        self.mailer = mailer;
+        if let Some(url) = app_url {
+            self.app_url = url.trim_end_matches('/').to_owned();
+        }
         self
     }
 

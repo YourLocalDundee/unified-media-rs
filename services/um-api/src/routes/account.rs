@@ -29,12 +29,11 @@
 //! typed extractor collapses the two, and axum's `Json` rejection renders a body no other route
 //! in this service produces.
 //!
-//! ## What is not implemented, and why
+//! ## Mail
 //!
-//! Three operations need a mail transport, which this workspace does not have. `forgot-password`
-//! and `reset-password` are served but issue and accept no tokens; `resend-verification` is
-//! served but does not rotate the code it cannot deliver. Each says so at its own definition, and
-//! all three are in the report that accompanied this work.
+//! `forgot-password` and `resend-verification` send through [`crate::mail::Mailer`]. With no SMTP
+//! server configured the message is written to the log instead, link or code included, and the
+//! route answers the same `200`, as the reference does. Neither route reports a failed send.
 
 use std::sync::Arc;
 
@@ -53,6 +52,7 @@ use um_auth::rate_limit::Decision;
 use um_auth::session::{SessionData, SESSION_TTL};
 use um_auth::{client_ip, device_name, password};
 
+use crate::mail;
 use crate::routes::params::{clamp_or, js_parse_int};
 use crate::routes::{error, server_error};
 use crate::state::AppState;
@@ -76,6 +76,10 @@ const VERIFY_LIMIT: u32 = 10;
 const VERIFY_WINDOW_MS: i64 = 15 * 60 * 1000;
 const RESEND_LIMIT: u32 = 3;
 const RESEND_WINDOW_MS: i64 = 10 * 60 * 1000;
+/// How long a mailed reset link works.
+const RESET_TOKEN_TTL_MS: i64 = 60 * 60 * 1000;
+/// How long a mailed registration code works.
+const VERIFY_CODE_TTL_MS: i64 = 10 * 60 * 1000;
 
 /// Rows per page of watch history. Fixed by the reference, not a parameter.
 const HISTORY_PAGE_SIZE: i64 = 30;
@@ -982,19 +986,16 @@ async fn register() -> Response {
     )
 }
 
-/// `POST /api/auth/forgot-password` — **partially implemented; no token is issued.**
+/// `POST /api/auth/forgot-password` — mail a reset link to the address, if an account has it.
 ///
-/// Everything a caller can observe is ported: the origin check, the 5-per-15-minutes limiter, and
-/// `200 {ok:true}` for every other outcome including a breached limit, a malformed body and an
-/// unknown address. That uniformity is the point of the route — a status that varied with the
-/// address would say which addresses are registered, and a 429 would say which are being
-/// targeted.
+/// `200 {ok:true}` for every outcome but a cross-origin request, including a breached limit, a
+/// malformed body and an unknown address. That uniformity is the point of the route — a status
+/// that varied with the address would say which addresses are registered, and a 429 would say
+/// which are being targeted.
 ///
-/// What is missing is the half a caller cannot observe: minting a 32-byte token, storing its
-/// SHA-256 and mailing the link. There is no mail transport in this workspace, and a token that
-/// cannot be delivered is worse than none — issuing one would delete whatever reset the account
-/// already had pending. The account is looked up anyway so that an operator watching the log can
-/// see who asked and set a password by hand.
+/// The link carries 32 random bytes and is good for one use within an hour. Only its SHA-256 is
+/// stored, so reading the database does not give anyone a working link. Asking again replaces the
+/// account's earlier link.
 async fn forgot_password(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1027,28 +1028,63 @@ async fn forgot_password(
         return ok();
     }
 
-    match um_db::queries::account::active_username_by_email(&state.pool, &address).await {
-        Ok(Some(username)) => tracing::warn!(
-            %username,
-            "a password reset was requested, but no mail transport is configured and no token \
-             was issued"
-        ),
-        Ok(None) => {}
-        Err(err) => tracing::error!(%err, "could not look up a password reset target"),
-    }
+    let account =
+        match um_db::queries::account::active_account_by_email(&state.pool, &address).await {
+            Ok(Some(account)) => account,
+            Ok(None) => return ok(),
+            Err(err) => {
+                tracing::error!(%err, "could not look up a password reset target");
+                return ok();
+            }
+        };
 
+    let token = make_reset_token();
+    let now = now_ms();
+    if let Err(err) = um_db::writes::account::insert_password_reset(
+        &state.pool,
+        &um_auth::session::make_id(),
+        &account.id,
+        &token_hash(&token),
+        now + RESET_TOKEN_TTL_MS,
+        now,
+    )
+    .await
+    {
+        tracing::error!(%err, "could not store a password reset");
+        return ok();
+    }
+    let link = format!("{}/reset-password?token={token}", state.app_url);
+    state
+        .mailer
+        .send(&mail::password_reset(
+            &account.email,
+            &account.username,
+            &link,
+        ))
+        .await;
     ok()
 }
 
-/// `POST /api/auth/reset-password` — **partially implemented; every token is refused.**
+/// 32 random bytes as hex: the secret half of a reset link.
+fn make_reset_token() -> String {
+    let bytes: [u8; 32] = rand::random();
+    hex(&bytes)
+}
+
+/// What is stored in place of a reset token.
+fn token_hash(token: &str) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, token.as_bytes()).as_ref())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `POST /api/auth/reset-password` — set a new password with a mailed link.
 ///
-/// The origin check, the limiter and all three body validations are ported exactly. Token
-/// verification is not: it needs SHA-256 to compare against the stored hash, and this crate has
-/// no digest dependency to reach for.
-///
-/// Refusing every token is the honest answer rather than a placeholder, because it is also the
-/// *correct* one while `forgot-password` issues none: no token can exist, so none can be valid,
-/// and "invalid or expired" is precisely what the reference says about a token it cannot find.
+/// A link that was never issued, was already used or has run out is one refusal, so the answer
+/// says nothing about which. A password that fails the policy leaves the link usable. Success
+/// signs the account out everywhere: whoever held the old password holds nothing afterwards.
 async fn reset_password(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1072,7 +1108,7 @@ async fn reset_password(
     let Some(body) = json_body(&body) else {
         return error(StatusCode::BAD_REQUEST, "Invalid request.");
     };
-    let (Some(_token), Some(candidate), Some(confirmation)) = (
+    let (Some(token), Some(candidate), Some(confirmation)) = (
         required_field(&body, "token"),
         required_field(&body, "password"),
         required_field(&body, "confirmPassword"),
@@ -1083,8 +1119,41 @@ async fn reset_password(
         return error(StatusCode::BAD_REQUEST, "Passwords do not match.");
     }
 
-    tracing::warn!("a password reset was attempted, but reset tokens are not implemented");
-    error(StatusCode::BAD_REQUEST, "Reset link is invalid or expired.")
+    let invalid = || error(StatusCode::BAD_REQUEST, "Reset link is invalid or expired.");
+    let hashed_token = token_hash(token);
+    let reset = match um_db::queries::account::password_reset(&state.pool, &hashed_token).await {
+        Ok(Some(reset)) if reset.used == 0 && now_ms() <= reset.expires_at => reset,
+        Ok(_) => return invalid(),
+        Err(err) => return server_error("reading a password reset", err),
+    };
+    let username = match um_db::queries::account::username_by_id(&state.pool, &reset.user_id).await
+    {
+        Ok(Some(username)) => username,
+        Ok(None) => return error(StatusCode::BAD_REQUEST, "User not found."),
+        Err(err) => return server_error("reading a password reset target", err),
+    };
+
+    let errors = password::validate(candidate, &username);
+    if !errors.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "errors": errors }))).into_response();
+    }
+    let Some(hash) = hash_off_thread(candidate.to_string()).await else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error");
+    };
+    match um_db::writes::account::complete_password_reset(
+        &state.pool,
+        &hashed_token,
+        &reset.user_id,
+        &hash,
+        now_ms(),
+    )
+    .await
+    {
+        Ok(true) => ok(),
+        // Another request used the link while this one was hashing.
+        Ok(false) => invalid(),
+        Err(err) => server_error("completing a password reset", err),
+    }
 }
 
 /// `POST /api/auth/verify-email` — finish a registration with its emailed code.
@@ -1263,15 +1332,10 @@ async fn discard_pending(state: &AppState, id: &str) {
     }
 }
 
-/// `POST /api/auth/resend-verification` — **partially implemented; the code is not rotated.**
+/// `POST /api/auth/resend-verification` — mail a new code to a registration still in progress.
 ///
-/// The origin check, the 3-per-10-minutes limiter and both refusals are ported exactly, and a
-/// live pending row still answers `200 {ok:true}` as it does in the reference.
-///
-/// What is missing is what the reference does in between: replace the code, reset the attempt
-/// counter and mail the new code out. Without a transport the new code could not reach anyone,
-/// so rotating would replace a code the user may still have with one nobody can ever learn —
-/// strictly worse than doing nothing. The existing code therefore stays valid.
+/// The new code replaces the old one, resets the attempt counter and is good for ten minutes. An
+/// expired registration and an unknown one are the same refusal.
 async fn resend_verification(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1302,19 +1366,45 @@ async fn resend_verification(
         return error(StatusCode::BAD_REQUEST, "Missing pendingId.");
     };
 
-    let expired_message = "Verification session expired. Please register again.";
-    match um_db::queries::account::pending_registration(&state.pool, pending_id).await {
-        Ok(Some(pending)) if now_ms() <= pending.expires_at => {
-            tracing::warn!(
-                username = %pending.username,
-                "a verification code resend was requested, but no mail transport is configured \
-                 and the existing code was left in place"
-            );
-            ok()
+    let now = now_ms();
+    let pending = match um_db::queries::account::pending_registration(&state.pool, pending_id).await
+    {
+        Ok(Some(pending)) if now <= pending.expires_at => pending,
+        Ok(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "Verification session expired. Please register again.",
+            )
         }
-        Ok(_) => error(StatusCode::BAD_REQUEST, expired_message),
-        Err(err) => server_error("reading a pending registration", err),
+        Err(err) => return server_error("reading a pending registration", err),
+    };
+
+    let code = make_verification_code();
+    if let Err(err) = um_db::writes::account::replace_pending_code(
+        &state.pool,
+        pending_id,
+        &code,
+        now + VERIFY_CODE_TTL_MS,
+    )
+    .await
+    {
+        return server_error("replacing a verification code", err);
     }
+    state
+        .mailer
+        .send(&mail::verification(
+            &pending.email,
+            &pending.username,
+            &code,
+        ))
+        .await;
+    ok()
+}
+
+/// Six random digits, leading zeros included.
+fn make_verification_code() -> String {
+    use rand::Rng;
+    format!("{:06}", rand::rng().random_range(0..1_000_000))
 }
 
 #[cfg(test)]

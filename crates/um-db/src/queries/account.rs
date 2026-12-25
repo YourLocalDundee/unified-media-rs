@@ -87,14 +87,55 @@ pub async fn username_taken(pool: &SqlitePool, username: &str, now: i64) -> Resu
     Ok(taken == 1)
 }
 
-/// The username behind an address, when the account is active.
+/// Who a password-reset mail goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetTarget {
+    pub id: String,
+    pub username: String,
+    pub email: String,
+}
+
+/// The active account behind an address.
 ///
-/// Only ever used to name an account in a log line: the caller answers the same `200 {ok:true}`
-/// whether this finds anything or not, which is what stops the route being an address oracle.
-pub async fn active_username_by_email(pool: &SqlitePool, email: &str) -> Result<Option<String>> {
-    let row = sqlx::query_scalar!(
-        "SELECT username FROM users WHERE email = ? AND is_active = 1",
+/// The caller answers the same `200 {ok:true}` whether this finds anything or not, which is what
+/// stops the route being an address oracle.
+pub async fn active_account_by_email(
+    pool: &SqlitePool,
+    email: &str,
+) -> Result<Option<ResetTarget>> {
+    let row = sqlx::query_as!(
+        ResetTarget,
+        r#"SELECT id AS "id!: String", username, email AS "email!: String"
+           FROM users WHERE email = ? AND is_active = 1"#,
         email
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// An account's username, whatever state the account is in.
+pub async fn username_by_id(pool: &SqlitePool, user_id: &str) -> Result<Option<String>> {
+    let row = sqlx::query_scalar!("SELECT username FROM users WHERE id = ?", user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row)
+}
+
+/// An issued password-reset link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordReset {
+    pub user_id: String,
+    pub expires_at: i64,
+    pub used: i64,
+}
+
+/// The reset a token's hash names, used or not.
+pub async fn password_reset(pool: &SqlitePool, token_hash: &str) -> Result<Option<PasswordReset>> {
+    let row = sqlx::query_as!(
+        PasswordReset,
+        "SELECT user_id, expires_at, used FROM password_resets WHERE token_hash = ?",
+        token_hash
     )
     .fetch_optional(pool)
     .await?;
@@ -495,14 +536,18 @@ mod tests {
         user(db.pool(), "u2", "ada", Some("ada@example.test"), 0).await;
 
         assert_eq!(
-            active_username_by_email(db.pool(), "joe@example.test")
+            active_account_by_email(db.pool(), "joe@example.test")
                 .await
                 .unwrap(),
-            Some("joe".to_string())
+            Some(ResetTarget {
+                id: "u1".to_string(),
+                username: "joe".to_string(),
+                email: "joe@example.test".to_string(),
+            })
         );
         // Suspended, so nothing to reset. The route answers the same 200 either way.
         assert_eq!(
-            active_username_by_email(db.pool(), "ada@example.test")
+            active_account_by_email(db.pool(), "ada@example.test")
                 .await
                 .unwrap(),
             None

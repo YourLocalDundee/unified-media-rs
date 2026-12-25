@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9110e0b767e02a3e316b06d5080b7bbb3d8dd1edfd8752edd1c6b4e8f8a100f3"
+}
