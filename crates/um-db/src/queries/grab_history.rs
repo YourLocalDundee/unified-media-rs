@@ -238,3 +238,24 @@ pub async fn held_by_another(pool: &SqlitePool, item_id: i64, info_hash: &str) -
     .await?;
     Ok(held != 0)
 }
+
+/// The state of every other title's item that also holds this release: a pack of several films, say.
+/// Empty when the release is this title's alone.
+pub async fn other_titles_holding(
+    pool: &SqlitePool,
+    tmdb_id: i64,
+    media_type: &str,
+    info_hash: &str,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT mi.status
+           FROM grab_history gh JOIN monitored_items mi ON mi.id = gh.item_id
+          WHERE lower(gh.info_hash) = lower(?) AND gh.superseded_at IS NULL
+            AND (mi.tmdb_id IS NOT ? OR mi.type <> ?)",
+    )
+    .bind(info_hash)
+    .bind(tmdb_id)
+    .bind(media_type)
+    .fetch_all(pool)
+    .await?)
+}

@@ -31,6 +31,8 @@
 //! `/api/grab/confirm`. If they never do, the five-minute grab tick picks the item up like any
 //! other.
 
+use std::collections::HashSet;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -195,7 +197,9 @@ async fn remove(
     )
     .await
     {
-        Ok(hashes) if !hashes.is_empty() => remove_torrents(&state, &hashes).await,
+        Ok(hashes) if !hashes.is_empty() => {
+            remove_torrents(&state, request.tmdb_id, &request.media_type, &hashes).await
+        }
         Ok(_) => {}
         Err(err) => {
             // Best-effort, like the removal it feeds: a request the user asked to delete should
@@ -227,10 +231,14 @@ async fn remove(
 /// imported, failed — is removed with its data, so nothing is left in the downloads folder. The
 /// reference kept the files in both cases.
 ///
+/// A torrent another title also holds, such as a pack of several films, is not touched at all.
+///
+/// **Files go only when it is certain they are not the library's.** With no `MEDIA_ROOTS`, a client
+/// that cannot list its torrents, or one that does not say where a torrent's files are, they stay.
+///
 /// **Never fails the request.** The rows are about to go either way, and a torrent left in the
-/// client is a smaller problem than a request the user cannot delete. If the client cannot say
-/// where a torrent's files are, they are kept.
-async fn remove_torrents(state: &AppState, hashes: &[String]) {
+/// client is a smaller problem than a request the user cannot delete.
+async fn remove_torrents(state: &AppState, tmdb_id: i64, media_type: &str, hashes: &[String]) {
     let Some(client) = state.downloads.as_ref() else {
         tracing::warn!(
             count = hashes.len(),
@@ -238,25 +246,33 @@ async fn remove_torrents(state: &AppState, hashes: &[String]) {
         );
         return;
     };
-    let roots = um_storage::MediaRoots::from_env();
-    let in_library: std::collections::HashSet<String> = match client
-        .torrents(&um_clients::download::TorrentFilter::default())
+    let mut ours = Vec::new();
+    for hash in hashes {
+        match um_db::queries::grab_history::other_titles_holding(
+            &state.pool,
+            tmdb_id,
+            media_type,
+            hash,
+        )
         .await
-    {
-        Ok(torrents) => torrents
-            .into_iter()
-            .filter(|t| roots.contains(std::path::Path::new(&t.save_path)))
-            .map(|t| t.hash.to_lowercase())
-            .collect(),
-        Err(err) => {
-            tracing::warn!(error = %err, "could not list torrents; keeping every file");
-            hashes.iter().map(|h| h.to_lowercase()).collect()
+        {
+            Ok(others) if others.is_empty() => ours.push(hash.clone()),
+            Ok(_) => tracing::info!(%hash, "another title holds this torrent too; left in place"),
+            Err(err) => {
+                tracing::warn!(error = %err, %hash, "could not tell whose torrent this is; left in place")
+            }
+        }
+    }
+    let disposable = match disposable_torrents(state, client.as_ref()).await {
+        Ok(disposable) => disposable,
+        Err(reason) => {
+            tracing::warn!(%reason, "keeping the files of every torrent behind this request");
+            HashSet::new()
         }
     };
-    let (keep, remove): (Vec<String>, Vec<String>) = hashes
-        .iter()
-        .cloned()
-        .partition(|hash| in_library.contains(&hash.to_lowercase()));
+    let (remove, keep): (Vec<String>, Vec<String>) = ours
+        .into_iter()
+        .partition(|hash| disposable.contains(&hash.to_lowercase()));
     for (batch, delete_files) in [(keep, false), (remove, true)] {
         if batch.is_empty() {
             continue;
@@ -265,6 +281,37 @@ async fn remove_torrents(state: &AppState, hashes: &[String]) {
             tracing::warn!(error = %err, count = batch.len(), delete_files, "torrent cleanup failed");
         }
     }
+}
+
+/// The client's torrents, by lowercase hash, whose files are certainly outside the library.
+async fn disposable_torrents(
+    state: &AppState,
+    client: &dyn um_clients::download::TorrentDetail,
+) -> Result<HashSet<String>, String> {
+    let roots = &state.media_roots;
+    if roots.is_empty() {
+        return Err("MEDIA_ROOTS is not set".to_owned());
+    }
+    let library: Vec<PathBuf> = um_db::queries::media::file_paths(&state.pool)
+        .await
+        .map_err(|err| format!("reading the library: {err}"))?
+        .into_iter()
+        .map(|(_, path)| PathBuf::from(path))
+        .collect();
+    let torrents = client
+        .torrents(&um_clients::download::TorrentFilter::default())
+        .await
+        .map_err(|err| format!("listing torrents: {err}"))?;
+    Ok(torrents
+        .into_iter()
+        .filter(|torrent| {
+            !torrent.save_path.is_empty()
+                && !roots.contains(FsPath::new(&torrent.save_path))
+                && !roots.contains(FsPath::new(&torrent.content_path))
+                && !um_storage::torrent_holds_any(torrent, &library)
+        })
+        .map(|torrent| torrent.hash.to_lowercase())
+        .collect())
 }
 
 /// Create a request, and approve it on the spot when it is the one combination that qualifies.
