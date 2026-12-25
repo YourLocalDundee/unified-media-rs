@@ -51,8 +51,8 @@ fn size(bytes: f64) -> String {
 fn health(status: Option<&str>, last: Option<i64>) -> AnyView {
     let when = last.map(|l| view! { <span class="text-muted-foreground text-xs">{format!("({})", relative(l))}</span> });
     match status {
-        Some("ok") => view! { <span class="flex items-center gap-1.5 text-sm"><span class="h-2 w-2 rounded-full bg-green-500 shrink-0"></span><span class="text-green-500 font-medium">"OK"</span>{when}</span> }.into_any(),
-        Some("error") => view! { <span class="flex items-center gap-1.5 text-sm"><span class="h-2 w-2 rounded-full bg-red-500 shrink-0"></span><span class="text-red-400 font-medium">"Error"</span>{when}</span> }.into_any(),
+        Some("ok") => view! { <span class="flex items-center gap-1.5 text-sm"><span class="h-2 w-2 rounded-full bg-green-500 shrink-0"></span><span class="text-green-500 [[data-theme=light]_&]:text-green-700 font-medium">"OK"</span>{when}</span> }.into_any(),
+        Some("error") => view! { <span class="flex items-center gap-1.5 text-sm"><span class="h-2 w-2 rounded-full bg-red-500 shrink-0"></span><span class="text-red-400 [[data-theme=light]_&]:text-red-700 font-medium">"Error"</span>{when}</span> }.into_any(),
         _ => view! { <span class="text-muted-foreground text-sm">"—"</span> }.into_any(),
     }
 }
@@ -92,18 +92,41 @@ struct Form {
 
 const INPUT: &str = "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary";
 
+/// The fields an indexer still needs, `{"name": "label"}`, in the order they are written (a
+/// username before its password). A JSON map here would sort them by name.
+fn pending_fields(json: &str) -> Vec<(String, String)> {
+    struct Fields(Vec<(String, String)>);
+    impl<'de> serde::Deserialize<'de> for Fields {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct InOrder;
+            impl<'de> serde::de::Visitor<'de> for InOrder {
+                type Value = Fields;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("an object of field names and labels")
+                }
+                fn visit_map<M: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: M,
+                ) -> Result<Fields, M::Error> {
+                    let mut out = Vec::new();
+                    while let Some((key, label)) = map.next_entry::<String, Value>()? {
+                        out.push((key, label.as_str().unwrap_or("").to_owned()));
+                    }
+                    Ok(Fields(out))
+                }
+            }
+            d.deserialize_map(InOrder)
+        }
+    }
+    serde_json::from_str::<Fields>(json)
+        .map(|f| f.0)
+        .unwrap_or_default()
+}
+
 #[component]
 fn PendingCard(indexer: Value, on_activated: Callback<()>) -> impl IntoView {
     let id = n(&indexer, "id") as i64;
-    let fields: Vec<(String, String)> = indexer["pending_credentials"]
-        .as_str()
-        .and_then(|j| serde_json::from_str::<Map<String, Value>>(j).ok())
-        .map(|m| {
-            m.into_iter()
-                .map(|(k, v)| (k, v.as_str().unwrap_or("").to_owned()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let fields = pending_fields(indexer["pending_credentials"].as_str().unwrap_or_default());
     let values = RwSignal::new(
         fields
             .iter()
@@ -153,11 +176,11 @@ fn PendingCard(indexer: Value, on_activated: Callback<()>) -> impl IntoView {
                     {(!desc.is_empty()).then(|| view! { <p class="text-sm text-muted-foreground mt-0.5">{desc.clone()}</p> })}
                     {(!base.is_empty()).then(|| view! { <a href=base.clone() target="_blank" rel="noopener noreferrer" class="text-xs text-primary hover:underline">{base.clone()}</a> })}
                 </div>
-                <span class="shrink-0 rounded px-2 py-0.5 text-xs font-medium bg-yellow-600/20 text-yellow-400">"Needs credentials"</span>
+                <span class="shrink-0 rounded px-2 py-0.5 text-xs font-medium bg-yellow-600/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800">"Needs credentials"</span>
             </div>
             <Show
                 when=move || !success.get()
-                fallback=|| view! { <p class="text-sm text-green-400">"Activated successfully."</p> }
+                fallback=|| view! { <p class="text-sm text-green-400 [[data-theme=light]_&]:text-green-700">"Activated successfully."</p> }
             >
                 <form class="space-y-3" on:submit=move |ev| { ev.prevent_default(); activate(); }>
                     {fields.iter().map(|(key, label)| {
@@ -173,7 +196,7 @@ fn PendingCard(indexer: Value, on_activated: Callback<()>) -> impl IntoView {
                             </div>
                         }
                     }).collect_view()}
-                    {move || error.get().map(|e| view! { <p class="text-xs text-red-400 bg-red-500/10 rounded px-3 py-2">{e}</p> })}
+                    {move || error.get().map(|e| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700 bg-red-500/10 rounded px-3 py-2">{e}</p> })}
                     <button type="submit" disabled=move || busy.get() class="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
                         {move || busy.get().then(|| icons::loader2("h-4 w-4 animate-spin"))}
                         {move || if busy.get() { "Testing & Enabling…" } else { "Test & Enable" }}
@@ -230,7 +253,15 @@ pub fn Indexers() -> impl IntoView {
             fetch();
         }
     });
+    let pending = Memo::new(move |_| {
+        indexers
+            .get()
+            .into_iter()
+            .filter(|i| n(i, "requires_auth") == 1.0 && n(i, "enabled") == 0.0)
+            .collect::<Vec<_>>()
+    });
     let open_add = move || {
+        error.set(None);
         editing.set(None);
         form.set(Form {
             per_min: "0".into(),
@@ -242,6 +273,7 @@ pub fn Indexers() -> impl IntoView {
         modal.set(true);
     };
     let open_edit = move |row: Value| {
+        error.set(None);
         editing.set(row["id"].as_i64());
         form.set(Form {
             name: s(&row, "name"),
@@ -402,8 +434,9 @@ pub fn Indexers() -> impl IntoView {
                     done.update(|d| if ok { d.0 += 1 } else { d.1 += 1 });
                 }
                 finished.update(|f| *f += 1);
-                if finished.get_untracked() == workers {
-                    summary.set(Some(done.get_untracked()));
+                // `None` once the page has been left.
+                if finished.try_get_untracked() == Some(workers) {
+                    summary.set(done.try_get_untracked());
                     testing_all.set(false);
                     fetch();
                 }
@@ -421,7 +454,7 @@ pub fn Indexers() -> impl IntoView {
         let value = std::sync::Arc::new(value);
         view! {
             <div>
-                <label class="block text-xs text-muted-foreground mb-1">{label}{required.then(|| view! { " " <span class="text-red-400">"*"</span> })}</label>
+                <label class="block text-xs text-muted-foreground mb-1">{label}{required.then(|| view! { " " <span class="text-red-400 [[data-theme=light]_&]:text-red-700">"*"</span> })}</label>
                 <input type=if number { "number" } else { "text" } min=number.then_some("0") placeholder=move || placeholder.get()
                     prop:value={ let value = value.clone(); move || form.with(|f| value(f)) }
                     on:input=move |ev| { let v = event_target_value(&ev); form.update(|f| set(f, v)); }
@@ -433,16 +466,16 @@ pub fn Indexers() -> impl IntoView {
     view! {
         <AdminLayout title="Indexers">
             <div class="space-y-8">
-                {move || error.get().map(|e| view! { <div class="rounded-lg bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-400">{e}</div> })}
+                {move || error.get().map(|e| view! { <div class="rounded-lg bg-red-500/15 border border-red-500/30 px-4 py-3 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{e}</div> })}
                 {move || summary.get().map(|(ok, bad)| view! {
-                    <div class=format!("rounded-lg border px-4 py-3 text-sm {}", if bad > 0 { "bg-yellow-500/10 border-yellow-500/30 text-yellow-400" } else { "bg-green-500/10 border-green-500/30 text-green-500" })>
+                    <div class=format!("rounded-lg border px-4 py-3 text-sm {}", if bad > 0 { "bg-yellow-500/10 border-yellow-500/30 text-yellow-400 [[data-theme=light]_&]:text-yellow-800" } else { "bg-green-500/10 border-green-500/30 text-green-500 [[data-theme=light]_&]:text-green-700" })>
                         "Test All finished: " <span class="font-semibold">{format!("{ok} ok")}</span>
                         {(bad > 0).then(|| view! { <span class="font-semibold">{format!(", {bad} error{}", if bad == 1 { "" } else { "s" })}</span> " — scroll the table for which ones." })}
                     </div>
                 })}
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-3">
                     <h1 class="text-2xl font-bold text-foreground">"Indexers"</h1>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                         <a href="/admin/indexers/search" class="rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted">"Manual Search"</a>
                         <a href="/admin/indexers/compare" class="rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted">"Compare Indexers"</a>
                         <button on:click=move |_| test_all() disabled=move || testing_all.get() || loading.get() class="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50">
@@ -459,7 +492,7 @@ pub fn Indexers() -> impl IntoView {
                         let list = indexers.get();
                         let empty = list.is_empty();
                         view! {
-                            <div class="rounded-xl border border-border bg-card overflow-hidden">
+                            <div class="rounded-xl border border-border bg-card overflow-x-auto">
                                 <table class="w-full text-sm">
                                     <thead><tr class="border-b border-border">
                                         {["Name", "URL", "Status", "Categories", "Enabled", "Actions"].into_iter().map(|h| view! { <th class="px-4 py-2 text-left text-muted-foreground font-medium">{h}</th> }).collect_view()}
@@ -499,9 +532,9 @@ pub fn Indexers() -> impl IntoView {
                                                                     <span class="flex items-center gap-1.5 text-sm">
                                                                         <span class=format!("h-2 w-2 rounded-full shrink-0 {}", if ok { "bg-green-500" } else { "bg-red-500" })></span>
                                                                         {if ok {
-                                                                            view! { <span class="text-green-500 font-medium">"OK " <span class="text-muted-foreground font-normal text-xs">{format!("({}ms)", n(&r, "responseTimeMs") as i64)}</span></span> }.into_any()
+                                                                            view! { <span class="text-green-500 [[data-theme=light]_&]:text-green-700 font-medium">"OK " <span class="text-muted-foreground font-normal text-xs">{format!("({}ms)", n(&r, "responseTimeMs") as i64)}</span></span> }.into_any()
                                                                         } else {
-                                                                            view! { <span class="text-red-400 font-medium" title=s(&r, "errorMessage")>"Error"</span> }.into_any()
+                                                                            view! { <span class="text-red-400 [[data-theme=light]_&]:text-red-700 font-medium" title=s(&r, "errorMessage")>"Error"</span> }.into_any()
                                                                         }}
                                                                     </span>
                                                                 }
@@ -530,7 +563,7 @@ pub fn Indexers() -> impl IntoView {
                                                                 "Test"
                                                             </button>
                                                             <button on:click=move |_| open_edit(row_edit.clone()) title="Edit indexer" class="rounded p-1 hover:bg-muted">{icons::pencil("h-3 w-3")}</button>
-                                                            <button on:click=move |_| delete(id, n_del.clone()) title="Delete indexer" class="rounded p-1 hover:bg-red-500/20 text-red-400">{icons::trash2("h-3 w-3")}</button>
+                                                            <button on:click=move |_| delete(id, n_del.clone()) title="Delete indexer" class="rounded p-1 hover:bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700">{icons::trash2("h-3 w-3")}</button>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -544,29 +577,30 @@ pub fn Indexers() -> impl IntoView {
                             .into_any()
                     }}
                 </section>
-                {move || {
-                    let pending: Vec<Value> = indexers.get().into_iter().filter(|i| n(i, "requires_auth") == 1.0 && n(i, "enabled") == 0.0).collect();
-                    (!loading.get() && !pending.is_empty()).then(|| view! {
+                // Keyed, and left alone while the list reloads, so a test or an edit elsewhere on
+                // the page does not wipe credentials that are half typed.
+                <Show when=move || pending.with(|p| !p.is_empty())>
                         <section class="space-y-4">
                             <div>
                                 <h2 class="text-lg font-semibold text-foreground">"Pending Indexers"</h2>
                                 <p class="text-sm text-muted-foreground mt-0.5">"These indexers require account credentials. Enter them below to test and enable."</p>
                             </div>
                             <div class="grid gap-4 sm:grid-cols-2">
-                                {pending.into_iter().map(|i| view! { <PendingCard indexer=i on_activated=Callback::new(move |_| fetch()) /> }).collect_view()}
+                                <For each=move || pending.get() key=|i| n(i, "id") as i64 let:i>
+                                    <PendingCard indexer=i on_activated=Callback::new(move |_| fetch()) />
+                                </For>
                             </div>
                         </section>
-                    })
-                }}
+                </Show>
                 <Show when=move || modal.get()>
                     <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60" on:click=move |ev| { if ev.target() == ev.current_target() { close() } }>
                         <div use:focus_trap=Callback::new(move |_| close()) role="dialog" aria-modal="true" aria-labelledby="indexer-modal-title" class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl mx-4">
                             <h2 id="indexer-modal-title" class="text-lg font-semibold mb-5">{move || if editing.get().is_some() { "Edit Indexer" } else { "Add Indexer" }}</h2>
                             <form class="space-y-4" on:submit=move |ev| { ev.prevent_default(); submit(); }>
                                 {field("Name", true, Box::new(|f| f.name.clone()), |f, v| f.name = v, Signal::derive(|| "e.g. My Tracker".to_owned()), false, false)}
-                                {move || form_errors.get().0.map(|e| view! { <p class="-mt-3 text-xs text-red-400">{e}</p> })}
+                                {move || form_errors.get().0.map(|e| view! { <p class="-mt-3 text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{e}</p> })}
                                 {field("Torznab URL", true, Box::new(|f| f.url.clone()), |f, v| f.url = v, Signal::derive(|| "https://tracker.example.com/api/torznab/".to_owned()), true, false)}
-                                {move || form_errors.get().1.map(|e| view! { <p class="-mt-3 text-xs text-red-400">{e}</p> })}
+                                {move || form_errors.get().1.map(|e| view! { <p class="-mt-3 text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{e}</p> })}
                                 {field("API Key", false, Box::new(|f| f.key.clone()), |f, v| f.key = v, Signal::derive(move || if editing.get().is_some() { "leave blank to keep current key".to_owned() } else { "leave blank if not required".to_owned() }), false, false)}
                                 <div>
                                     {field("Rate limit (searches/min)", false, Box::new(|f| f.per_min.clone()), |f, v| f.per_min = v, Signal::derive(|| "0 = unlimited".to_owned()), false, true)}
@@ -574,6 +608,8 @@ pub fn Indexers() -> impl IntoView {
                                 </div>
                                 {field("Queries/day limit (0 = unlimited)", false, Box::new(|f| f.per_day.clone()), |f, v| f.per_day = v, Signal::derive(|| "0 = unlimited".to_owned()), false, true)}
                                 {field("Grabs/day limit (0 = unlimited)", false, Box::new(|f| f.grabs.clone()), |f, v| f.grabs = v, Signal::derive(|| "0 = unlimited".to_owned()), false, true)}
+                                // Here too: the page's own notice is behind this dialog.
+                                {move || error.get().map(|e| view! { <p role="alert" class="rounded bg-red-500/10 px-3 py-2 text-xs text-red-400 [[data-theme=light]_&]:text-red-700">{e}</p> })}
                                 <div class="flex justify-end gap-2 pt-2">
                                     <button type="button" on:click=move |_| close() class="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-muted">"Cancel"</button>
                                     <button type="submit" disabled=move || submitting.get() class="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
@@ -697,10 +733,10 @@ pub fn IndexerSearch() -> impl IntoView {
                         {move || if loading.get() { icons::loader2("h-4 w-4 animate-spin").into_any() } else { icons::search("h-4 w-4").into_any() }}
                         {move || if loading.get() { "Searching…" } else { "Search" }}
                     </button>
-                    {move || error.get().map(|e| view! { <p class="text-xs text-red-400 bg-red-500/10 rounded px-3 py-2">{e}</p> })}
+                    {move || error.get().map(|e| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700 bg-red-500/10 rounded px-3 py-2">{e}</p> })}
                 </form>
                 {move || results.get().map(|list| view! {
-                    <section class="rounded-xl border border-border bg-card overflow-hidden">
+                    <section class="rounded-xl border border-border bg-card overflow-x-auto">
                         <div class="px-5 py-3 border-b border-border text-sm text-muted-foreground">{format!("{} result{}", list.len(), if list.len() == 1 { "" } else { "s" })}</div>
                         {if list.is_empty() {
                             view! { <p class="p-5 text-sm text-muted-foreground">"No results."</p> }.into_any()
@@ -722,7 +758,7 @@ pub fn IndexerSearch() -> impl IntoView {
                                                     <td class="px-4 py-2 text-foreground max-w-md truncate" title=title.clone()>{title.clone()}</td>
                                                     <td class="px-4 py-2 text-muted-foreground whitespace-nowrap">{s(&r, "indexerName")}</td>
                                                     <td class="px-4 py-2 text-muted-foreground whitespace-nowrap">{size(n(&r, "size"))}</td>
-                                                    <td class="px-4 py-2 whitespace-nowrap"><span class="text-green-500">{n(&r, "seeders") as i64}</span>" / "<span class="text-muted-foreground">{n(&r, "leechers") as i64}</span></td>
+                                                    <td class="px-4 py-2 whitespace-nowrap"><span class="text-green-500 [[data-theme=light]_&]:text-green-700">{n(&r, "seeders") as i64}</span>" / "<span class="text-muted-foreground">{n(&r, "leechers") as i64}</span></td>
                                                     <td class="px-4 py-2 text-right">
                                                         <button on:click=move |_| grab(rr.clone()) disabled=move || !can || grabbing.with(|g| g.contains(&k1)) || grabbed.with(|g| g.contains(&k1)) class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium bg-muted text-muted-foreground hover:text-foreground disabled:opacity-50">
                                                             {move || if grabbing.with(|g| g.contains(&k2)) { icons::loader2("h-3 w-3 animate-spin").into_any() } else { icons::download("h-3 w-3").into_any() }}
@@ -772,9 +808,9 @@ fn result_card(side: &Value, label: &'static str) -> impl IntoView {
             </div>
             <p class="text-xs text-muted-foreground mb-3">{s(side, "searchType")}</p>
             {if ok {
-                view! { <p class="text-sm mb-3"><span class="text-green-500 font-medium">{format!("{count} result{}", if count == 1 { "" } else { "s" })}</span><span class="text-muted-foreground">{format!(" in {ms}ms")}</span></p> }.into_any()
+                view! { <p class="text-sm mb-3"><span class="text-green-500 [[data-theme=light]_&]:text-green-700 font-medium">{format!("{count} result{}", if count == 1 { "" } else { "s" })}</span><span class="text-muted-foreground">{format!(" in {ms}ms")}</span></p> }.into_any()
             } else {
-                view! { <p class="text-sm text-red-400 bg-red-500/10 rounded px-3 py-2 mb-3">{format!("Error after {ms}ms: {}", s(side, "errorMessage"))}</p> }.into_any()
+                view! { <p class="text-sm text-red-400 [[data-theme=light]_&]:text-red-700 bg-red-500/10 rounded px-3 py-2 mb-3">{format!("Error after {ms}ms: {}", s(side, "errorMessage"))}</p> }.into_any()
             }}
             {(!sample.is_empty()).then(|| view! {
                 <table class="w-full text-xs">
@@ -784,7 +820,7 @@ fn result_card(side: &Value, label: &'static str) -> impl IntoView {
                             <tr class="border-b border-border last:border-0">
                                 <td class="py-1 pr-2 text-foreground max-w-[16rem] truncate" title=t.clone()>{t.clone()}</td>
                                 <td class="py-1 pr-2 text-muted-foreground whitespace-nowrap">{size(n(r, "size"))}</td>
-                                <td class="py-1 pr-2 whitespace-nowrap"><span class="text-green-500">{n(r, "seeders") as i64}</span>" / "<span class="text-muted-foreground">{n(r, "leechers") as i64}</span></td>
+                                <td class="py-1 pr-2 whitespace-nowrap"><span class="text-green-500 [[data-theme=light]_&]:text-green-700">{n(r, "seeders") as i64}</span>" / "<span class="text-muted-foreground">{n(r, "leechers") as i64}</span></td>
                                 <td class="py-1 text-muted-foreground">{if r["hasHash"].as_bool() == Some(true) { "yes" } else { "no" }}</td>
                             </tr>
                         } }).collect_view()}
@@ -904,9 +940,9 @@ pub fn Compare() -> impl IntoView {
                             {move || id_a.get().and_then(|a| indexers.get().into_iter().find(|i| i["id"].as_i64() == Some(a))).map(|i| {
                                 let until = i["disabled_until"].as_i64().filter(|u| *u > now_ms());
                                 let tag = match (until, i["health_status"].as_str()) {
-                                    (Some(u), _) => view! { <span class="text-xs text-yellow-400">{format!("in backoff until {}", relative(u))}</span> }.into_any(),
-                                    (None, Some("ok")) => view! { <span class="text-xs text-green-500">"ok"</span> }.into_any(),
-                                    (None, Some("error")) => view! { <span class="text-xs text-red-400">"error"</span> }.into_any(),
+                                    (Some(u), _) => view! { <span class="text-xs text-yellow-400 [[data-theme=light]_&]:text-yellow-800">{format!("in backoff until {}", crate::ui::local_date_time(u))}</span> }.into_any(),
+                                    (None, Some("ok")) => view! { <span class="text-xs text-green-500 [[data-theme=light]_&]:text-green-700">"ok"</span> }.into_any(),
+                                    (None, Some("error")) => view! { <span class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700">"error"</span> }.into_any(),
                                     _ => view! { <span class="text-xs text-muted-foreground">"unknown"</span> }.into_any(),
                                 };
                                 view! { <div class="mt-1">{tag}</div> }
@@ -928,7 +964,7 @@ pub fn Compare() -> impl IntoView {
                         {move || if running.get() { icons::loader2("h-4 w-4 animate-spin").into_any() } else { icons::git_compare("h-4 w-4").into_any() }}
                         {move || if running.get() { "Comparing…" } else { "Compare" }}
                     </button>
-                    {move || error.get().map(|e| view! { <p class="text-xs text-red-400 bg-red-500/10 rounded px-3 py-2">{e}</p> })}
+                    {move || error.get().map(|e| view! { <p class="text-xs text-red-400 [[data-theme=light]_&]:text-red-700 bg-red-500/10 rounded px-3 py-2">{e}</p> })}
                 </form>
                 {move || result.get().map(|r| {
                     let overlap = r["hashOverlapCount"].as_i64();
@@ -957,6 +993,15 @@ mod tests {
         assert_eq!(size(512.0), "512 B");
         assert_eq!(size(1536.0), "1.5 KB");
         assert_eq!(size(15.0 * 1024.0 * 1024.0), "15 MB");
+    }
+
+    #[test]
+    fn pending_fields_keep_their_order() {
+        let fields = pending_fields(r#"{"username":"Username","password":"Password","apikey":3}"#);
+        let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["username", "password", "apikey"]);
+        assert_eq!(fields[1].1, "Password");
+        assert!(pending_fields("").is_empty());
     }
 
     #[test]
