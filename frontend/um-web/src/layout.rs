@@ -73,6 +73,9 @@ const BARE_PATHS: [&str; 3] = ["/register", "/forgot", "/change-password"];
 pub fn Shell(children: Children) -> impl IntoView {
     let location = use_location();
     let children = children();
+    // Kept here and not in the sidebar: opening the player takes the sidebar away while its links
+    // are still being drawn for the new address, and what they read has to be there.
+    let sidebar_open = RwSignal::new(true);
     let bare = move || {
         let path = location.pathname.get();
         path.starts_with("/watch/")
@@ -84,7 +87,7 @@ pub fn Shell(children: Children) -> impl IntoView {
     view! {
         <div class=move || if bare() { "contents" } else { "flex h-screen overflow-hidden bg-background" }>
             <Show when=move || !bare()>
-                <Sidebar />
+                <Sidebar open=sidebar_open />
             </Show>
             <div class=move || if bare() { "contents" } else { "flex flex-1 flex-col overflow-hidden" }>
                 <Show when=move || !bare()>
@@ -102,14 +105,13 @@ pub fn Shell(children: Children) -> impl IntoView {
 }
 
 #[component]
-fn Sidebar() -> impl IntoView {
+fn Sidebar(open: RwSignal<bool>) -> impl IntoView {
     let auth = use_auth();
     let location = use_location();
     let prefs = crate::prefs::use_prefs();
     let labels = move || prefs.display.with(|p| p.sidebar_labels);
     // The reference starts from the display preference; it is read after hydration so the
     // server's render and the first browser render agree.
-    let open = RwSignal::new(true);
     Effect::new(move |_| {
         if let Some(prefs) = crate::browser::load("unified-display-prefs")
             .and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())
