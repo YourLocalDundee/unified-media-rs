@@ -2330,7 +2330,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 <button
                     data-skip-intro=""
                     on:click=move |_| press_skip_intro()
-                    class="absolute bottom-36 sm:bottom-32 right-4 sm:right-6 z-10 rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-black shadow-lg hover:bg-zinc-200 transition-colors"
+                    class="absolute bottom-40 sm:bottom-36 right-4 sm:right-6 z-10 rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-black shadow-lg hover:bg-zinc-200 transition-colors"
                 >
                     {move || if intro_skipping.get() { "Skipping…" } else { "Skip Intro" }}
                 </button>

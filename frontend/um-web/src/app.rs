@@ -13,6 +13,10 @@ use crate::pages;
 /// dark flash.
 const THEME_RESTORE: &str = "(function(){try{var t=localStorage.getItem('unified-theme');if(t)document.documentElement.setAttribute('data-theme',t);else if(window.matchMedia('(prefers-color-scheme: light)').matches)document.documentElement.setAttribute('data-theme','light');}catch(e){}})();";
 
+/// Marks the page as being on a TV (Samsung, LG, or any browser opened once with `?tv=1`) before
+/// first paint, so the big-screen layout in `main.css` and the remote in `tv.js` agree from the start.
+const TV_MARK: &str = "(function(){var on=/Tizen|SMART-TV|Web0S|webOS|NetCast/i.test(navigator.userAgent);try{var t=new URLSearchParams(location.search).get('tv');if(t==='1')localStorage.setItem('um_tv','1');if(t==='0')localStorage.removeItem('um_tv');on=on||localStorage.getItem('um_tv')==='1';}catch(e){}if(on)document.documentElement.classList.add('tv-mode');})();";
+
 /// The HTML document the server renders around the app.
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     view! {
@@ -31,6 +35,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <link rel="icon" href="/favicon.ico" />
                 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
                 <script inner_html=THEME_RESTORE></script>
+                <script inner_html=TV_MARK></script>
                 // TV remote control: does nothing unless the page is on a TV (or opened with ?tv=1).
                 <script src="/tv.js" defer></script>
                 <AutoReload options=options.clone() />

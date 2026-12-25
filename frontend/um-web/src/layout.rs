@@ -90,7 +90,7 @@ pub fn Shell(children: Children) -> impl IntoView {
                 .any(|p| path == *p || path.starts_with(&format!("{p}/")))
     };
     view! {
-        <div class=move || if bare() { "contents" } else { "site-pages flex h-screen overflow-hidden bg-background" }>
+        <div class=move || if bare() { "contents" } else { "site-pages relative flex h-screen overflow-hidden bg-background" }>
             <Show when=move || !bare()>
                 <Sidebar open=sidebar_open />
             </Show>
@@ -129,7 +129,7 @@ fn Sidebar(open: RwSignal<bool>) -> impl IntoView {
     view! {
         <aside class=move || {
             format!(
-                "hidden md:flex flex-col border-r border-border bg-card transition-all duration-300 ease-in-out {}",
+                "tv-rail hidden md:flex flex-col border-r border-border bg-card transition-all duration-300 ease-in-out {}",
                 if open.get() { "w-56" } else { "w-16" },
             )
         }>
@@ -139,13 +139,11 @@ fn Sidebar(open: RwSignal<bool>) -> impl IntoView {
                     if open.get() { "justify-between" } else { "justify-center" },
                 )
             }>
-                <Show when=move || open.get()>
-                    <a href="/" class="flex items-center gap-0.5 text-lg font-bold select-none">
-                        <span class="text-primary">"U"</span>
-                        <span class="text-foreground">"nified Media"</span>
-                    </a>
-                </Show>
-                <button on:click=move |_| open.update(|o| *o = !*o) class="rounded p-2 hover:bg-accent">
+                <a href="/" class=move || format!("tv-rail-logo items-center gap-0.5 text-lg font-bold select-none {}", if open.get() { "flex" } else { "hidden" })>
+                    <span class="text-primary">"U"</span>
+                    <span class="tv-rail-label text-foreground">"nified Media"</span>
+                </a>
+                <button on:click=move |_| open.update(|o| *o = !*o) class="tv:hidden rounded p-2 hover:bg-accent">
                     {move || if open.get() { icons::chevron_left("h-4 w-4").into_any() } else { icons::chevron_right("h-4 w-4").into_any() }}
                 </button>
             </div>
@@ -167,7 +165,8 @@ fn Sidebar(open: RwSignal<bool>) -> impl IntoView {
                             view! {
                                 <a href=item.href class=class title=(!labelled).then_some(item.label)>
                                     {(item.icon)("h-5 w-5 flex-shrink-0")}
-                                    {labelled.then(|| view! { <span>{item.label}</span> })}
+                                    // Always there for a TV, whose menu shows them while it is used.
+                                    <span class=if labelled { "tv-rail-label" } else { "tv-rail-label hidden" }>{item.label}</span>
                                 </a>
                             }
                         })
@@ -216,7 +215,7 @@ fn Header() -> impl IntoView {
     let auth = use_auth();
     let menu_open = RwSignal::new(false);
     view! {
-        <header class="flex h-16 items-center justify-end border-b border-border bg-card px-6">
+        <header class="tv-header flex h-16 items-center justify-end border-b border-border bg-card px-6">
             <div class="flex flex-shrink-0 items-center gap-2">
                 <a
                     href="/search"

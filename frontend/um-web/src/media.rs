@@ -40,9 +40,9 @@ pub fn MediaCard(
     let width = if fill_width {
         "w-full min-w-0"
     } else if wide {
-        "w-[213px] sm:w-[284px]"
+        "w-[213px] sm:w-[284px] tv:w-[17rem]"
     } else {
-        "w-[120px] sm:w-[160px]"
+        "w-[120px] sm:w-[160px] tv:w-[9.75rem]"
     };
     let aspect = if wide { "aspect-video" } else { "aspect-[2/3]" };
     let badge = (show_type_badge && !kind.is_empty()).then(|| {

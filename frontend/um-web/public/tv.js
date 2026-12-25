@@ -14,18 +14,10 @@
 // (?tv=0 turns it off again).
 (function () {
   "use strict";
-  var params = new URLSearchParams(location.search);
-  try {
-    if (params.get("tv") === "1") localStorage.setItem("um_tv", "1");
-    if (params.get("tv") === "0") localStorage.removeItem("um_tv");
-  } catch (e) {}
-  var forced = false;
-  try { forced = localStorage.getItem("um_tv") === "1"; } catch (e) {}
-  var onTv = /Tizen|SMART-TV|Web0S|webOS|NetCast/i.test(navigator.userAgent);
-  if (!onTv && !forced) return;
+  // The page's first script (TV_MARK in app.rs) decides whether this is a TV.
+  if (!document.documentElement.classList.contains("tv-mode")) return;
 
   var inTizenApp = typeof window.tizen !== "undefined";
-  document.documentElement.classList.add("tv-mode");
 
   // A highlight that reads from across the room.
   var style = document.createElement("style");
@@ -140,10 +132,15 @@
     var list = candidates();
     if (!current || !document.contains(current) || !visible(current)) return firstOnScreen(list);
     var a = current.getBoundingClientRect(), ca = centre(a);
+    // The side menu opens over the page while it is used: what it covers is still to its right.
+    var page = current.closest("aside") && document.querySelector("main");
+    if (page) a = { left: a.left, top: a.top, bottom: a.bottom, right: Math.min(a.right, page.getBoundingClientRect().left) };
     var best = null, bestScore = Infinity;
     for (var i = 0; i < list.length; i++) {
       var el = list[i];
       if (el === current || current.contains(el) || el.contains(current)) continue;
+      // Up and Down stay in the side menu, or out of it; Left and Right go between the two.
+      if ((dir === "up" || dir === "down") && !el.closest("aside") !== !current.closest("aside")) continue;
       var b = el.getBoundingClientRect(), cb = centre(b);
       var main, gap, offset;
       if (dir === "left" || dir === "right") {
@@ -168,6 +165,8 @@
   }
 
   function firstOnScreen(list) {
+    // A page can say where to start: the home page's Resume button.
+    for (var k = 0; k < list.length; k++) if (list[k].hasAttribute("data-tv-first")) return list[k];
     var vh = window.innerHeight, best = null, bestScore = Infinity;
     for (var i = 0; i < list.length; i++) {
       var r = list[i].getBoundingClientRect();
@@ -362,11 +361,19 @@
     return best;
   }
 
+  // The corner buttons lie over the page, so they are only there at its top.
+  function atTop() {
+    var page = document.querySelector("main");
+    document.documentElement.classList.toggle("tv-scrolled", !!page && page.scrollTop > 40);
+  }
+  document.addEventListener("scroll", atTop, { capture: true, passive: true });
+
   // A page change (the app swaps pages without reloading) drops the old highlight.
   var lastPath = location.pathname;
   setInterval(function () {
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
+      atTop();
       if (current) current.classList.remove("tv-focus");
       current = null;
     } else if (current && !document.contains(current)) {

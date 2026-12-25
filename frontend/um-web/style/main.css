@@ -3,6 +3,7 @@
 /* <html> always carries .dark; the theme says whether it holds. A viewer's own theme with a light
    background is marked data-light when it is applied. */
 @custom-variant dark (&:where(.dark:not([data-theme="light"], [data-light]) *));
+@custom-variant tv (&:is(.tv-mode *));
 @custom-variant light (&:is([data-theme="light"] *, [data-light] *));
 
 /* Inter, the reference's font: the same files next/font served, one per alphabet. */
@@ -339,3 +340,110 @@
   --color-zinc-200: #27272a;
   --color-zinc-100: #18181b;
 }
+
+/* =========================================================
+   TV: seen from the couch, worked with a remote
+   ========================================================= */
+
+/* A 1920-wide page across the room needs about twice a laptop's sizes. Everything here is sized in rem,
+   so the root size grows the layout (24px at 1920, in step with the screen), and the type scale is
+   raised on top of it: 24px is the smallest text, 28px is what is read. */
+.tv-mode {
+  font-size: 1.25vw;
+  --text-xs: 1rem;
+  --text-sm: 1.1667rem;
+  --text-base: 1.25rem;
+  --text-lg: 1.375rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.125rem;
+  --text-4xl: 2.5rem;
+  --tv-rail: 4.5rem;
+  --tv-side: 3rem;
+  --tv-top: 4.5rem;
+}
+.tv-mode :is(.text-\[9px\], .text-\[10px\], .text-\[11px\]) { font-size: 1rem; }
+/* Quiet text still has to be read from the couch. */
+.tv-mode:is([data-theme="dark"], [data-theme="midnight"], [data-theme="dim"], [data-theme="cinema"]) {
+  --muted-foreground: 215 20% 72%;
+}
+
+/* The side menu: a slim strip of icons that opens over the page, with its labels, while the remote
+   is in it. */
+.tv-mode .tv-rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 45;
+  width: var(--tv-rail);
+  overflow: hidden;
+  border-right: 0;
+  background: hsl(var(--background));
+}
+.tv-mode .tv-rail:focus-within {
+  width: 14rem;
+  background: hsl(var(--card));
+  box-shadow: 0 0 3rem rgb(0 0 0 / 0.6);
+}
+.tv-mode .tv-rail > div { height: auto; border: 0; justify-content: flex-start; padding: 2.25rem 1.5rem 0; }
+.tv-mode .tv-rail-logo { display: flex; font-size: 1.75rem; line-height: 1; }
+.tv-mode .tv-rail nav { justify-content: center; gap: 0.5rem; padding: 0 0.625rem 3rem; }
+.tv-mode .tv-rail nav a { justify-content: flex-start; gap: 1rem; padding: 0.75rem 0.875rem; font-size: 1.25rem; white-space: nowrap; }
+.tv-mode .tv-rail nav svg { width: 1.5rem; height: 1.5rem; }
+.tv-mode .tv-rail-label { display: inline; opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
+.tv-mode .tv-rail:focus-within .tv-rail-label { opacity: 1; }
+.tv-mode .site-pages { padding-left: var(--tv-rail); }
+
+/* Search, theme and account sit over the page's top right corner, not in a bar of their own. */
+.tv-mode .tv-header {
+  position: absolute;
+  top: 1.75rem;
+  right: var(--tv-side);
+  z-index: 40;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  transition: opacity 0.2s;
+}
+.tv-scrolled .tv-header { opacity: 0; pointer-events: none; }
+.tv-mode .tv-header > div > :is(a, button), .tv-mode .tv-header > div > div > button { background: rgb(0 0 0 / 0.45); color: #fff; }
+/* Nothing that matters goes in the outer 5% of the screen. */
+.tv-mode .site-pages main { padding: var(--tv-top) var(--tv-side) 2.25rem 1.5rem; }
+/* Pages start under the corner buttons, which would otherwise sit on their own. */
+.tv-mode .site-pages main > :first-child { padding-top: 0; }
+
+/* Posters: fewer across than a laptop, and a name gets two lines before it is cut. */
+.tv-mode .xl\:grid-cols-6 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tv-mode :is(.tv-row, .xl\:grid-cols-6) p.truncate {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* A row runs off the right edge, so it is plain there is more. */
+.tv-mode .tv-row { gap: 1rem; margin-right: calc(-1 * var(--tv-side)); padding-right: var(--tv-side); scrollbar-width: none; }
+.tv-mode .tv-row::-webkit-scrollbar { display: none; }
+.tv-mode .tv-skip-first > :first-child { display: none; }
+
+/* The banner on the home page: edge to edge behind the corner buttons. */
+.tv-mode .tv-banner {
+  position: relative;
+  height: 21.5rem;
+  margin: calc(-1 * var(--tv-top)) calc(-1 * var(--tv-side)) 1.25rem -1.5rem;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.tv-mode .tv-banner-image {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 70%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to top, transparent, #000 35%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to top, transparent, #000 35%);
+  mask-composite: intersect;
+}
+.tv-mode .tv-banner-text { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; width: 33rem; padding: 0 0 0.25rem 1.5rem; }

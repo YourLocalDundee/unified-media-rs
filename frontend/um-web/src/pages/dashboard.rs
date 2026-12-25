@@ -4,12 +4,13 @@ use leptos::prelude::*;
 
 use crate::api;
 use crate::auth::use_auth;
+use crate::icons;
 use crate::media::{card_image, MediaCard};
 use crate::models::{
     request_status, torrent_state_class, torrent_state_label, MediaItem, Request, Torrent,
 };
 use crate::prefs::use_prefs;
-use crate::ui::{badge, bytes, date_long};
+use crate::ui::{badge, bytes, date_long, tmdb_image};
 
 #[component]
 fn SectionHeading(
@@ -43,12 +44,17 @@ fn unavailable(message: &'static str) -> impl IntoView {
     view! { <p class="rounded-md border border-border bg-card px-4 py-3 text-sm text-muted-foreground">{message}</p> }
 }
 
+type Items = Resource<Result<Vec<MediaItem>, api::ApiError>>;
+
 #[component]
 pub fn Dashboard() -> impl IntoView {
+    let resume: Items = Resource::new(|| (), |_| api::get("/api/media/resume?limit=10"));
+    let recent: Items = Resource::new(|| (), |_| api::get("/api/media/items?limit=12"));
     view! {
-        <div class="space-y-10">
-            <ContinueWatching />
-            <RecentlyAdded />
+        <div class="space-y-10 tv:space-y-8">
+            <Featured resume recent />
+            <ContinueWatching items=resume />
+            <RecentlyAdded items=recent />
             <PendingRequests />
             <ActiveDownloads />
         </div>
@@ -56,12 +62,8 @@ pub fn Dashboard() -> impl IntoView {
 }
 
 #[component]
-fn ContinueWatching() -> impl IntoView {
+fn ContinueWatching(items: Items) -> impl IntoView {
     let prefs = use_prefs();
-    let items = Resource::new(
-        || (),
-        |_| api::get::<Vec<MediaItem>>("/api/media/resume?limit=10"),
-    );
     view! {
         <Show when=move || prefs.display.get().show_continue_watching>
             <Suspense fallback=|| skeleton("Continue Watching")>
@@ -75,8 +77,10 @@ fn ContinueWatching() -> impl IntoView {
                     if matches!(&body, Ok(list) if list.is_empty()) {
                         return ().into_any();
                     }
+                    // On a TV the first one is the banner above.
+                    let only_one = matches!(&body, Ok(list) if list.len() == 1);
                     view! {
-                        <section>
+                        <section class=if only_one { "tv:hidden" } else { "" }>
                             <SectionHeading title="Continue Watching" view_all="/history" />
                             {match body {
                                 Err(_) => unavailable("Media server unavailable — cannot load continue watching.").into_any(),
@@ -84,7 +88,7 @@ fn ContinueWatching() -> impl IntoView {
                                     let limit = match prefs.display.get().carousel_limit { 0 => list.len(), n => n };
                                     let visible: Vec<_> = list.into_iter().take(limit).collect();
                                     view! {
-                                        <div class="flex gap-4 overflow-x-auto pb-2">
+                                        <div class="tv-row tv-skip-first flex gap-4 overflow-x-auto pb-2">
                                             {visible.into_iter().map(continue_card).collect_view()}
                                         </div>
                                     }
@@ -97,6 +101,112 @@ fn ContinueWatching() -> impl IntoView {
                 })}
             </Suspense>
         </Show>
+    }
+}
+
+/// A section with nothing to list and no failure to tell about only takes room on a TV.
+fn section_class<T>(result: &Result<Vec<T>, api::ApiError>) -> &'static str {
+    match result {
+        Ok(list) if !list.is_empty() => "",
+        Err(err) if err.status != 401 => "",
+        _ => "tv:hidden",
+    }
+}
+
+/// The TV's banner: what was being watched, or else the newest title, across the top of the page.
+/// Drawn on every screen and shown on a TV only, where one big thing to look at takes the place of
+/// a short row and the space beside it.
+#[component]
+fn Featured(resume: Items, recent: Items) -> impl IntoView {
+    let prefs = use_prefs();
+    view! {
+        <Suspense fallback=|| view! { <div class="tv-banner hidden tv:block animate-pulse bg-muted"></div> }>
+            {move || {
+                let (resume, recent) = (resume.get()?, recent.get()?);
+                let p = prefs.display.get();
+                let first = |on: bool, list: Result<Vec<MediaItem>, api::ApiError>| {
+                    list.ok().filter(|_| on)?.into_iter().next()
+                };
+                first(p.show_continue_watching, resume)
+                    .map(|item| (item, true))
+                    .or_else(|| first(p.show_recently_added, recent).map(|item| (item, false)))
+                    .map(|(item, started)| banner(item, started))
+            }}
+        </Suspense>
+    }
+}
+
+/// `1h 12m left`, `48m left`.
+fn time_left(position: i64, runtime: i64) -> Option<String> {
+    let minutes = (runtime - position) / 600_000_000;
+    (position > 0 && minutes > 0).then(|| match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m}m left"),
+        (h, m) => format!("{h}h {m}m left"),
+    })
+}
+
+fn banner(item: MediaItem, started: bool) -> impl IntoView {
+    let series = item.series.clone().unwrap_or_default();
+    // An episode's own picture is a still; its show's makes the better banner.
+    let image = tmdb_image(series.backdrop_path.as_deref(), "w1280")
+        .or_else(|| tmdb_image(item.backdrop_path.as_deref(), "w1280"));
+    let title = if series.title.is_empty() {
+        item.title.clone()
+    } else {
+        series.title.clone()
+    };
+    let (position, runtime) = (
+        item.position_ticks.unwrap_or(0),
+        item.runtime_ticks.unwrap_or(0),
+    );
+    let mut facts: Vec<String> = Vec::new();
+    if item.kind == "episode" {
+        facts.extend(item.episode_code());
+        facts.extend(item.episode_title.clone());
+    } else {
+        facts.extend(item.year.map(|y| y.to_string()));
+    }
+    facts.extend(time_left(position, runtime));
+    let progress = (started && runtime > 0)
+        .then(|| (position as f64 / runtime as f64 * 100.0).clamp(0.0, 100.0));
+    let href = if item.kind == "series" {
+        format!("/library/{}", item.id)
+    } else {
+        format!("/play/{}", item.id)
+    };
+    let action = match (started, item.kind.as_str()) {
+        (true, _) => "Resume",
+        (_, "series") => "View",
+        _ => "Play",
+    };
+    let kicker = if started {
+        "Last Watched"
+    } else {
+        "Recently Added"
+    };
+    view! {
+        <section class="tv-banner hidden tv:flex">
+            {image.map(|src| view! { <img src=src alt="" loading="lazy" class="tv-banner-image" /> })}
+            <div class="tv-banner-text">
+                <p class="text-sm font-semibold text-primary">{kicker}</p>
+                <h1 class="text-4xl font-bold leading-tight line-clamp-2">{title}</h1>
+                <p class="text-base text-foreground/80">{facts.join(" · ")}</p>
+                {item.overview.filter(|o| !o.is_empty()).map(|o| view! { <p class="text-sm text-foreground/80 line-clamp-2">{o}</p> })}
+                {progress.map(|pct| view! {
+                    <div class="h-1.5 w-80 overflow-hidden rounded-full bg-white/25">
+                        <div class="h-full rounded-full bg-primary" style=format!("width: {pct:.0}%")></div>
+                    </div>
+                })}
+                <div class="mt-1 flex gap-3">
+                    <a href=href data-tv-first="" class="flex items-center gap-2 rounded-lg bg-primary px-6 py-2 text-base font-semibold text-primary-foreground">
+                        {icons::play("h-5 w-5 fill-current")} {action}
+                    </a>
+                    {started.then(|| view! {
+                        <a href="/history" class="flex items-center rounded-lg bg-black/50 px-5 py-2 text-base font-medium text-white">"History"</a>
+                    })}
+                </div>
+            </div>
+        </section>
     }
 }
 
@@ -140,18 +250,14 @@ fn continue_card(item: MediaItem) -> impl IntoView {
                 show_type_badge=p.show_type_badge
                 show_year=p.show_year
             />
-            {subtitle.map(|s| view! { <p class="text-xs text-zinc-500 mt-1 truncate max-w-[213px] sm:max-w-[284px]">{s}</p> })}
+            {subtitle.map(|s| view! { <p class="text-xs text-zinc-500 mt-1 truncate max-w-[213px] sm:max-w-[284px] tv:max-w-[17rem]">{s}</p> })}
         </div>
     }
 }
 
 #[component]
-fn RecentlyAdded() -> impl IntoView {
+fn RecentlyAdded(items: Items) -> impl IntoView {
     let prefs = use_prefs();
-    let items = Resource::new(
-        || (),
-        |_| api::get::<Vec<MediaItem>>("/api/media/items?limit=12"),
-    );
     view! {
         <Show when=move || prefs.display.get().show_recently_added>
             <Suspense fallback=|| skeleton("Recently Added")>
@@ -170,7 +276,7 @@ fn RecentlyAdded() -> impl IntoView {
                         view! {
                             <section>
                                 <SectionHeading title="Recently Added" view_all="/library" />
-                                <div class="flex gap-4 overflow-x-auto pb-2">
+                                <div class="tv-row flex gap-4 overflow-x-auto pb-2">
                                     {list
                                         .into_iter()
                                         .take(limit)
@@ -210,8 +316,8 @@ fn PendingRequests() -> impl IntoView {
     );
     view! {
         <Suspense fallback=|| skeleton("Pending Requests")>
-            {move || requests.get().map(|result| view! {
-                <section>
+            {move || requests.get().map(|result| { let class = section_class(&result); view! {
+                <section class=class>
                     <SectionHeading title="Pending Requests" view_all="/requests" />
                     {match result {
                         Err(err) if err.status == 401 => view! { <p class="text-sm text-muted-foreground">"No pending requests."</p> }.into_any(),
@@ -227,7 +333,7 @@ fn PendingRequests() -> impl IntoView {
                             .into_any(),
                     }}
                 </section>
-            })}
+            }})}
         </Suspense>
     }
 }
@@ -293,8 +399,9 @@ fn ActiveDownloads() -> impl IntoView {
 }
 
 fn active_downloads(result: Result<Vec<Torrent>, api::ApiError>) -> impl IntoView {
+    let class = section_class(&result);
     view! {
-        <section>
+        <section class=class>
             <SectionHeading title="Active Downloads" view_all="/downloads" />
             {match result {
                 Err(_) => unavailable("UMT unavailable.").into_any(),
@@ -334,5 +441,25 @@ fn torrent_row(t: Torrent) -> impl IntoView {
                 <div class="h-full rounded-full bg-primary transition-all duration-500" style=format!("width: {pct}%")></div>
             </div>
         </li>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::time_left;
+
+    #[test]
+    fn time_left_reads_plainly() {
+        const MINUTE: i64 = 600_000_000;
+        assert_eq!(
+            time_left(10 * MINUTE, 58 * MINUTE).as_deref(),
+            Some("48m left")
+        );
+        assert_eq!(
+            time_left(8 * MINUTE, 80 * MINUTE).as_deref(),
+            Some("1h 12m left")
+        );
+        assert_eq!(time_left(0, 80 * MINUTE), None);
+        assert_eq!(time_left(80 * MINUTE, 80 * MINUTE), None);
     }
 }
