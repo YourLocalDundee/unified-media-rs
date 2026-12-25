@@ -1666,17 +1666,17 @@ async fn purge_media(
         return error(StatusCode::BAD_REQUEST, "id is required");
     }
 
-    let roots = um_storage::MediaRoots::from_env();
     let downloads = state
         .downloads
         .as_ref()
         .map(|client| client.as_ref() as &dyn um_clients::download::DownloadClient);
 
-    let summary = match um_storage::purge_media_item(&state.pool, &roots, downloads, &id).await {
-        Ok(Some(summary)) => summary,
-        Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
-        Err(err) => return server_error("purging a library title", err),
-    };
+    let summary =
+        match um_storage::purge_media_item(&state.pool, &state.media_roots, downloads, &id).await {
+            Ok(Some(summary)) => summary,
+            Ok(None) => return error(StatusCode::NOT_FOUND, "Not found"),
+            Err(err) => return server_error("purging a library title", err),
+        };
 
     audit(
         &state,

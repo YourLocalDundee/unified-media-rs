@@ -408,3 +408,56 @@ async fn a_picked_release_is_stored_with_its_link_and_listed_without() {
         assert!(!body.to_string().contains("sekrit"), "{body}");
     }
 }
+
+/// A pack the client refuses covers nothing: its episodes are queued like any other gap.
+#[tokio::test]
+async fn the_episodes_of_a_pack_that_failed_are_queued() {
+    let refused = "f".repeat(40);
+    let harness = harness(
+        json!([
+            found("[Group] A Show - 422-424 [1080p]", HASH, 3_000_000_000),
+            found("[Group] A Show - 425-427 [1080p]", &refused, 3_000_000_000),
+        ]),
+        200,
+    )
+    .await;
+    Mock::given(path("/api/v2/torrents/add"))
+        .and(wiremock::matchers::body_string_contains(&refused))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&harness._client)
+        .await;
+    let episodes: Vec<Value> = (422..=428).map(|e| json!({ "s": 13, "e": e })).collect();
+
+    let (status, body) = send(
+        &harness.app,
+        admin(
+            "POST",
+            "/api/grab/season",
+            Some(json!({
+                "tmdbId": 55, "title": "A Show", "mode": "episodes",
+                "arc": { "name": "Impel Down", "episodes": episodes },
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["packsGrabbed"], 1, "{body}");
+    assert_eq!(body["coveredByPacks"], 3, "{body}");
+    assert_eq!(body["queued"], 4, "{body}");
+    let waiting: Vec<String> = sqlx::query_scalar(
+        "SELECT scope_episodes FROM monitored_items WHERE status = 'wanted' ORDER BY id",
+    )
+    .fetch_all(harness.db.pool())
+    .await
+    .expect("items");
+    let waiting: Vec<i64> = waiting
+        .iter()
+        .map(|raw| {
+            serde_json::from_str::<Value>(raw).expect("json")[0]["e"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(waiting, [425, 426, 427, 428]);
+}

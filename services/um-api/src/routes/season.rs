@@ -32,6 +32,7 @@
 //! the same title rather than colliding with it, and a failure to write it **never fails the
 //! grab** — the torrent is already moving by then, and losing the bookkeeping is the smaller harm.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -430,7 +431,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
     };
     let wanted: Vec<(i64, i64)> = episodes.iter().map(Episode::pair).collect();
     let absolute = absolute_seasons(state, context.tmdb_id, &episodes).await;
-    let (chosen, covered) = match um_grab::find_covering_packs(
+    let (chosen, _) = match um_grab::find_covering_packs(
         &state.pool,
         indexer,
         &context.title,
@@ -450,6 +451,9 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
     // Each chosen pack becomes its own grabbed item, scoped to what it covers, so the importer can
     // find every pack by its own hash.
     let mut packs_grabbed = 0_u32;
+    // What the packs that were really taken cover. An episode of one that failed is searched for on
+    // its own like any other.
+    let mut covered: HashSet<(i64, i64)> = HashSet::new();
     for pack in &chosen {
         let url = if pack.release.magnet_url.is_empty() {
             pack.release.download_url.clone()
@@ -504,6 +508,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
         let _ =
             um_db::writes::monitored_items::set_status(&state.pool, item_id, "grabbed", now).await;
         packs_grabbed += 1;
+        covered.extend(covered_eps.iter().map(Episode::pair));
     }
 
     // One wanted item per episode no pack covered; the tick grabs those singles.

@@ -243,18 +243,36 @@ async fn remove(
         return error(StatusCode::FORBIDDEN, "Forbidden");
     }
 
+    let (shared_torrent, shared_folder) = match books::shared_with_others(&state.pool, &book).await
+    {
+        Ok(shared) => shared,
+        Err(err) => return server_error("reading what other books hold", err),
+    };
+
     let mut problems = Vec::new();
-    if let Some(hash) = book.info_hash.as_deref().filter(|hash| !hash.is_empty()) {
+    // What another book request also holds is not this one's to delete.
+    if let Some(hash) = book
+        .info_hash
+        .as_deref()
+        .filter(|hash| !hash.is_empty() && !shared_torrent)
+    {
         match state.downloads.as_ref() {
             Some(client) => {
-                if let Err(err) = client.delete_torrents(&[hash.to_string()], true).await {
+                if let Err(err) = client
+                    .delete_torrents(&[hash.to_string()], !shared_folder)
+                    .await
+                {
                     problems.push(format!("torrent: {err}"));
                 }
             }
             None => problems.push("torrent: no download client is configured".to_string()),
         }
     }
-    if let Some(folder) = book.file_path.as_deref().filter(|path| !path.is_empty()) {
+    if let Some(folder) = book
+        .file_path
+        .as_deref()
+        .filter(|path| !path.is_empty() && !shared_folder)
+    {
         if let Err(err) =
             um_storage::remove_book_folder(&um_storage::books_root(), FsPath::new(folder))
         {

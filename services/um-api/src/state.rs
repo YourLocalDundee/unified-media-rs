@@ -53,6 +53,8 @@ pub struct AppState {
     pub mailer: crate::mail::Mailer,
     /// Where an address is, for the audit trail.
     pub geo: um_auth::geo::GeoLookup,
+    /// The library's folders (`MEDIA_ROOTS`), which decide what a delete may take from disk.
+    pub media_roots: um_storage::MediaRoots,
     /// Where the app is reached, for the link in a reset mail (`NEXT_PUBLIC_APP_URL`).
     pub app_url: String,
     /// `main` attaches one that is saved to the database, so a restart does not forgive a limit
@@ -84,6 +86,7 @@ impl AppState {
             vapid: None,
             mailer: crate::mail::Mailer::default(),
             geo: um_auth::geo::GeoLookup::default(),
+            media_roots: um_storage::MediaRoots::from_env(),
             app_url: "http://localhost:3001".to_owned(),
             rate_limiter: RateLimiter::new(),
             started_at: std::time::Instant::now(),
@@ -143,6 +146,12 @@ impl AppState {
     /// Attach a download client.
     pub fn with_downloads(mut self, downloads: Option<Arc<dyn TorrentDetail>>) -> Self {
         self.downloads = downloads;
+        self
+    }
+
+    /// Use these library folders rather than the environment's.
+    pub fn with_media_roots(mut self, roots: um_storage::MediaRoots) -> Self {
+        self.media_roots = roots;
         self
     }
 

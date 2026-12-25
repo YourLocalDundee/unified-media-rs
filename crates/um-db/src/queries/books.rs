@@ -213,3 +213,19 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<bool> {
         .await?;
     Ok(done.rows_affected() == 1)
 }
+
+/// Whether another book request holds the same release, and whether another one's files are in the
+/// same folder: Open Library can list one book as two works, and both then get the same folder.
+pub async fn shared_with_others(pool: &SqlitePool, book: &BookRequest) -> Result<(bool, bool)> {
+    Ok(sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM book_requests
+                         WHERE id <> ?1 AND info_hash <> '' AND lower(info_hash) = lower(?2)),
+                EXISTS (SELECT 1 FROM book_requests
+                         WHERE id <> ?1 AND file_path <> '' AND file_path = ?3)",
+    )
+    .bind(book.id)
+    .bind(book.info_hash.as_deref())
+    .bind(book.file_path.as_deref())
+    .fetch_one(pool)
+    .await?)
+}
