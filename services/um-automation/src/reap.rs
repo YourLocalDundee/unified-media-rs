@@ -147,6 +147,11 @@ pub fn plan(
         if !hard_error && torrent.state != "stalledDL" {
             continue;
         }
+        // Everything was downloaded, so the error is about where the files are now. Removing the
+        // torrent would delete them.
+        if torrent.progress >= 1.0 {
+            continue;
+        }
 
         // Age from the later of our grab and the client's add, so a torrent that was re-added, or
         // grabbed just now against a client that has had it for hours, is never reaped early.
@@ -189,17 +194,28 @@ pub async fn reap(
         }
     };
 
-    let grabbed: HashMap<String, GrabbedLink> = queries::grab_history::grabbed_links(pool)
-        .await?
-        .into_iter()
-        .filter(|link| !link.info_hash.is_empty())
-        .map(|link| (link.info_hash.to_lowercase(), link))
-        .collect();
+    // One release can be what several items are waiting for. The latest grab decides its age, and
+    // every one of them is searched for again when it goes.
+    let mut grabbed: HashMap<String, GrabbedLink> = HashMap::new();
+    let mut waiting: HashMap<String, Vec<i64>> = HashMap::new();
+    for link in queries::grab_history::grabbed_links(pool).await? {
+        if link.info_hash.is_empty() {
+            continue;
+        }
+        let hash = link.info_hash.to_lowercase();
+        waiting.entry(hash.clone()).or_default().push(link.item_id);
+        match grabbed.get(&hash) {
+            Some(known) if known.grabbed_at >= link.grabbed_at => {}
+            _ => {
+                grabbed.insert(hash, link);
+            }
+        }
+    }
 
     let targets = plan(&torrents, &grabbed, config, now_ms);
     let mut reaped = 0;
     for target in targets {
-        if let Err(err) = reap_one(pool, client, &target, config, now_ms).await {
+        if let Err(err) = reap_one(pool, client, &target, &waiting, config, now_ms).await {
             // Per item, not per pass: one torrent the client will not let go of must not strand the
             // rest. The item stays `grabbed` and comes back next tick, and the blocklist entry —
             // written first, and idempotent — already stops it being grabbed again meanwhile.
@@ -220,6 +236,7 @@ async fn reap_one(
     pool: &SqlitePool,
     client: &dyn TorrentRemover,
     target: &ReapTarget,
+    waiting: &HashMap<String, Vec<i64>>,
     config: ReapConfig,
     now_ms: i64,
 ) -> anyhow::Result<()> {
@@ -235,11 +252,59 @@ async fn reap_one(
     .await?;
     client.delete_torrent(&target.hash).await?;
 
-    let Some(item_id) = target.item_id else {
+    let items = waiting.get(&target.hash.to_lowercase());
+    let Some(items) = items.filter(|items| !items.is_empty()) else {
         info!(hash = %target.hash, name = %target.name, reason = %target.reason, "removed an orphaned torrent");
         return Ok(());
     };
+    for &item_id in items {
+        if !back_from_upgrade(pool, item_id, &target.hash, now_ms).await? {
+            search_again(pool, item_id, target, config, now_ms).await?;
+        }
+    }
+    Ok(())
+}
 
+/// When the stalled release was an upgrade, give up on the upgrade and keep the copy the item has:
+/// it goes back to `imported`. Left open, the upgrade would be finished by whatever was grabbed
+/// next, and the good copy deleted for it.
+async fn back_from_upgrade(
+    pool: &SqlitePool,
+    item_id: i64,
+    hash: &str,
+    now_ms: i64,
+) -> anyhow::Result<bool> {
+    let upgrade = queries::pending_upgrades::pending(pool)
+        .await?
+        .into_iter()
+        .find(|row| row.item_id == item_id && row.new_info_hash.eq_ignore_ascii_case(hash));
+    let Some(upgrade) = upgrade else {
+        return Ok(false);
+    };
+    writes::pending_upgrades::finish(pool, upgrade.id, "failed", now_ms).await?;
+    writes::grab_history::supersede(pool, item_id, hash, now_ms).await?;
+    if queries::media::movie_file_paths(pool, upgrade.tmdb_id)
+        .await?
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    writes::monitored_items::set_status(pool, item_id, "imported", now_ms).await?;
+    info!(
+        item_id,
+        "the upgrade stalled; keeping the copy already in the library"
+    );
+    Ok(true)
+}
+
+/// Put an item back in the search queue, or park it once it has burned through its attempts.
+async fn search_again(
+    pool: &SqlitePool,
+    item_id: i64,
+    target: &ReapTarget,
+    config: ReapConfig,
+    now_ms: i64,
+) -> anyhow::Result<()> {
     // One grab_history row per successful grab, so the row count is how many distinct releases this
     // title has tried.
     let attempts = queries::grab_history::attempts_for_item(pool, item_id).await?;
