@@ -492,7 +492,7 @@ pub fn TorrentPick(
 
     let filter_btn = |active: bool| {
         if active {
-            "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-white text-black ring-1 ring-zinc-400"
+            "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400"
         } else {
             "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
         }
@@ -501,7 +501,7 @@ pub fn TorrentPick(
 
     view! {
         <Portal>
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" on:click=move |_| on_close.run(())>
+        <div class="site-pages fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" on:click=move |_| on_close.run(())>
             <div
                 use:focus_trap=on_close
                 role="dialog"
@@ -568,9 +568,9 @@ pub fn TorrentPick(
                             bind:value=query
                             autofocus
                             placeholder="Search torrent sites…"
-                            class="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                            class="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white light:text-foreground placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-500"
                         />
-                        <button type="submit" disabled=move || loading.get() class="rounded-lg bg-zinc-700 hover:bg-zinc-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 transition-colors">
+                        <button type="submit" disabled=move || loading.get() class="rounded-lg bg-zinc-700 hover:bg-zinc-600 px-4 py-2 text-sm font-medium text-white light:text-foreground disabled:opacity-50 transition-colors">
                             {move || if loading.get() { "Searching…" } else { "Search" }}
                         </button>
                     </form>
@@ -598,7 +598,7 @@ pub fn TorrentPick(
                             {[("seeders", "Seeds"), ("size", "Size"), ("age", "Newest"), ("score", "Score")].into_iter().map(|(k, label)| view! {
                                 <button
                                     on:click=move |_| sort.set(k)
-                                    class=move || if sort.get() == k { "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-600 text-white" } else { "rounded px-2 py-0.5 text-xs font-medium transition-colors text-zinc-500 hover:text-foreground" }
+                                    class=move || if sort.get() == k { "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-600 text-white light:text-foreground" } else { "rounded px-2 py-0.5 text-xs font-medium transition-colors text-zinc-500 hover:text-foreground" }
                                 >
                                     {label}
                                 </button>
@@ -612,7 +612,7 @@ pub fn TorrentPick(
                     <Show when=move || loading.get()>
                         <div class="flex items-center justify-center h-40 text-zinc-500 text-sm">"Searching all indexers…"</div>
                     </Show>
-                    {move || error.get().map(|e| view! { <div class="flex items-center justify-center h-40 text-red-400 text-sm">{e}</div> })}
+                    {move || error.get().map(|e| view! { <div class="flex items-center justify-center h-40 text-red-400 light:text-red-700 text-sm">{e}</div> })}
                     <Show when=move || !loading.get() && searched.get() && error.get().is_none() && visible.get().is_empty()>
                         <div class="flex items-center justify-center h-40 text-zinc-500 text-sm">"No results found. Try a different search or filter."</div>
                     </Show>
@@ -646,7 +646,7 @@ pub fn TorrentPick(
                                         view! {
                                             <tr
                                                 on:click=move |_| toggle()
-                                                class=move || if selected() { "border-b border-zinc-800/50 cursor-pointer transition-colors bg-blue-900/20 border-blue-800/50" } else { "border-b border-zinc-800/50 cursor-pointer transition-colors hover:bg-muted/60" }
+                                                class=move || if selected() { "border-b border-zinc-800/50 cursor-pointer transition-colors bg-blue-900/20 light:bg-blue-100 border-blue-800/50" } else { "border-b border-zinc-800/50 cursor-pointer transition-colors hover:bg-muted/60" }
                                             >
                                                 <td class="py-2.5 pl-4 pr-2">
                                                     <div class=move || if selected() { "h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center shrink-0 border-blue-400 bg-blue-400" } else { "h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center shrink-0 border-zinc-600" }>
@@ -662,7 +662,7 @@ pub fn TorrentPick(
                                                 </td>
                                                 <td class="py-2.5 px-2 hidden sm:table-cell"><span class="text-xs text-zinc-500 truncate block max-w-[130px]">{s(&r, "indexerName")}</span></td>
                                                 <td class="py-2.5 px-2 text-right">
-                                                    <span class=format!("text-xs font-medium {}", if seeds > 50 { "text-green-400 [[data-theme=light]_&]:text-green-700" } else if seeds > 5 { "text-yellow-400 [[data-theme=light]_&]:text-yellow-800" } else { "text-red-400 [[data-theme=light]_&]:text-red-700" })>{seeds}</span>
+                                                    <span class=format!("text-xs font-medium {}", if seeds > 50 { "text-green-400 light:text-green-700" } else if seeds > 5 { "text-yellow-400 light:text-yellow-800" } else { "text-red-400 light:text-red-700" })>{seeds}</span>
                                                 </td>
                                                 <td class="py-2.5 px-2 text-right hidden md:table-cell"><span class="text-xs text-zinc-500">{size(n(&r, "size"))}</span></td>
                                                 <td class="py-2.5 px-2 text-right hidden lg:table-cell">
@@ -748,7 +748,7 @@ pub fn TorrentPick(
                             <p class="text-[10px] text-muted-foreground">"Interactive picks always go to admin queue regardless of retention."</p>
                         </div>
                         <div class="flex gap-2 items-center self-end sm:self-auto">
-                            {move || local_error.get().map(|e| view! { <span class="text-xs text-red-400 max-w-[180px]">{e}</span> })}
+                            {move || local_error.get().map(|e| view! { <span class="text-xs text-red-400 light:text-red-700 max-w-[180px]">{e}</span> })}
                             <button on:click=move |_| on_close.run(()) class="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-muted transition-colors">"Cancel"</button>
                             <button
                                 on:click=move |_| submit()
@@ -960,7 +960,7 @@ pub fn GrabConfirm(
         )
     }));
     let btn_main = "flex-1 rounded-md bg-sky-700 px-3 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-50";
-    let btn_alt = "flex-1 rounded-md bg-zinc-700 px-3 py-2 text-sm text-white hover:bg-zinc-600 disabled:opacity-50";
+    let btn_alt = "flex-1 rounded-md bg-zinc-700 px-3 py-2 text-sm text-white light:text-foreground hover:bg-zinc-600 disabled:opacity-50";
     let btn_cancel =
         "rounded-md border border-zinc-700 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-800";
 
@@ -982,7 +982,7 @@ pub fn GrabConfirm(
             }
         >
             <Portal>
-            <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>
+            <div class="site-pages fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| on_close.run(())>
                 <div use:focus_trap=on_close role="dialog" aria-modal="true" aria-labelledby="grab-confirm-title" on:click=|ev| ev.stop_propagation() class="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
                     <div class="mb-4 flex items-start justify-between">
                         <div>
@@ -996,8 +996,8 @@ pub fn GrabConfirm(
 
                     {move || grabbed_title.get().map(|title| view! {
                         <div class="flex flex-col gap-3">
-                            <p class="rounded-md bg-green-900/40 px-3 py-2 text-xs text-green-300">{format!("Sent to your download client — downloading now. {title}")}</p>
-                            <button on:click=move |_| on_close.run(()) class="rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-600">"Close"</button>
+                            <p class="rounded-md bg-green-900/40 light:bg-green-100 px-3 py-2 text-xs text-green-300 light:text-green-800">{format!("Sent to your download client — downloading now. {title}")}</p>
+                            <button on:click=move |_| on_close.run(()) class="rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white light:text-foreground hover:bg-zinc-600">"Close"</button>
                         </div>
                     })}
 
@@ -1007,8 +1007,8 @@ pub fn GrabConfirm(
 
                     <Show when=move || grabbed_title.get().is_none() && !loading.get() && !refreshing.get() && !load_error.get().is_empty()>
                         <div class="flex flex-col gap-2">
-                            <p class="rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{move || load_error.get()}</p>
-                            <button on:click=move |_| load.with_value(|l| l(false)) class="rounded-md bg-zinc-700 px-3 py-2 text-sm text-white hover:bg-zinc-600">"Try again"</button>
+                            <p class="rounded-md bg-red-900/40 light:bg-red-100 px-3 py-2 text-xs text-red-300 light:text-red-800">{move || load_error.get()}</p>
+                            <button on:click=move |_| load.with_value(|l| l(false)) class="rounded-md bg-zinc-700 px-3 py-2 text-sm text-white light:text-foreground hover:bg-zinc-600">"Try again"</button>
                         </div>
                     </Show>
 
@@ -1044,7 +1044,7 @@ pub fn GrabConfirm(
                                             <span class="text-xs leading-tight text-zinc-200 line-clamp-3">{title.clone()}</span>
                                         </div>
                                         <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                            <span class={if seeds > 0 { "text-zinc-400" } else { "text-red-400" }}>{format!("{seeds} seed{}", if seeds == 1 { "" } else { "s" })}</span>
+                                            <span class={if seeds > 0 { "text-zinc-400" } else { "text-red-400 light:text-red-700" }}>{format!("{seeds} seed{}", if seeds == 1 { "" } else { "s" })}</span>
                                             <span class="text-zinc-600">"·"</span>
                                             <span class="text-zinc-500">{size(n(&r, "size"))}</span>
                                             <span class="text-zinc-600">"·"</span>
@@ -1053,26 +1053,26 @@ pub fn GrabConfirm(
                                             <span class="text-zinc-500">{s(&r, "indexerName")}</span>
                                             <span class="text-zinc-600">"·"</span>
                                             <span class="text-zinc-500">{format!("score {}", n(&candidate, "score").round())}</span>
-                                            {(lang_pref != "any" && lang(&title) == Some(lang_pref.as_str())).then(|| view! { <span class="rounded bg-emerald-900/50 px-1 py-0.5 text-emerald-300">"✓ your language"</span> })}
-                                            {(audio_pref != "any" && audio(&title) == Some(audio_pref.as_str())).then(|| view! { <span class="rounded bg-emerald-900/50 px-1 py-0.5 text-emerald-300">"✓ your audio"</span> })}
+                                            {(lang_pref != "any" && lang(&title) == Some(lang_pref.as_str())).then(|| view! { <span class="rounded bg-emerald-900/50 light:bg-emerald-100 px-1 py-0.5 text-emerald-300 light:text-emerald-800">"✓ your language"</span> })}
+                                            {(audio_pref != "any" && audio(&title) == Some(audio_pref.as_str())).then(|| view! { <span class="rounded bg-emerald-900/50 light:bg-emerald-100 px-1 py-0.5 text-emerald-300 light:text-emerald-800">"✓ your audio"</span> })}
                                             {gates.into_iter().map(|g| {
                                                 let label = match g.as_str() { "blocklisted" => "blocklisted".to_owned(), "dead" => "no seeders".to_owned(), "sample" => "sample".to_owned(), "oversize" => "oversize".to_owned(), other => other.to_owned() };
-                                                view! { <span class="rounded bg-amber-900/50 px-1 py-0.5 text-amber-300">{label}</span> }
+                                                view! { <span class="rounded bg-amber-900/50 light:bg-amber-100 px-1 py-0.5 text-amber-300 light:text-amber-800">{label}</span> }
                                             }).collect_view()}
-                                            {(!upscale.is_empty()).then(|| view! { <span class="rounded bg-orange-900/50 px-1 py-0.5 text-orange-300" title=upscale.clone()>"⚠ possible fake 4K"</span> })}
-                                            {(seeds <= 0).then(|| view! { <span class="rounded bg-red-900/50 px-1 py-0.5 text-red-300">"0 seeders"</span> })}
+                                            {(!upscale.is_empty()).then(|| view! { <span class="rounded bg-orange-900/50 light:bg-orange-100 px-1 py-0.5 text-orange-300 light:text-orange-800" title=upscale.clone()>"⚠ possible fake 4K"</span> })}
+                                            {(seeds <= 0).then(|| view! { <span class="rounded bg-red-900/50 light:bg-red-100 px-1 py-0.5 text-red-300 light:text-red-800">"0 seeders"</span> })}
                                         </div>
                                     </div>
                                     {move || if pending_override.get() {
                                         let c = for_override.clone();
                                         view! {
-                                            <div class="flex flex-col gap-2 rounded-md bg-amber-900/20 p-3 ring-1 ring-amber-700/40">
-                                                <p class="text-xs text-amber-200">"This release is gated or has no seeders — auto-pick would have skipped it. Grab it anyway?"</p>
+                                            <div class="flex flex-col gap-2 rounded-md bg-amber-900/20 light:bg-amber-100 p-3 ring-1 ring-amber-700/40">
+                                                <p class="text-xs text-amber-200 light:text-amber-800">"This release is gated or has no seeders — auto-pick would have skipped it. Grab it anyway?"</p>
                                                 <div class="flex gap-2">
                                                     <button disabled=move || grabbing.get() on:click=move |_| commit(c.clone(), true) class="flex-1 rounded-md bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50">
                                                         {move || if grabbing.get() { "Grabbing…" } else { "Yes, grab anyway" }}
                                                     </button>
-                                                    <button disabled=move || grabbing.get() on:click=move |_| pending_override.set(false) class="flex-1 rounded-md bg-zinc-700 px-3 py-2 text-sm text-white hover:bg-zinc-600">"Back"</button>
+                                                    <button disabled=move || grabbing.get() on:click=move |_| pending_override.set(false) class="flex-1 rounded-md bg-zinc-700 px-3 py-2 text-sm text-white light:text-foreground hover:bg-zinc-600">"Back"</button>
                                                 </div>
                                             </div>
                                         }
@@ -1082,7 +1082,7 @@ pub fn GrabConfirm(
                                         view! {
                                             <div class="flex flex-col gap-2">
                                                 <Show when=move || !grab_error.get().is_empty()>
-                                                    <p class="rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{move || grab_error.get()}</p>
+                                                    <p class="rounded-md bg-red-900/40 light:bg-red-100 px-3 py-2 text-xs text-red-300 light:text-red-800">{move || grab_error.get()}</p>
                                                 </Show>
                                                 <div class="flex gap-2">
                                                     <button
@@ -1109,7 +1109,7 @@ pub fn GrabConfirm(
                         }
                         None if !revealed.get() && !tier("tier2").is_empty() => view! {
                             <div class="flex flex-col gap-2">
-                                <p class="rounded-md bg-amber-900/30 px-3 py-2 text-xs text-amber-200">"No more clean, seeded releases. Remaining options failed a gate or have no seeds."</p>
+                                <p class="rounded-md bg-amber-900/30 light:bg-amber-100 px-3 py-2 text-xs text-amber-200 light:text-amber-800">"No more clean, seeded releases. Remaining options failed a gate or have no seeds."</p>
                                 <div class="flex gap-2">
                                     <button on:click=move |_| revealed.set(true) class="flex-1 rounded-md bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-600">"Show gated/dead anyway"</button>
                                     <button on:click=move |_| manual.set(true) class=btn_alt>"Search manually"</button>

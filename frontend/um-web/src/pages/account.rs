@@ -53,7 +53,7 @@ fn rule_list(rules: Vec<(bool, &'static str)>) -> impl IntoView {
     view! {
         <ul class="mt-2 space-y-1">
             {rules.into_iter().map(|(pass, label)| view! {
-                <li class=format!("flex items-center gap-1.5 text-xs {}", if pass { "text-green-400 [[data-theme=light]_&]:text-green-700" } else { "text-red-400 [[data-theme=light]_&]:text-red-700" })>
+                <li class=format!("flex items-center gap-1.5 text-xs {}", if pass { "text-green-400 light:text-green-700" } else { "text-red-400 light:text-red-700" })>
                     {if pass { icons::check("h-3 w-3").into_any() } else { icons::x("h-3 w-3").into_any() }}
                     {label}
                 </li>
@@ -67,7 +67,7 @@ fn match_note(new: RwSignal<String>, confirm: RwSignal<String>) -> impl IntoView
         let c = confirm.get();
         (!c.is_empty()).then(|| {
             let ok = c == new.get();
-            view! { <p class=format!("mt-1 text-xs {}", if ok { "text-green-400 [[data-theme=light]_&]:text-green-700" } else { "text-red-400 [[data-theme=light]_&]:text-red-700" })>{if ok { "Passwords match" } else { "Passwords do not match" }}</p> }
+            view! { <p class=format!("mt-1 text-xs {}", if ok { "text-green-400 light:text-green-700" } else { "text-red-400 light:text-red-700" })>{if ok { "Passwords match" } else { "Passwords do not match" }}</p> }
         })
     }
 }
@@ -127,11 +127,11 @@ pub fn Forgot() -> impl IntoView {
         if sent.get() {
             view! {
                 <div class="text-center space-y-4">
-                    <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-500/10">{icons::check_circle2("h-7 w-7 text-green-400 [[data-theme=light]_&]:text-green-700")}</div>
+                    <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-500/10">{icons::check_circle2("h-7 w-7 text-green-400 light:text-green-700")}</div>
                     <div>
                         <p class="text-sm text-foreground font-medium">"Reset link sent"</p>
                         <p class="text-xs text-muted-foreground mt-1">"If " <strong>{email.get()}</strong> " is registered, a reset link will arrive within a few minutes. Check your spam folder."</p>
-                        <p class="text-xs text-yellow-400 [[data-theme=light]_&]:text-yellow-800 mt-2">"No SMTP configured? Check Docker logs for the link."</p>
+                        <p class="text-xs text-yellow-400 light:text-yellow-800 mt-2">"No SMTP configured? Check Docker logs for the link."</p>
                     </div>
                     <a href="/" class="block text-sm text-primary hover:underline">"← Back home"</a>
                 </div>
@@ -147,7 +147,7 @@ pub fn Forgot() -> impl IntoView {
                             <input type="email" required bind:value=email placeholder="you@example.com" class="w-full rounded-lg border border-border bg-background pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary" />
                         </div>
                     </div>
-                    {move || (!error.get().is_empty()).then(|| view! { <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{error.get()}</div> })}
+                    {move || (!error.get().is_empty()).then(|| view! { <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400 light:text-red-700">{error.get()}</div> })}
                     <button type="submit" disabled=move || loading.get() || email.get().is_empty() class=SUBMIT>
                         {move || loading.get().then(|| icons::loader2("h-4 w-4 animate-spin"))}
                         {move || if loading.get() { "Sending…" } else { "Send Reset Link" }}
@@ -225,7 +225,7 @@ pub fn ResetPassword() -> impl IntoView {
         if done.get() {
             return view! {
                 <div class="text-center space-y-4">
-                    <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-500/10">{icons::check_circle2("h-7 w-7 text-green-400 [[data-theme=light]_&]:text-green-700")}</div>
+                    <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-500/10">{icons::check_circle2("h-7 w-7 text-green-400 light:text-green-700")}</div>
                     <div>
                         <p class="font-medium text-foreground">"Password reset successfully"</p>
                         <p class="text-xs text-muted-foreground mt-1">"All other sessions have been signed out."</p>
@@ -247,8 +247,8 @@ pub fn ResetPassword() -> impl IntoView {
                     {eye_input(confirm, "••••••••", false)}
                     {match_note(password, confirm)}
                 </div>
-                {move || (!error.get().is_empty()).then(|| view! { <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{error.get()}</div> })}
-                {move || field_errors.get().into_iter().map(|e| view! { <p class="text-sm text-red-400 [[data-theme=light]_&]:text-red-700">{e}</p> }).collect_view()}
+                {move || (!error.get().is_empty()).then(|| view! { <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400 light:text-red-700">{error.get()}</div> })}
+                {move || field_errors.get().into_iter().map(|e| view! { <p class="text-sm text-red-400 light:text-red-700">{e}</p> }).collect_view()}
                 <button type="submit" disabled=move || !can_submit() || loading.get() class=SUBMIT>
                     {move || loading.get().then(|| icons::loader2("h-4 w-4 animate-spin"))}
                     {move || if loading.get() { "Resetting…" } else { "Set New Password" }}
@@ -321,7 +321,7 @@ pub fn ChangePassword() -> impl IntoView {
         if success.get() {
             return view! {
                 <div class="text-center">
-                    {icons::check("h-10 w-10 text-green-500 [[data-theme=light]_&]:text-green-700 mx-auto mb-3")}
+                    {icons::check("h-10 w-10 text-green-500 light:text-green-700 mx-auto mb-3")}
                     <p class="text-foreground font-medium">"Password changed successfully!"</p>
                     <p class="text-sm text-muted-foreground mt-1">"Redirecting…"</p>
                 </div>
@@ -345,7 +345,7 @@ pub fn ChangePassword() -> impl IntoView {
                     {match_note(new_pw, confirm)}
                 </div>
                 {move || (!error.get().is_empty() || !field_errors.get().is_empty()).then(|| view! {
-                    <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400 [[data-theme=light]_&]:text-red-700">
+                    <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400 light:text-red-700">
                         {(!error.get().is_empty()).then(|| view! { <p>{error.get()}</p> })}
                         {field_errors.get().into_iter().map(|e| view! { <p>{e}</p> }).collect_view()}
                     </div>

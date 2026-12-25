@@ -58,7 +58,7 @@ struct Filters {
     years: Vec<i64>,
 }
 
-const SELECT: &str = "rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-white/20 cursor-pointer";
+const SELECT: &str = "rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none focus:ring-2 focus:ring-white/20 cursor-pointer";
 
 #[component]
 pub fn Library() -> impl IntoView {
@@ -146,7 +146,7 @@ pub fn Library() -> impl IntoView {
                                 <a
                                     href=href
                                     title=if grid { "Switch to list view" } else { "Switch to grid view" }
-                                    class="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-700 hover:text-white transition-colors"
+                                    class="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-700 hover:text-white light:hover:text-foreground transition-colors"
                                 >
                                     <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                                         <path d=if grid { "M1 2h6v6H1V2zm8 0h6v6H9V2zM1 10h6v4H1v-4zm8 0h6v4H9v-4z" } else { "M1 2h14v3H1V2zm0 5h14v3H1V7zm0 5h14v2H1v-2z" } />
@@ -180,11 +180,11 @@ pub fn Library() -> impl IntoView {
                                 </select>
                                 <input type="hidden" name="type" value=q.kind.clone() />
                                 <input type="hidden" name="view" value=q.view.clone() />
-                                <button type="submit" class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-zinc-200">"Apply"</button>
+                                <button type="submit" class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black light:bg-zinc-100 light:text-white hover:bg-zinc-200 light:hover:bg-zinc-200">"Apply"</button>
                                 {q.year.map(|_| view! {
                                     <a
                                         href=format!("/library?type={}&sort={}&count={}&view={}", q.kind, q.sort, q.count, q.view)
-                                        class="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white hover:bg-zinc-700"
+                                        class="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700"
                                     >
                                         "Clear"
                                     </a>
@@ -194,7 +194,7 @@ pub fn Library() -> impl IntoView {
                                 {[("all", "All"), ("movies", "Movies"), ("shows", "TV Shows")]
                                     .into_iter()
                                     .map(|(value, label)| {
-                                        let class = if q.kind == value { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" };
+                                        let class = if q.kind == value { "bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white light:hover:text-foreground" };
                                         view! {
                                             <a
                                                 href=format!("/library?type={value}&sort={}&count={}&view={}", q.sort, q.count, q.view)
@@ -287,7 +287,7 @@ fn pagination(q: &LibraryQuery, total: i64) -> impl IntoView {
     let pages: Vec<i64> = (1..=total)
         .filter(|p| *p == 1 || *p == total || (*p >= current - 2 && *p <= current + 2))
         .collect();
-    let link = "rounded bg-zinc-800 px-3 py-1.5 text-sm text-white hover:bg-zinc-700";
+    let link = "rounded bg-zinc-800 px-3 py-1.5 text-sm text-white light:text-foreground hover:bg-zinc-700";
     view! {
         <nav class="flex items-center justify-center gap-1 flex-wrap" aria-label="Pagination">
             {(current > 1).then(|| view! { <a href=q.href(current - 1) class=link>"Prev"</a> })}
@@ -296,7 +296,7 @@ fn pagination(q: &LibraryQuery, total: i64) -> impl IntoView {
                 .enumerate()
                 .map(|(i, p)| {
                     let gap = i > 0 && p - pages[i - 1] > 1;
-                    let class = if *p == current { "rounded px-3 py-1.5 text-sm bg-white text-black ring-1 ring-zinc-400 font-semibold" } else { "rounded px-3 py-1.5 text-sm bg-zinc-800 text-white hover:bg-zinc-700" };
+                    let class = if *p == current { "rounded px-3 py-1.5 text-sm bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400 font-semibold" } else { "rounded px-3 py-1.5 text-sm bg-zinc-800 text-white light:text-foreground hover:bg-zinc-700" };
                     view! {
                         <span class="flex items-center gap-1">
                             {gap.then(|| view! { <span class="px-1 text-zinc-500">"…"</span> })}
@@ -577,7 +577,7 @@ fn SeasonEpisodeList(episodes: Vec<MediaItem>) -> impl IntoView {
                                         }}
                                     </div>
                                     <div class="min-w-0 flex flex-col">
-                                        <span class="text-white text-sm font-medium">
+                                        <span class="text-white light:text-foreground text-sm font-medium">
                                             {format!("S{:02} E{:02} — {}", ep.season_number.unwrap_or(0), ep.episode_number.unwrap_or(0), ep.episode_title.clone().unwrap_or_else(|| ep.title.clone()))}
                                         </span>
                                         {ep.overview.clone().filter(|o| !o.is_empty()).map(|o| view! { <span class="text-zinc-500 text-xs mt-1 line-clamp-2">{o}</span> })}
@@ -633,7 +633,7 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
                     <button
                         type="button"
                         on:click=move |_| { menu.set(false); error.set(String::new()); confirm.set(true); }
-                        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-400 hover:bg-zinc-800"
+                        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-400 light:text-red-700 hover:bg-zinc-800"
                     >
                         {icons::trash2("h-4 w-4")} " Delete from server"
                     </button>
@@ -641,22 +641,22 @@ fn AdminMenu(item_id: String, title: String) -> impl IntoView {
             </Show>
             <Show when=move || confirm.get()>
                 <Portal>
-                <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| close()>
+                <div class="site-pages fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| close()>
                     <div use:focus_trap=Callback::new(move |_| close()) role="dialog" aria-modal="true" aria-labelledby="library-delete-title" on:click=|ev| ev.stop_propagation() class="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
                         <div class="mb-3 flex items-start justify-between">
                             <div class="flex items-center gap-2">
-                                {icons::alert_triangle("h-5 w-5 text-red-400")}
+                                {icons::alert_triangle("h-5 w-5 text-red-400 light:text-red-700")}
                                 <h2 id="library-delete-title" class="text-base font-semibold text-zinc-100">"Delete from server"</h2>
                             </div>
                             <button on:click=move |_| close() class="text-zinc-500 hover:text-zinc-300" aria-label="Close">{icons::x("h-5 w-5")}</button>
                         </div>
                         <p class="text-sm text-zinc-300">
-                            "Permanently delete " <span class="font-semibold text-white">{title.get_value()}</span>
+                            "Permanently delete " <span class="font-semibold text-white light:text-foreground">{title.get_value()}</span>
                             "? This removes the file(s) from storage, deletes the matching torrent(s) from the download client, and clears it from the library, monitoring, and request lists. "
-                            <span class="text-red-300">"This cannot be undone."</span>
+                            <span class="text-red-300 light:text-red-700">"This cannot be undone."</span>
                         </p>
                         <Show when=move || !error.get().is_empty()>
-                            <p class="mt-3 rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{move || error.get()}</p>
+                            <p class="mt-3 rounded-md bg-red-900/40 light:bg-red-100 px-3 py-2 text-xs text-red-300 light:text-red-800">{move || error.get()}</p>
                         </Show>
                         <div class="mt-5 flex justify-end gap-2">
                             <button on:click=move |_| close() disabled=move || deleting.get() class="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-700 disabled:opacity-60">"Cancel"</button>

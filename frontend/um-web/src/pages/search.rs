@@ -143,16 +143,16 @@ pub fn Search() -> impl IntoView {
                                 }
                                 placeholder="Search movies and TV shows..."
                                 autofocus
-                                class="w-full rounded-lg bg-zinc-800 px-4 py-2.5 pr-10 text-sm text-white placeholder-zinc-500 outline-none focus:ring-2 focus:ring-white/20"
+                                class="w-full rounded-lg bg-zinc-800 px-4 py-2.5 pr-10 text-sm text-white light:text-foreground placeholder-zinc-500 outline-none focus:ring-2 focus:ring-white/20"
                             />
                         </div>
-                        <button type="submit" class="rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-black hover:bg-zinc-200 disabled:opacity-60">"Search"</button>
+                        <button type="submit" class="rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-black light:bg-zinc-100 light:text-white hover:bg-zinc-200 light:hover:bg-zinc-200 disabled:opacity-60">"Search"</button>
                     </form>
                     <div class="flex gap-1">
                         {[("all", "All"), ("movie", "Movies"), ("tv", "TV Shows")].into_iter().map(|(v, label)| view! {
                             <a
                                 href=move || address(&params.get().0, v)
-                                class=move || format!("rounded px-3 py-1.5 text-sm font-medium transition {}", if params.get().2 == v { "bg-white text-black ring-1 ring-zinc-400" } else { "text-muted-foreground hover:bg-zinc-800 hover:text-white" })
+                                class=move || format!("rounded px-3 py-1.5 text-sm font-medium transition {}", if params.get().2 == v { "bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400" } else { "text-muted-foreground hover:bg-zinc-800 hover:text-white light:hover:text-foreground" })
                             >
                                 {label}
                             </a>
@@ -181,9 +181,9 @@ pub fn Search() -> impl IntoView {
                                 <DiscoverResults items=f.items query=q.clone() />
                                 {(f.total_pages > 1).then(|| view! {
                                     <div class="mt-8 flex items-center justify-center gap-3">
-                                        {(page > 1).then(|| view! { <a href=link(page - 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Prev"</a> })}
+                                        {(page > 1).then(|| view! { <a href=link(page - 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Prev"</a> })}
                                         <span class="text-sm text-muted-foreground">{format!("Page {page} of {}", f.total_pages)}</span>
-                                        {(page < f.total_pages).then(|| view! { <a href=link(page + 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Next"</a> })}
+                                        {(page < f.total_pages).then(|| view! { <a href=link(page + 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Next"</a> })}
                                     </div>
                                 })}
                             }

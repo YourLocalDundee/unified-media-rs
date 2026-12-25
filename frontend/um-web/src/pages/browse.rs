@@ -130,7 +130,7 @@ fn detail_failure(err: &ApiError) -> Option<String> {
     (err.status != 404).then(|| load_failed("this title", err))
 }
 
-const SELECT: &str = "rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-white/20 cursor-pointer";
+const SELECT: &str = "rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground outline-none focus:ring-2 focus:ring-white/20 cursor-pointer";
 
 #[component]
 pub fn Browse() -> impl IntoView {
@@ -248,7 +248,7 @@ pub fn Browse() -> impl IntoView {
                         let desc = f.dir == "desc";
                         view! {
                             <form method="GET" action="/browse" class="flex flex-wrap items-center gap-2">
-                                <input type="search" name="q" value=f.query.clone().unwrap_or_default() placeholder=placeholder class="min-w-0 flex-1 rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:ring-2 focus:ring-white/20" />
+                                <input type="search" name="q" value=f.query.clone().unwrap_or_default() placeholder=placeholder class="min-w-0 flex-1 rounded-lg bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground placeholder-zinc-500 outline-none focus:ring-2 focus:ring-white/20" />
                                 <div class="flex items-center gap-1">
                                     <select name="sort" class=SELECT title="Sort by">
                                         {SORTS.iter().map(|(v, l)| view! { <option value=*v selected=f.sort == *v>{*l}</option> }).collect_view()}
@@ -257,7 +257,7 @@ pub fn Browse() -> impl IntoView {
                                     <button
                                         type="button"
                                         title=if desc { "Descending — click for ascending" } else { "Ascending — click for descending" }
-                                        class="flex items-center justify-center rounded-lg bg-zinc-800 px-2 py-2 text-white hover:bg-zinc-700 focus:outline-none focus:ring-2 focus:ring-white/20"
+                                        class="flex items-center justify-center rounded-lg bg-zinc-800 px-2 py-2 text-white light:text-foreground hover:bg-zinc-700 focus:outline-none focus:ring-2 focus:ring-white/20"
                                         on:click=move |ev| crate::browser::flip_dir_and_submit(&ev)
                                     >
                                         <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -281,14 +281,14 @@ pub fn Browse() -> impl IntoView {
                                 </select>
                                 <input type="hidden" name="type" value=f.item_type.clone() />
                                 {f.genre.map(|g| view! { <input type="hidden" name="genre" value=g /> })}
-                                <button type="submit" class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-zinc-200">"Apply"</button>
-                                {f.filtered().then(|| view! { <a href=format!("/browse?type={}", f.item_type) class="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white hover:bg-zinc-700">"Clear"</a> })}
+                                <button type="submit" class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black light:bg-zinc-100 light:text-white hover:bg-zinc-200 light:hover:bg-zinc-200">"Apply"</button>
+                                {f.filtered().then(|| view! { <a href=format!("/browse?type={}", f.item_type) class="rounded-lg bg-zinc-800 px-3 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Clear"</a> })}
                             </form>
                             <div class="flex gap-1">
                                 {[("discover", "✦ Browse"), ("movies", "Movies"), ("shows", "TV Shows")].into_iter().map(|(v, label)| {
                                     let href = f.href(|x| { x.item_type = v.into(); x.genre = None; x.page = 1; });
                                     view! {
-                                        <a href=href class=format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if f.item_type == v { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" })>{label}</a>
+                                        <a href=href class=format!("rounded-lg px-4 py-2 text-sm font-medium transition-colors {}", if f.item_type == v { "bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white light:hover:text-foreground" })>{label}</a>
                                     }
                                 }).collect_view()}
                             </div>
@@ -303,7 +303,7 @@ pub fn Browse() -> impl IntoView {
                         };
                         let f = f.get();
                         let fg = f.clone();
-                        let chip = |active: bool| format!("rounded-full px-3 py-1 text-xs font-medium transition-colors {}", if active { "bg-white text-black ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white" });
+                        let chip = |active: bool| format!("rounded-full px-3 py-1 text-xs font-medium transition-colors {}", if active { "bg-white text-black light:bg-zinc-100 light:text-white ring-1 ring-zinc-400" } else { "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white light:hover:text-foreground" });
                         view! {
                             <div class="flex flex-col gap-6">
                                 {move || genres.get().filter(|g| !g.is_empty()).map(|list| {
@@ -327,9 +327,9 @@ pub fn Browse() -> impl IntoView {
                                 <DiscoverResults items=d.items query=f.query.clone().unwrap_or_default() />
                                 {(d.total_pages > 1).then(|| view! {
                                     <nav class="flex items-center justify-center gap-3">
-                                        {(f.page > 1).then(|| view! { <a href=f.href(|x| x.page -= 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Prev"</a> })}
+                                        {(f.page > 1).then(|| view! { <a href=f.href(|x| x.page -= 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Prev"</a> })}
                                         <span class="text-sm text-muted-foreground">{format!("Page {} of {}", f.page, d.total_pages)}</span>
-                                        {(f.page < d.total_pages).then(|| view! { <a href=f.href(|x| x.page += 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white hover:bg-zinc-700">"Next"</a> })}
+                                        {(f.page < d.total_pages).then(|| view! { <a href=f.href(|x| x.page += 1) class="rounded bg-zinc-800 px-4 py-2 text-sm text-white light:text-foreground hover:bg-zinc-700">"Next"</a> })}
                                     </nav>
                                 })}
                             </div>
@@ -522,7 +522,7 @@ pub fn Discover() -> impl IntoView {
 
 fn star_rating(rating: Option<f64>) -> impl IntoView {
     rating.filter(|r| *r > 0.0).map(|r| view! {
-        <span class="flex items-center gap-1 text-yellow-400 [[data-theme=light]_&]:text-yellow-700">
+        <span class="flex items-center gap-1 text-yellow-400 light:text-yellow-700">
             <svg class="h-4 w-4 fill-current" viewBox="0 0 20 20">
                 <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
             </svg>
@@ -649,11 +649,11 @@ fn discover_page(
                                             <div class="relative aspect-[2/3] w-full bg-zinc-800">
                                                 {match c["profilePath"].as_str().filter(|p| !p.is_empty()) {
                                                     Some(p) => view! { <img src=format!("https://image.tmdb.org/t/p/w185{p}") alt=name.clone() loading="lazy" class="absolute inset-0 h-full w-full object-cover" /> }.into_any(),
-                                                    None => view! { <div class="flex h-full w-full items-center justify-center text-zinc-600 text-2xl font-bold select-none">{initial}</div> }.into_any(),
+                                                    None => view! { <div class="flex h-full w-full items-center justify-center text-zinc-400 text-2xl font-bold select-none">{initial}</div> }.into_any(),
                                                 }}
                                             </div>
                                             <div class="p-2">
-                                                <p class="text-xs font-semibold text-white leading-tight line-clamp-1">{name.clone()}</p>
+                                                <p class="text-xs font-semibold text-white light:text-foreground leading-tight line-clamp-1">{name.clone()}</p>
                                                 <p class="text-[10px] text-zinc-400 leading-tight line-clamp-1 mt-0.5">{s(&c, "character")}</p>
                                             </div>
                                         </div>
@@ -737,7 +737,7 @@ fn DisplayModeToggle(tmdb_id: i64, mode: &'static str) -> impl IntoView {
                         type="button"
                         disabled=move || saving.get()
                         on:click=move |_| choose(m)
-                        class=move || format!("rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors disabled:opacity-50 {}", if current.get() == m { "bg-zinc-700 text-white" } else { "text-zinc-400 hover:text-zinc-200" })
+                        class=move || format!("rounded px-2.5 py-1 text-xs font-medium capitalize transition-colors disabled:opacity-50 {}", if current.get() == m { "bg-zinc-700 text-white light:text-foreground" } else { "text-zinc-400 hover:text-zinc-200" })
                     >
                         {m}
                     </button>

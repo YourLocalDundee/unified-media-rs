@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @source "../src";
-@custom-variant dark (&:where(.dark, .dark *));
+/* <html> always carries .dark; the theme says whether it holds. A viewer's own theme with a light
+   background is marked data-light when it is applied. */
+@custom-variant dark (&:where(.dark:not([data-theme="light"], [data-light]) *));
+@custom-variant light (&:is([data-theme="light"] *, [data-light] *));
 
 /* Inter, the reference's font: the same files next/font served, one per alphabet. */
 @font-face {
@@ -208,18 +211,18 @@
   --foreground: 0 0% 100%;
   --card: 0 0% 7%;
   --card-foreground: 0 0% 100%;
-  --primary: 262 54% 51%;
+  --primary: 262 60% 62%;
   --primary-foreground: 0 0% 100%;
   --secondary: 0 0% 10%;
   --secondary-foreground: 0 0% 100%;
   --muted: 0 0% 11%;
   --muted-foreground: 0 0% 60%;
-  --accent: 262 54% 51%;
+  --accent: 262 60% 62%;
   --accent-foreground: 0 0% 100%;
   --destructive: 0 100% 63%;
   --destructive-foreground: 0 0% 100%;
   --border: 0 0% 13%;
-  --ring: 262 54% 51%;
+  --ring: 262 60% 62%;
 }
 
 [data-theme="light"] {
@@ -319,4 +322,20 @@
   --destructive-foreground: 10 20% 96%;
   --border: 0 17% 14%;
   --ring: 359 74% 55%;
+}
+
+/* The pages draw boxes, fields and the text in them in fixed greys, dark box and light text. In a
+   light theme the scale turns round. The player is outside .site-pages and stays dark; a dialog drawn
+   in a Portal is outside the shell too, so it carries the class itself. */
+:is([data-theme="light"], [data-light]) .site-pages {
+  --color-zinc-950: #fafafa;
+  --color-zinc-900: #f4f4f5;
+  --color-zinc-800: #e4e4e7;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-600: #a1a1aa;
+  --color-zinc-500: #63636b;
+  --color-zinc-400: #52525b;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-200: #27272a;
+  --color-zinc-100: #18181b;
 }

@@ -199,8 +199,8 @@ pub fn Users() -> impl IntoView {
                     </select>
                     <Show when=move || !selected.get().is_empty()>
                         <div class="flex gap-2 ml-auto">
-                            <button on:click=move |_| bulk("suspend") disabled=move || busy.get() class="rounded-lg bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 px-3 py-2 text-sm hover:bg-yellow-500/30">{move || format!("Suspend {}", selected.get().len())}</button>
-                            <button on:click=move |_| bulk("activate") disabled=move || busy.get() class="rounded-lg bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 px-3 py-2 text-sm hover:bg-green-500/30">{move || format!("Activate {}", selected.get().len())}</button>
+                            <button on:click=move |_| bulk("suspend") disabled=move || busy.get() class="rounded-lg bg-yellow-500/20 text-yellow-400 light:text-yellow-800 px-3 py-2 text-sm hover:bg-yellow-500/30">{move || format!("Suspend {}", selected.get().len())}</button>
+                            <button on:click=move |_| bulk("activate") disabled=move || busy.get() class="rounded-lg bg-green-500/20 text-green-400 light:text-green-700 px-3 py-2 text-sm hover:bg-green-500/30">{move || format!("Activate {}", selected.get().len())}</button>
                         </div>
                     </Show>
                 </div>
@@ -232,10 +232,10 @@ pub fn Users() -> impl IntoView {
                                                 <td class="px-4 py-3"><input type="checkbox" prop:checked=move || selected.with(|x| x.contains(&i1)) on:change=move |ev| { let on = event_target_checked(&ev); let i = i2.clone(); selected.update(|x| { if on { x.insert(i); } else { x.remove(&i); } }); } /></td>
                                                 <td class="px-4 py-3 font-medium">{s(&u, "username")}</td>
                                                 <td class="px-4 py-3 text-muted-foreground">{u["email"].as_str().unwrap_or("—").to_owned()}</td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if is_admin { "bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700" } else { "bg-muted text-muted-foreground" })>{s(&u, "role")}</span></td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if is_admin { "bg-purple-500/20 text-purple-400 light:text-purple-700" } else { "bg-muted text-muted-foreground" })>{s(&u, "role")}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 light:text-green-700" } else { "bg-red-500/20 text-red-400 light:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span></td>
                                                 <td class="px-4 py-3">
-                                                    <button on:click=move |_| set_trusted(i5.clone(), !trusted) disabled=move || busy.get() title="A trusted user's requests are approved right away" class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if trusted { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-muted text-muted-foreground" })>{if trusted { "Trusted" } else { "Not trusted" }}</button>
+                                                    <button on:click=move |_| set_trusted(i5.clone(), !trusted) disabled=move || busy.get() title="A trusted user's requests are approved right away" class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if trusted { "bg-green-500/20 text-green-400 light:text-green-700" } else { "bg-muted text-muted-foreground" })>{if trusted { "Trusted" } else { "Not trusted" }}</button>
                                                 </td>
                                                 <td class="px-4 py-3 text-muted-foreground">{joined(u["created_at"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-muted-foreground">{joined(u["last_login"].as_i64())}</td>
@@ -244,7 +244,7 @@ pub fn Users() -> impl IntoView {
                                                     <div class="flex gap-1">
                                                         <button on:click=move |_| do_action(i3.clone(), if active { "suspend" } else { "activate" }) disabled=move || busy.get() class="rounded px-2 py-1 text-xs bg-muted hover:bg-muted/80">{if active { "Suspend" } else { "Activate" }}</button>
                                                         <button on:click={let i = id.clone(); move |_| do_action(i.clone(), "reset-password")} disabled=move || busy.get() class="rounded px-2 py-1 text-xs bg-muted hover:bg-muted/80">"Reset PW"</button>
-                                                        <button on:click=move |_| delete(i4.clone()) disabled=move || busy.get() || is_admin class="rounded px-2 py-1 text-xs bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 hover:bg-red-500/30 disabled:opacity-40">"Delete"</button>
+                                                        <button on:click=move |_| delete(i4.clone()) disabled=move || busy.get() || is_admin class="rounded px-2 py-1 text-xs bg-red-500/20 text-red-400 light:text-red-700 hover:bg-red-500/30 disabled:opacity-40">"Delete"</button>
                                                     </div>
                                                 </td>
                                             </tr>
@@ -453,7 +453,7 @@ pub fn UserDetail() -> impl IntoView {
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(x["created_at"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(x["last_seen"].as_i64())}</td>
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(x["expires_at"].as_i64())}</td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if expired { "bg-muted text-muted-foreground" } else { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" })>{if expired { "Expired" } else { "Active" }}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if expired { "bg-muted text-muted-foreground" } else { "bg-green-500/20 text-green-400 light:text-green-700" })>{if expired { "Expired" } else { "Active" }}</span></td>
                                             </tr>
                                         }
                                     }).collect_view()}
@@ -523,7 +523,7 @@ pub fn UserDetail() -> impl IntoView {
                                         view! {
                                             <tr class="hover:bg-muted/20">
                                                 <td class="px-4 py-3"><code class="text-xs bg-muted px-1.5 py-0.5 rounded">{s(a, "ip_address")}</code></td>
-                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if ok { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if ok { "Success" } else { "Failed" }}</span></td>
+                                                <td class="px-4 py-3"><span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if ok { "bg-green-500/20 text-green-400 light:text-green-700" } else { "bg-red-500/20 text-red-400 light:text-red-700" })>{if ok { "Success" } else { "Failed" }}</span></td>
                                                 <td class="px-4 py-3 text-xs text-muted-foreground">{fmt(a["created_at"].as_i64())}</td>
                                             </tr>
                                         }
@@ -570,23 +570,23 @@ pub fn UserDetail() -> impl IntoView {
                                     <h1 class="text-2xl font-bold">{s(&user, "username")}</h1>
                                     {(!names.is_empty()).then(|| view! { <p class="text-sm text-muted-foreground">{names.join(" ")}</p> })}
                                 </div>
-                                <span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700" } else { "bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span>
-                                {is_admin.then(|| view! { <span class="rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700">"Admin"</span> })}
+                                <span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {}", if active { "bg-green-500/20 text-green-400 light:text-green-700" } else { "bg-red-500/20 text-red-400 light:text-red-700" })>{if active { "Active" } else { "Suspended" }}</span>
+                                {is_admin.then(|| view! { <span class="rounded-full px-2 py-0.5 text-xs font-medium bg-purple-500/20 text-purple-400 light:text-purple-700">"Admin"</span> })}
                             </div>
                             <div class="flex flex-wrap gap-2">
-                                <button on:click=move |_| act(if active { "suspend" } else { "activate" }) disabled=move || busy.get() class=format!("{btn} {}", if active { "bg-yellow-500/20 text-yellow-400 [[data-theme=light]_&]:text-yellow-800 hover:bg-yellow-500/30" } else { "bg-green-500/20 text-green-400 [[data-theme=light]_&]:text-green-700 hover:bg-green-500/30" })>{if active { "Suspend" } else { "Activate" }}</button>
+                                <button on:click=move |_| act(if active { "suspend" } else { "activate" }) disabled=move || busy.get() class=format!("{btn} {}", if active { "bg-yellow-500/20 text-yellow-400 light:text-yellow-800 hover:bg-yellow-500/30" } else { "bg-green-500/20 text-green-400 light:text-green-700 hover:bg-green-500/30" })>{if active { "Suspend" } else { "Activate" }}</button>
                                 <button on:click=move |_| act("reset-password") disabled=move || busy.get() class=format!("{btn} bg-muted hover:bg-muted/80")>"Reset Password"</button>
                                 <button on:click=move |_| act("force-pw-change") disabled=move || busy.get() class=format!("{btn} bg-muted hover:bg-muted/80")>"Force PW Change"</button>
                                 {if is_admin {
                                     view! { <button on:click=move |_| act("demote") disabled=move || busy.get() class=format!("{btn} bg-muted hover:bg-muted/80")>"Demote to User"</button> }.into_any()
                                 } else {
-                                    view! { <button on:click=move |_| act("promote") disabled=move || busy.get() class=format!("{btn} bg-purple-500/20 text-purple-400 [[data-theme=light]_&]:text-purple-700 hover:bg-purple-500/30")>"Promote to Admin"</button> }.into_any()
+                                    view! { <button on:click=move |_| act("promote") disabled=move || busy.get() class=format!("{btn} bg-purple-500/20 text-purple-400 light:text-purple-700 hover:bg-purple-500/30")>"Promote to Admin"</button> }.into_any()
                                 }}
-                                {(!is_admin).then(|| { view! { <button on:click=move |_| delete() disabled=move || busy.get() class=format!("{btn} bg-red-500/20 text-red-400 [[data-theme=light]_&]:text-red-700 hover:bg-red-500/30")>"Delete Account"</button> } })}
+                                {(!is_admin).then(|| { view! { <button on:click=move |_| delete() disabled=move || busy.get() class=format!("{btn} bg-red-500/20 text-red-400 light:text-red-700 hover:bg-red-500/30")>"Delete Account"</button> } })}
                             </div>
                         </div>
                         <div aria-live="assertive" class="sr-only">{move || error.get().unwrap_or_default()}</div>
-                        {move || error.get().map(|e| view! { <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-400 [[data-theme=light]_&]:text-red-700">{e}</div> })}
+                        {move || error.get().map(|e| view! { <div class="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-400 light:text-red-700">{e}</div> })}
                         <div class="flex gap-1 border-b border-border overflow-x-auto">
                             {tabs.into_iter().map(|(tid, label, icon)| view! {
                                 <button on:click=move |_| tab.set(tid) class=move || format!("flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors {}", if tab.get() == tid { "border-primary text-foreground" } else { "border-transparent text-muted-foreground hover:text-foreground" })>{icon}{label}</button>

@@ -90,7 +90,7 @@ pub fn Shell(children: Children) -> impl IntoView {
                 .any(|p| path == *p || path.starts_with(&format!("{p}/")))
     };
     view! {
-        <div class=move || if bare() { "contents" } else { "flex h-screen overflow-hidden bg-background" }>
+        <div class=move || if bare() { "contents" } else { "site-pages flex h-screen overflow-hidden bg-background" }>
             <Show when=move || !bare()>
                 <Sidebar open=sidebar_open />
             </Show>
@@ -360,7 +360,7 @@ fn LoginWidget() -> impl IntoView {
                             </div>
                         </div>
                         <Show when=move || !error.get().is_empty()>
-                            <p class="text-xs text-red-400 rounded-md bg-red-400/10 px-2.5 py-1.5">{move || error.get()}</p>
+                            <p class="text-xs text-red-400 light:text-red-700 rounded-md bg-red-400/10 px-2.5 py-1.5">{move || error.get()}</p>
                         </Show>
                         <button
                             type="submit"

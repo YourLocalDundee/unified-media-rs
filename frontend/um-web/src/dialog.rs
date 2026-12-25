@@ -191,6 +191,12 @@ mod tests {
             }
             if in_body {
                 assert_eq!(text.matches("<Portal>").count(), dialogs, "{file}");
+                // Outside the shell, so the greys of a light theme have to be asked for.
+                assert_eq!(
+                    text.matches("class=\"site-pages ").count(),
+                    dialogs,
+                    "{file}"
+                );
             }
         }
     }

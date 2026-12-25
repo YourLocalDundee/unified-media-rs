@@ -193,8 +193,18 @@ pub fn remove_style(slug: &str) {
     let _ = slug;
 }
 
+/// Whether a background is light enough to need dark text on it.
+fn is_light(hex: &str) -> bool {
+    let (r, g, b) = rgb(hex);
+    0.299 * r + 0.587 * g + 0.114 * b > 140.0
+}
+
 pub fn apply(id: &str) {
-    crate::browser::set_theme(id);
+    let light = id == "light"
+        || load_custom()
+            .iter()
+            .any(|t| t.id == id && is_light(&t.colors.sanitized().bg));
+    crate::browser::set_theme(id, light);
     crate::browser::save(THEME_KEY, id);
 }
 
@@ -230,6 +240,7 @@ pub fn ThemeToggle() -> impl IntoView {
     let active = RwSignal::new("dark".to_owned());
     let custom = RwSignal::new(Vec::<CustomTheme>::new());
     let creating = RwSignal::new(false);
+    let clicks = crate::ui::DoubleClick::new();
     Effect::new(move |_| {
         let saved = load_custom();
         for theme in &saved {
@@ -304,6 +315,9 @@ pub fn ThemeToggle() -> impl IntoView {
                                     <button
                                         on:click=move |ev| {
                                             ev.stop_propagation();
+                                            if clicks.is_second() {
+                                                return;
+                                            }
                                             remove_style(&id);
                                             custom.update(|list| list.retain(|t| t.id != id));
                                             save_custom(&custom.get_untracked());
@@ -381,8 +395,9 @@ pub fn CreateTheme(on_close: Callback<()>, on_save: Callback<CustomTheme>) -> im
             colors: colors.get_untracked(),
         };
         inject(&slug, &custom_css(&slug, &theme.colors));
-        apply(&slug);
+        // Saved first: applying it looks up its colours.
         on_save.run(theme);
+        apply(&slug);
         on_close.run(());
     };
     view! {
@@ -455,6 +470,25 @@ pub fn CreateTheme(on_close: Callback<()>, on_save: Callback<CustomTheme>) -> im
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_with_a_light_background_counts_as_light() {
+        for (id, _, colours) in BUILTIN_THEMES {
+            assert_eq!(is_light(colours[0]), id == "light", "{id}");
+        }
+        assert!(is_light("#f5e9d0"));
+    }
+
+    /// `.dark` is always on `<html>`, so `dark:` has to ask the theme.
+    #[test]
+    fn dark_styles_do_not_apply_in_a_light_theme() {
+        let css = include_str!("../style/main.css");
+        let dark = css
+            .lines()
+            .find(|l| l.starts_with("@custom-variant dark"))
+            .expect("the dark variant");
+        assert!(dark.contains(r#":not([data-theme="light"], [data-light])"#));
+    }
 
     #[test]
     fn colours_convert_as_the_reference_does() {

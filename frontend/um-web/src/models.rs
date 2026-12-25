@@ -140,14 +140,12 @@ pub fn torrent_state_label(state: &str) -> String {
 pub fn torrent_state_class(state: &str) -> &'static str {
     match state {
         "downloading" | "forcedDL" | "metaDL" | "forcedMetaDL" => {
-            "text-blue-400 [[data-theme=light]_&]:text-blue-700"
+            "text-blue-400 light:text-blue-700"
         }
-        "uploading" | "forcedUP" | "stalledUP" => {
-            "text-green-400 [[data-theme=light]_&]:text-green-700"
-        }
-        "error" | "missingFiles" => "text-red-400 [[data-theme=light]_&]:text-red-700",
+        "uploading" | "forcedUP" | "stalledUP" => "text-green-400 light:text-green-700",
+        "error" | "missingFiles" => "text-red-400 light:text-red-700",
         "checkingDL" | "checkingUP" | "checkingResumeData" | "allocating" | "moving"
-        | "stalledDL" => "text-yellow-400 [[data-theme=light]_&]:text-yellow-800",
+        | "stalledDL" => "text-yellow-400 light:text-yellow-800",
         _ => "text-muted-foreground",
     }
 }

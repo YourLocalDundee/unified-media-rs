@@ -365,14 +365,14 @@ pub fn SeasonGrab(
                                     <td class="py-1.5 px-2 text-zinc-300 max-w-sm">
                                         <span class="line-clamp-2">{s(&c, "title")}</span>
                                         {in_auto.then(|| view! { <span class="ml-1 align-middle rounded bg-zinc-800 px-1 py-0.5 text-[10px] text-zinc-500" title="Also in the auto candidate list">"in Auto"</span> })}
-                                        {gates.into_iter().map(|g| view! { <span class="ml-1 align-middle rounded bg-amber-900/50 px-1 py-0.5 text-[10px] text-amber-300" title="Auto-pick would skip this release for this reason; you can still grab it manually.">{g}</span> }).collect_view()}
+                                        {gates.into_iter().map(|g| view! { <span class="ml-1 align-middle rounded bg-amber-900/50 light:bg-amber-100 px-1 py-0.5 text-[10px] text-amber-300 light:text-amber-800" title="Auto-pick would skip this release for this reason; you can still grab it manually.">{g}</span> }).collect_view()}
                                         {(!audio_mode.is_empty()).then(|| view! {
-                                            <span class=format!("ml-1 align-middle rounded px-1 py-0.5 text-[10px] {}", if audio_mode == "dub" { "bg-sky-900/60 text-sky-300" } else { "bg-amber-900/50 text-amber-300" })>{if audio_mode == "dub" { "Dub" } else { "Sub" }}</span>
+                                            <span class=format!("ml-1 align-middle rounded px-1 py-0.5 text-[10px] {}", if audio_mode == "dub" { "bg-sky-900/60 light:bg-sky-100 text-sky-300 light:text-sky-800" } else { "bg-amber-900/50 light:bg-amber-100 text-amber-300 light:text-amber-800" })>{if audio_mode == "dub" { "Dub" } else { "Sub" }}</span>
                                         })}
-                                        {(!upscale.is_empty()).then(|| view! { <span class="ml-1 align-middle rounded bg-orange-900/50 px-1 py-0.5 text-[10px] text-orange-300" title=upscale.clone()>"⚠ fake 4K?"</span> })}
+                                        {(!upscale.is_empty()).then(|| view! { <span class="ml-1 align-middle rounded bg-orange-900/50 light:bg-orange-100 px-1 py-0.5 text-[10px] text-orange-300 light:text-orange-800" title=upscale.clone()>"⚠ fake 4K?"</span> })}
                                     </td>
                                     <td class="py-1.5 px-2 text-right">
-                                        {if seeds > 0 { view! { <span class="text-zinc-400">{seeds}</span> }.into_any() } else { view! { <span class="text-red-400" title="0 seeds — dead">"0 ⚠"</span> }.into_any() }}
+                                        {if seeds > 0 { view! { <span class="text-zinc-400">{seeds}</span> }.into_any() } else { view! { <span class="text-red-400 light:text-red-700" title="0 seeds — dead">"0 ⚠"</span> }.into_any() }}
                                     </td>
                                     <td class="py-1.5 px-2 text-right text-zinc-500">{bytes(n(&c, "size"))}</td>
                                     <td class="py-1.5 px-2 text-right text-zinc-400">{n(&c, "score").round()}</td>
@@ -418,7 +418,7 @@ pub fn SeasonGrab(
         </button>
         <Show when=move || open.get()>
             <Portal>
-            <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| open.set(false)>
+            <div class="site-pages fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" on:click=move |_| open.set(false)>
                 <div
                     use:focus_trap=Callback::new(move |_| open.set(false))
                     role="dialog"
@@ -463,12 +463,12 @@ pub fn SeasonGrab(
                     </div>
                     <div class="mt-4">
                         {move || match ui.get() {
-                            "grabbed" => view! { <p class="flex items-start gap-1.5 rounded-md bg-green-900/40 px-3 py-2 text-xs text-green-300">{icons::check("mt-0.5 h-3.5 w-3.5 shrink-0")} {format!(" Sent to your download client — downloading now. {}", msg.get())}</p> }.into_any(),
-                            "queued" => view! { <p class="rounded-md bg-sky-900/40 px-3 py-2 text-xs text-sky-300">{msg.get()}</p> }.into_any(),
+                            "grabbed" => view! { <p class="flex items-start gap-1.5 rounded-md bg-green-900/40 light:bg-green-100 px-3 py-2 text-xs text-green-300 light:text-green-800">{icons::check("mt-0.5 h-3.5 w-3.5 shrink-0")} {format!(" Sent to your download client — downloading now. {}", msg.get())}</p> }.into_any(),
+                            "queued" => view! { <p class="rounded-md bg-sky-900/40 light:bg-sky-100 px-3 py-2 text-xs text-sky-300 light:text-sky-800">{msg.get()}</p> }.into_any(),
                             "error" => view! {
                                 <div class="flex flex-col gap-2">
-                                    <p class="rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{let m = msg.get(); if m.is_empty() { "Something went wrong.".to_owned() } else { m }}</p>
-                                    <button type="button" on:click=move |_| ui.set("idle") class="w-full rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-600">"Try again"</button>
+                                    <p class="rounded-md bg-red-900/40 light:bg-red-100 px-3 py-2 text-xs text-red-300 light:text-red-800">{let m = msg.get(); if m.is_empty() { "Something went wrong.".to_owned() } else { m }}</p>
+                                    <button type="button" on:click=move |_| ui.set("idle") class="w-full rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white light:text-foreground hover:bg-zinc-600">"Try again"</button>
                                 </div>
                             }
                                 .into_any(),
@@ -495,7 +495,7 @@ pub fn SeasonGrab(
                                                         "Search"
                                                     </button>
                                                 </form>
-                                                {move || (!manual_error.get().is_empty()).then(|| view! { <p class="rounded-md bg-red-900/40 px-3 py-2 text-xs text-red-300">{manual_error.get()}</p> })}
+                                                {move || (!manual_error.get().is_empty()).then(|| view! { <p class="rounded-md bg-red-900/40 light:bg-red-100 px-3 py-2 text-xs text-red-300 light:text-red-800">{manual_error.get()}</p> })}
                                                 {move || if manual_searching.get() {
                                                     view! { <p class="rounded-md bg-zinc-800 px-3 py-2 text-xs text-zinc-400">"Searching indexers…"</p> }.into_any()
                                                 } else if manual_searched.get() {
@@ -517,7 +517,7 @@ pub fn SeasonGrab(
                                         {move || (ui.get() == "searching").then(|| icons::loader2("h-4 w-4 animate-spin"))}
                                         {move || if ui.get() == "searching" { "Preparing…".to_owned() } else { format!("Grab {kind} pack") }}
                                     </button>
-                                    <button on:click=move |_| open_chooser() disabled=busy class="w-full rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-600 disabled:opacity-60">"Choose release (interactive)"</button>
+                                    <button on:click=move |_| open_chooser() disabled=busy class="w-full rounded-md bg-zinc-700 px-4 py-2 text-sm font-medium text-white light:text-foreground hover:bg-zinc-600 disabled:opacity-60">"Choose release (interactive)"</button>
                                     <button on:click=move |_| grab_episodes() disabled=busy class="flex w-full items-center justify-center gap-2 rounded-md border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-60">
                                         {move || (ui.get() == "queuing").then(|| icons::loader2("h-4 w-4 animate-spin"))}
                                         {move || if ui.get() == "queuing" { "Queuing episodes…" } else { "Grab episode by episode" }}
@@ -674,11 +674,11 @@ pub fn SeasonCard(
             <div class="relative aspect-[2/3] w-full bg-zinc-800">
                 {match poster {
                     Some(src) => view! { <img src=src alt=name.clone() loading="lazy" class="absolute inset-0 h-full w-full object-cover" /> }.into_any(),
-                    None => view! { <div class="flex h-full w-full items-center justify-center text-zinc-600 text-xs">"No Image"</div> }.into_any(),
+                    None => view! { <div class="flex h-full w-full items-center justify-center text-zinc-400 text-xs">"No Image"</div> }.into_any(),
                 }}
             </div>
             <div class="p-2">
-                <p class="text-xs font-semibold text-white line-clamp-1">{name.clone()}</p>
+                <p class="text-xs font-semibold text-white light:text-foreground line-clamp-1">{name.clone()}</p>
                 {count.filter(|c| *c > 0).map(|c| view! { <p class="text-[10px] text-zinc-400 mt-0.5">{format!("{c} episodes")}</p> })}
                 {air.map(|y| view! { <p class="text-[10px] text-zinc-500">{y}</p> })}
                 {(number > 0).then(|| view! {
@@ -694,7 +694,7 @@ pub fn SeasonCard(
             <Show when=move || expanded.get()>
                 <div class="border-t border-white/5 p-2 flex flex-col gap-2">
                     <Show when=move || loading.get()><p class="text-[10px] text-zinc-500">"Loading episodes…"</p></Show>
-                    {move || (!error.get().is_empty()).then(|| view! { <p class="text-[10px] text-red-400">{error.get()}</p> })}
+                    {move || (!error.get().is_empty()).then(|| view! { <p class="text-[10px] text-red-400 light:text-red-700">{error.get()}</p> })}
                     {move || episodes.get().map(|eps| view! { <EpisodeGrabList tmdb_id=tmdb_id title=title.get_value() year=year episodes=eps is_admin=is_admin /> })}
                 </div>
             </Show>
@@ -740,7 +740,7 @@ pub fn ArcCard(
     view! {
         <div class="flex flex-col justify-between overflow-hidden rounded-lg bg-zinc-900 p-3 ring-1 ring-white/5">
             <div>
-                <p class="text-xs font-semibold text-white line-clamp-2">{name.clone()}</p>
+                <p class="text-xs font-semibold text-white light:text-foreground line-clamp-2">{name.clone()}</p>
                 <p class="mt-0.5 text-[10px] text-zinc-400">{format!("{count} episodes{}", range.map(|r| format!(" · {r}")).unwrap_or_default())}</p>
             </div>
             <button type="button" on:click=move |_| expanded.update(|v| *v = !*v) class="mt-2 inline-flex w-full items-center justify-center gap-1 rounded bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-700 transition-colors">
