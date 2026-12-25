@@ -114,10 +114,10 @@ pub async fn notifier(pool: &SqlitePool, http: reqwest::Client) -> um_db::Result
     ))
 }
 
-/// Whether the master notification toggle is on. Defaults to on, as the old app does.
+/// Whether the master notification toggle is on: never set, or `1`, which is how the admin page
+/// writes and reads it.
 pub async fn notifications_enabled(pool: &SqlitePool) -> um_db::Result<bool> {
     Ok(queries::settings::get(pool, "notify_on_available")
         .await?
-        .unwrap_or_else(|| "1".to_string())
-        != "0")
+        .is_none_or(|value| value == "1"))
 }

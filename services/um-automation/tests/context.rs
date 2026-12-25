@@ -269,3 +269,20 @@ async fn maintenance_keeps_a_month_of_job_runs_and_the_last_run_of_every_job() {
     let left: Vec<(&str, i64)> = left.iter().map(|(name, d)| (name.as_str(), *d)).collect();
     assert_eq!(left, [("grab", 29), ("grab", 0), ("retired", 60)]);
 }
+
+#[tokio::test]
+async fn availability_messages_are_on_only_when_unset_or_one() {
+    let db = TestDb::new().await.expect("db");
+    let on = || um_automation::config::notifications_enabled(db.pool());
+    assert!(on().await.expect("unset"));
+    for (value, expected) in [("1", true), ("0", false), ("", false), ("false", false)] {
+        sqlx::query(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('notify_on_available', ?)",
+        )
+        .bind(value)
+        .execute(db.pool())
+        .await
+        .expect("set");
+        assert_eq!(on().await.expect("read"), expected, "{value:?}");
+    }
+}
