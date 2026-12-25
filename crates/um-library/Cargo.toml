@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+um-db.workspace = true
 um-clients.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

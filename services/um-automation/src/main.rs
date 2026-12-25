@@ -344,14 +344,16 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         tracing::warn!("MEDIA_ROOTS is not set; the library-scan job is not registered");
     } else {
         let (pool_, roots_) = (pool.clone(), Arc::new(library_roots));
+        let missing_ = Arc::new(um_library::scanner::Missing::default());
         scheduler.register(Job::new(
             "library-scan",
             Schedule::every_minutes(15),
             move || {
                 let (pool, roots) = (pool_.clone(), Arc::clone(&roots_));
+                let missing = Arc::clone(&missing_);
                 async move {
                     let probe = um_library::scanner::Ffprobe::from_env();
-                    Ok(um_library::scanner::watch_pass(&pool, &roots, &probe).await?)
+                    Ok(um_library::scanner::watch_pass(&pool, &roots, &probe, &missing).await?)
                 }
             },
         ));

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use um_db::testing::TestDb;
 use um_library::parser::parse_filename;
-use um_library::scanner::{row_id, scan_all, series_from_path, watch_pass, Duration};
+use um_library::scanner::{row_id, scan_all, series_from_path, watch_pass, Duration, Missing};
 
 /// Every movie and episode row the reference holds, dumped as JSON, checked against what this
 /// scanner would give the same path: the row id, the type, the season, the episode and the
@@ -167,16 +167,31 @@ async fn a_timed_pass_drops_the_rows_of_files_that_are_gone() {
     .unwrap();
     let roots = vec![movies];
 
-    assert_eq!(watch_pass(db.pool(), &roots, &OneHour).await.unwrap(), 2);
+    assert_eq!(
+        watch_pass(db.pool(), &roots, &OneHour, &Missing::default())
+            .await
+            .unwrap(),
+        2
+    );
     assert_eq!(titles(db.pool()).await, ["Elsewhere", "Gone", "Kept"]);
 
     std::fs::remove_file(&gone).unwrap();
-    assert_eq!(watch_pass(db.pool(), &roots, &OneHour).await.unwrap(), 1);
+    assert_eq!(
+        watch_pass(db.pool(), &roots, &OneHour, &Missing::default())
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(titles(db.pool()).await, ["Elsewhere", "Kept"]);
 
     // Nothing left at all is a drive that is not mounted, not a library that was deleted.
     std::fs::remove_file(&kept).unwrap();
-    assert_eq!(watch_pass(db.pool(), &roots, &OneHour).await.unwrap(), 0);
+    assert_eq!(
+        watch_pass(db.pool(), &roots, &OneHour, &Missing::default())
+            .await
+            .unwrap(),
+        0
+    );
     assert_eq!(titles(db.pool()).await, ["Elsewhere", "Kept"]);
 }
 
@@ -190,10 +205,290 @@ async fn a_timed_pass_leaves_a_file_that_is_still_being_written() {
     std::fs::write(&file, b"the first half").unwrap();
     let roots = vec![movies];
 
-    watch_pass(db.pool(), &roots, &OneHour).await.unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &Missing::default())
+        .await
+        .unwrap();
     assert!(titles(db.pool()).await.is_empty());
 
     settled_file(&file);
-    watch_pass(db.pool(), &roots, &OneHour).await.unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &Missing::default())
+        .await
+        .unwrap();
     assert_eq!(titles(db.pool()).await, ["Copying"]);
+}
+
+/// Watch progress for one user, and the title's own details, to see what survives.
+async fn give_history(pool: &sqlx::SqlitePool, title: &str) -> String {
+    let id: String = sqlx::query_scalar(
+        "UPDATE media_items SET added_at = 1000, tmdb_id = 77, poster_path = '/p.jpg'
+         WHERE title = ? AND file_path IS NOT NULL RETURNING id",
+    )
+    .bind(title)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO media_watch_state (user_id, media_id, position_ticks, updated_at)
+         VALUES ('alice', ?, 500, 1)",
+    )
+    .bind(&id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO watch_events (user_id, item_id, item_title, item_type, started_at)
+         VALUES ('alice', ?, 'x', 'Movie', 1)",
+    )
+    .bind(&id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Path, added at, catalog id, alice's position and how many of her history rows point at it.
+type Kept = (String, i64, Option<i64>, Option<i64>, i64);
+
+async fn kept(pool: &sqlx::SqlitePool) -> Vec<Kept> {
+    sqlx::query_as(
+        "SELECT m.file_path, m.added_at, m.tmdb_id, w.position_ticks,
+                (SELECT COUNT(*) FROM watch_events e WHERE e.item_id = m.id)
+         FROM media_items m LEFT JOIN media_watch_state w ON w.media_id = m.id
+         WHERE m.file_path IS NOT NULL ORDER BY m.file_path",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_renamed_film_keeps_its_progress_history_match_and_age() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let movies = dir.path().join("movies");
+    let old = movies.join("The.Matrix.1999.1080p.mkv");
+    let new = movies.join("The Matrix (1999)/The Matrix (1999).mkv");
+    settled_file(&old);
+    let roots = vec![movies];
+    let missing = Missing::default();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    give_history(db.pool(), "The Matrix").await;
+
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        kept(db.pool()).await,
+        [(
+            new.to_string_lossy().into_owned(),
+            1000,
+            Some(77),
+            Some(500),
+            1
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_renamed_show_folder_keeps_every_episodes_progress_and_the_shows_match() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let tv = dir.path().join("tv");
+    for episode in ["Show - S01E01.mkv", "Show - S01E02.mkv"] {
+        settled_file(&tv.join("Show/Season 01").join(episode));
+    }
+    let roots = vec![tv.clone()];
+    let missing = Missing::default();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE media_items SET tmdb_id = 9, subtitle_numbering = 'absolute' WHERE type = 'series'",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    // Renumbered by hand; the rename on disk is not a reason to undo that.
+    sqlx::query(
+        "UPDATE media_items SET episode_number = 12, added_at = 1000 WHERE episode_number = 2",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO media_watch_state (user_id, media_id, position_ticks, updated_at)
+         SELECT 'alice', id, 500, 1 FROM media_items WHERE type = 'episode'",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    std::fs::rename(tv.join("Show"), tv.join("Show (2011)")).unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+
+    let shows: Vec<(String, Option<i64>, Option<String>)> = sqlx::query_as(
+        "SELECT title, tmdb_id, subtitle_numbering FROM media_items WHERE type = 'series'",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        shows,
+        [("Show (2011)".into(), Some(9), Some("absolute".into()))]
+    );
+    let episodes: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT m.title, m.episode_number, w.position_ticks
+         FROM media_items m JOIN media_watch_state w ON w.media_id = m.id
+         WHERE m.type = 'episode' ORDER BY m.episode_number",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        episodes,
+        [
+            ("Show (2011)".into(), 1, 500),
+            ("Show (2011)".into(), 12, 500)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_episode_moved_to_the_right_season_takes_its_new_number() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let tv = dir.path().join("tv");
+    let old = tv.join("Show/Season 01/Show - 05 - Title.mkv");
+    let new = tv.join("Show/Season 02/Show - 05 - Title.mkv");
+    settled_file(&old);
+    settled_file(&tv.join("Show/Season 01/Show - 06 - Next.mkv"));
+    let roots = vec![tv];
+    let missing = Missing::default();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+
+    let seasons: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT season_number, episode_number FROM media_items
+         WHERE type = 'episode' ORDER BY episode_number",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(seasons, [(2, 5), (1, 6)]);
+}
+
+/// A drive mounted inside a media root leaves an empty folder, or none, while it is away.
+#[tokio::test]
+async fn a_folder_that_is_away_for_a_while_loses_nothing() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let movies = dir.path().join("movies");
+    let away = movies.join("drive2");
+    let film = away.join("Heat (1995)/Heat (1995).mkv");
+    settled_file(&film);
+    settled_file(&movies.join("Kept (2001)/Kept (2001).mkv"));
+    let roots = vec![movies.clone()];
+    let missing = Missing::default();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    give_history(db.pool(), "Heat").await;
+    let before = kept(db.pool()).await;
+
+    let parked = dir.path().join("parked");
+    std::fs::rename(&away, &parked).unwrap();
+    std::fs::create_dir(&away).unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    assert_eq!(kept(db.pool()).await, before);
+
+    std::fs::remove_dir(&away).unwrap();
+    std::fs::rename(&parked, &away).unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    assert_eq!(kept(db.pool()).await, before);
+
+    // Gone for the whole wait, the title goes.
+    std::fs::remove_dir_all(&away).unwrap();
+    let no_wait = Missing::new(std::time::Duration::ZERO);
+    watch_pass(db.pool(), &roots, &OneHour, &no_wait)
+        .await
+        .unwrap();
+    assert_eq!(titles(db.pool()).await, ["Kept"]);
+}
+
+#[tokio::test]
+async fn an_old_watch_party_does_not_stop_a_missing_file_from_being_dropped() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let movies = dir.path().join("movies");
+    let gone = movies.join("Gone.2002.mkv");
+    settled_file(&gone);
+    settled_file(&movies.join("Kept.2001.mkv"));
+    let roots = vec![movies];
+    let missing = Missing::default();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    for sql in [
+        "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+         VALUES ('alice', 'alice', 'x', 0, 0)",
+        "INSERT INTO watch_parties (id, join_code, host_user_id, media_id, status, created_at, updated_at)
+         SELECT 'p', 'CODE', 'alice', id, 'ended', 0, 0 FROM media_items WHERE title = 'Gone'",
+    ] {
+        sqlx::query(sql).execute(db.pool()).await.unwrap();
+    }
+
+    std::fs::remove_file(&gone).unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+    assert_eq!(titles(db.pool()).await, ["Kept"]);
+}
+
+/// A file moved by hand together with its row keeps the id of its old path.
+#[tokio::test]
+async fn a_new_file_at_a_moved_titles_old_path_does_not_overwrite_it() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let movies = dir.path().join("movies");
+    let (old, new) = (
+        movies.join("First.2001.mkv"),
+        movies.join("moved/First.2001.mkv"),
+    );
+    settled_file(&old);
+    settled_file(&new);
+    sqlx::query(
+        "INSERT INTO media_items (id, type, title, file_path, added_at, updated_at)
+         VALUES (?, 'movie', 'First', ?, 0, 0)",
+    )
+    .bind(row_id(old.to_str().unwrap()))
+    .bind(new.to_str().unwrap())
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    scan_all(db.pool(), &[movies], &OneHour).await.unwrap();
+    let mut paths: Vec<String> = sqlx::query_scalar("SELECT file_path FROM media_items")
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    paths.sort();
+    assert_eq!(paths, [old.to_str().unwrap(), new.to_str().unwrap()]);
 }
