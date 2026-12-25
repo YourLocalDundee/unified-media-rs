@@ -115,6 +115,21 @@ pub fn provide_prefs() {
             prefs.playback.set(playback);
         }
     });
+    // A change made in another tab reaches this one too.
+    #[cfg(feature = "hydrate")]
+    {
+        let handle = window_event_listener_untyped("storage", move |_| {
+            let display = stored(DISPLAY_KEY).unwrap_or_default();
+            if prefs.display.with_untracked(|now| *now != display) {
+                prefs.display.set(display);
+            }
+            let playback = stored(PLAYBACK_KEY).unwrap_or_default();
+            if prefs.playback.with_untracked(|now| *now != playback) {
+                prefs.playback.set(playback);
+            }
+        });
+        on_cleanup(move || handle.remove());
+    }
     provide_context(prefs);
 }
 

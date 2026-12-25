@@ -4,6 +4,7 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::dialog::{close_outside, focus_trap};
 use crate::icons;
 
 pub const BUILTIN_THEMES: [(&str, &str, [&str; 3]); 5] = [
@@ -245,7 +246,7 @@ pub fn ThemeToggle() -> impl IntoView {
         open.set(false);
     };
     view! {
-        <div class="relative">
+        <div class="relative" use:close_outside=Callback::new(move |()| open.set(false))>
             <button
                 on:click=move |_| open.update(|o| *o = !*o)
                 class="rounded-md p-2 hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
@@ -386,9 +387,9 @@ pub fn CreateTheme(on_close: Callback<()>, on_save: Callback<CustomTheme>) -> im
     };
     view! {
         <div class="fixed inset-0 z-[100] flex items-center justify-center bg-black/60">
-            <div role="dialog" aria-modal="true" class="bg-card border border-border rounded-xl p-6 w-full max-w-md shadow-2xl">
+            <div role="dialog" aria-modal="true" aria-labelledby="create-theme-title" use:focus_trap=on_close class="bg-card border border-border rounded-xl p-6 w-full max-w-md shadow-2xl">
                 <div class="flex items-center justify-between mb-4">
-                    <h2 class="text-base font-semibold text-foreground">"Create theme"</h2>
+                    <h2 id="create-theme-title" class="text-base font-semibold text-foreground">"Create theme"</h2>
                     <button on:click=move |_| on_close.run(()) class="rounded-md p-1 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" aria-label="Close">
                         {icons::x("h-4 w-4")}
                     </button>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- What the service worker answers a page load with when the server cannot be reached. It is
+     shown at the address that was asked for, so it carries its own styles and script (nothing
+     else is cached) and "Try again" reloads that address. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline — Unified Media</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        background: #0f1729; color: #f8fafc; font-family: Inter, system-ui, sans-serif; text-align: center; }
+      main { max-width: 28rem; padding: 0 1.5rem; }
+      .big { margin: 0; font-size: 3rem; font-weight: 700; color: #94a3b8; }
+      h1 { margin: 1rem 0; font-size: 1.5rem; }
+      p { margin: 1rem 0 1.5rem; font-size: 0.875rem; line-height: 1.4; color: #94a3b8; }
+      button { border: 0; border-radius: 0.5rem; padding: 0.5rem 1.25rem; background: #3c83f6;
+        color: #0f1729; font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+      button:focus { outline: 2px solid #3c83f6; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="big">Offline</div>
+      <h1>No connection</h1>
+      <p>Unified Media needs a connection to load your library, requests, and downloads. Reconnect and try again.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

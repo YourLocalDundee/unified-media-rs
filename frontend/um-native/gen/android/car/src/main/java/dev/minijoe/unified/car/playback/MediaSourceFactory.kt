@@ -18,7 +18,7 @@ import okhttp3.Response
 @UnstableApi
 object MediaSourceFactory {
 
-    /** The heights the old server could cap a stream to. See [UncappedFallback] for this one. */
+    /** The heights the server can cap a stream to. */
     private val ALLOWED_HEIGHTS = intArrayOf(360, 480, 720, 1080)
 
     /** For when there is no screen to measure: the audio service has none of its own. */
@@ -51,11 +51,10 @@ object MediaSourceFactory {
 }
 
 /**
- * Plays the full-size stream when the server does not know the height cap.
+ * Plays the full-size stream when the server answers 404 to a height cap (`a0h720`).
  *
- * um-media answers 404 for a capped stream (`a0h720`): `HlsRequest::parse` takes only `a0`. The old
- * server had the cap, so it is still asked for first and will be used if um-media gains it. The
- * response carries the address that answered, which is what the segments are resolved against.
+ * um-media serves the caps in `ALLOWED_HEIGHTS`; before 2026-12-24 it did not, and this is what kept
+ * the car playing. The response carries the address that answered, which is what the segments are resolved against.
  */
 private object UncappedFallback : Interceptor {
 

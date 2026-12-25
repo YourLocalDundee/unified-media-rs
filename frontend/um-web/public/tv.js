@@ -217,6 +217,8 @@
 
   function back() {
     var dlg = openDialog();
+    // The player's own questions (resume, cannot play) have no close button: Back leaves.
+    if (dlg && inPlayer() && !dlg.querySelector('[aria-label*="lose" i]')) { leavePlayer(); return; }
     if (dlg) {
       // The app's pop-ups close on Escape.
       synthetic = true;
@@ -265,6 +267,14 @@
 
     if (inPlayer()) {
       var controlHighlighted = current && document.contains(current) && visible(current);
+      // With a box open over the video, the arrows and OK are for the box, not what is behind it.
+      var box = openDialog();
+      if (box && !(controlHighlighted && box.contains(current)) && /^(left|right|up|down|ok)$/.test(action)) {
+        highlight(firstOnScreen(candidates()));
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       var v = video();
       switch (action) {
         case "playpause": playerKey("k"); break;

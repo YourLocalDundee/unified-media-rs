@@ -10,36 +10,37 @@
 // logout, or serve stale permissions. So the boundary is absolute:
 //
 //   CACHE (cache-first, versioned):
-//     - /_next/static/*        build assets, content-hashed by Next — immutable
 //     - the manifest + icons   static, non-personalized
-//     - /offline               the fallback shell — contains no user data
+//     - /offline.html          the fallback page — contains no user data
 //
 //   NEVER CACHE (network-only, no read or write):
 //     - /api/*                 every API route, always
 //     - every other HTML document — home/library/browse/downloads/etc. all
 //       render user-specific data server-side; a cached copy could show one
 //       user another user's session UI
+//     - /pkg/*                 the app's own build: the file names do not change between
+//       builds, so a cached copy would be run against a newer page
 //
 // Everything not explicitly allowlisted below falls through to a plain
 // network fetch with no cache interaction at all — the safety net for the
 // "never cache user data" rule.
 // =============================================================================
 
-const SW_VERSION = 'v2-unified-basepath'
+const SW_VERSION = 'v3-root'
 const SHELL_CACHE = `unified-shell-${SW_VERSION}`
 
 // Precached at install time. Keep this list to genuinely static, non-personalized
 // assets only — do not add pages that render per-user data.
-// Paths are basePath-prefixed: the app is served under /unified, so these are the URLs the
-// browser actually requests. API calls are the exception — they stay at the root /api/* and
-// Caddy rewrites them, so isNeverCache below must NOT be prefixed.
+// Every one must exist: a single 404 fails the whole install, and with it the offline page and
+// push notifications.
+const OFFLINE_URL = '/offline.html'
 const PRECACHE_URLS = [
-  '/unified/offline',
-  '/unified/manifest.webmanifest',
-  '/unified/icons/icon.svg',
-  '/unified/icons/icon-192.png',
-  '/unified/icons/icon-512.png',
-  '/unified/apple-touch-icon.png',
+  OFFLINE_URL,
+  '/manifest.webmanifest',
+  '/icons/icon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/apple-touch-icon.png',
 ]
 
 self.addEventListener('install', event => {
@@ -66,10 +67,6 @@ self.addEventListener('activate', event => {
   )
 })
 
-function isStaticBuildAsset(url) {
-  return url.pathname.startsWith('/unified/_next/static/')
-}
-
 function isNeverCache(url) {
   // API routes carry session-scoped data (or mutate state) — never touch cache for these.
   return url.pathname.startsWith('/api/')
@@ -94,7 +91,7 @@ self.addEventListener('fetch', event => {
   // Hard boundary: API routes are always network-only, no cache read or write.
   if (isNeverCache(url)) return
 
-  if (isStaticBuildAsset(url) || isPrecachedAsset(url)) {
+  if (isPrecachedAsset(url)) {
     event.respondWith(cacheFirst(request))
     return
   }
@@ -123,10 +120,19 @@ async function networkFirstNavigation(request) {
   try {
     return await fetch(request)
   } catch {
+    // A failed request is not proof of being offline: the worker's own fetch has been seen to
+    // fail with the server up. Ask once more, by address, before saying so.
+    if (self.navigator.onLine !== false) {
+      try {
+        return await fetch(request.url, { credentials: 'include', redirect: 'manual' })
+      } catch {
+        // Really unreachable.
+      }
+    }
     // Offline: fall back to the cached offline shell. This is intentionally
     // the only offline experience — we do not attempt to serve library/browse
     // data offline, since that data is auth-gated and must never be cached.
-    const offline = await caches.match('/unified/offline')
+    const offline = await caches.match(OFFLINE_URL)
     if (offline) return offline
     return new Response('Offline', {
       status: 503,

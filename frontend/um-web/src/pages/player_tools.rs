@@ -223,7 +223,21 @@ impl Default for SubStyle {
 }
 
 impl SubStyle {
+    /// `video::cue` rather than `::cue`, so it wins over the player's own rule from Settings →
+    /// Playback. Size, colour and background are left to that rule until changed here; otherwise
+    /// opening this tab would undo the viewer's settings.
     fn css(&self) -> String {
+        let unset = Self::default();
+        let mut own = String::new();
+        for (property, value, unset) in [
+            ("font-size", &self.font_size, &unset.font_size),
+            ("color", &self.color, &unset.color),
+            ("background-color", &self.background, &unset.background),
+        ] {
+            if value != unset {
+                own.push_str(&format!("{property}: {value}; "));
+            }
+        }
         let shadow = match self.shadow.as_str() {
             "none" => "none",
             "drop" => "2px 2px 4px rgba(0,0,0,0.9)",
@@ -231,10 +245,7 @@ impl SubStyle {
             _ => "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000",
         };
         format!(
-            "::cue {{ font-size: {}; color: {}; background-color: {}; text-align: {}; text-shadow: {shadow}; opacity: {}; }}",
-            self.font_size,
-            self.color,
-            self.background,
+            "video::cue {{ {own}text-align: {}; text-shadow: {shadow}; opacity: {}; }}",
             self.align,
             self.opacity as f64 / 100.0
         )
@@ -519,6 +530,10 @@ pub struct Targets {
     pub filter: RwSignal<String>,
     pub transform: RwSignal<String>,
     pub alignment: RwSignal<String>,
+    /// The speed the video is really playing at; starting another stream puts it back to normal.
+    pub rate: RwSignal<f64>,
+    /// How late (or early) subtitles are shown, in milliseconds.
+    pub sub_delay: RwSignal<i64>,
 }
 
 #[component]
@@ -553,13 +568,13 @@ pub fn ToolsPanel(
                 {move || match tab.get() {
                     Tab::Playback => view! {
                         <div class="flex flex-col gap-6 p-4">
-                            <Speed v=v />{hr()}<AbLoop v=v current=current />{hr()}<FrameStep v=v current=current />{hr()}<Aspect mode=targets.aspect />{hr()}<JumpTo v=v current=current duration=duration />
+                            <Speed v=v rate=targets.rate />{hr()}<AbLoop v=v current=current />{hr()}<FrameStep v=v current=current />{hr()}<Aspect mode=targets.aspect />{hr()}<JumpTo v=v current=current duration=duration />
                         </div>
                     }.into_any(),
                     Tab::Video => view! {
                         <div class="p-4 flex flex-col gap-4"><VideoEffects filter=targets.filter />{hr()}<TransformTool transform=targets.transform alignment=targets.alignment /></div>
                     }.into_any(),
-                    Tab::Subtitles => view! { <div class="p-4"><SubtitleTools v=v /></div> }.into_any(),
+                    Tab::Subtitles => view! { <div class="p-4"><SubtitleTools v=v delay=targets.sub_delay /></div> }.into_any(),
                     Tab::Audio => view! { <div class="flex flex-col gap-6 p-4"><Equalizer v=v />{hr()}<AudioTools v=v /></div> }.into_any(),
                     Tab::Info => view! {
                         <div class="flex flex-col gap-6 p-4">
@@ -575,8 +590,7 @@ pub fn ToolsPanel(
 }
 
 #[component]
-fn Speed(v: V) -> impl IntoView {
-    let rate = RwSignal::new(v.rate());
+fn Speed(v: V, rate: RwSignal<f64>) -> impl IntoView {
     Effect::new(move |done: Option<()>| {
         if done.is_none() {
             if let Some(r) = browser::load("unified-player-speed")
@@ -963,7 +977,7 @@ const SUBTITLES_KEY: &str = "unified-player-subtitles";
 
 /// Shift every cue on every track by `ms`, from each cue's original time.
 #[allow(unused_variables)]
-fn shift_cues(v: V, ms: i64) {
+pub fn shift_cues(v: V, ms: i64) {
     #[cfg(feature = "hydrate")]
     {
         use wasm_bindgen::JsValue;
@@ -1052,7 +1066,7 @@ fn inject_cue_style(css: &str) {
 }
 
 #[component]
-fn SubtitleTools(v: V) -> impl IntoView {
+fn SubtitleTools(v: V, delay: RwSignal<i64>) -> impl IntoView {
     let style = RwSignal::new(SubStyle::default());
     let loaded = RwSignal::new(false);
     Effect::new(move |done: Option<()>| {
@@ -1070,6 +1084,7 @@ fn SubtitleTools(v: V) -> impl IntoView {
         let s = style.get();
         inject_cue_style(&s.css());
         store(SUBTITLES_KEY, &s);
+        delay.set(s.delay);
         shift_cues(v, s.delay);
     });
     let adjust = move |d: i64| style.update(|s| s.delay = (s.delay + d).clamp(-5000, 5000));
@@ -1809,5 +1824,8 @@ mod tests {
         let s: SubStyle = serde_json::from_str(r#"{"delay":200,"fontSize":"130%"}"#).unwrap();
         assert_eq!(s.delay, 200);
         assert!(s.css().contains("font-size: 130%") && s.css().contains("opacity: 1"));
+        // Stronger than the player's `::cue` rule, and silent about what was not changed.
+        assert!(s.css().starts_with("video::cue {"));
+        assert!(!s.css().contains("color"), "{}", s.css());
     }
 }
