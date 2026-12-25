@@ -290,10 +290,13 @@
           else playerKey("k");
           break;
         case "left": case "right":
-          // A slider in the tools panel moves; its neighbours are above and below it.
-          if (controlHighlighted && current.type === "range" && current.closest("[data-tv-box]")) {
+          // A slider moves; Up and Down leave it. The seek bar goes by the player's own 10 seconds:
+          // its half-second step would take all evening.
+          if (controlHighlighted && current.getAttribute("aria-label") === "Seek") playerKey(action === "right" ? "ArrowRight" : "ArrowLeft");
+          else if (controlHighlighted && current.type === "range") {
             if (action === "right") current.stepUp(); else current.stepDown();
             current.dispatchEvent(new Event("input", { bubbles: true }));
+            wakeControls();
           }
           else if (controlHighlighted) move(action);
           // Right skips 30 s ahead (the player's Shift+Right), Left goes back 10 s.
@@ -302,7 +305,9 @@
           break;
         case "up": case "down":
           wakeControls();
-          if (controlHighlighted) move(action);
+          // Nothing is below the volume slider: Down goes to the button beside it.
+          if (controlHighlighted && current.type === "range" && !box && !nearest(action)) move("left");
+          else if (controlHighlighted) move(action);
           else setTimeout(function () { highlight(firstPlayerControl()); }, 50);
           break;
       }
