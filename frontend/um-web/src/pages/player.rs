@@ -187,32 +187,25 @@ fn resume_label(seconds: f64) -> String {
     }
 }
 
-/// The nearest named ratio within 0.15, else `auto`.
-pub fn detect_aspect(w: i64, h: i64) -> &'static str {
-    if w <= 0 || h <= 0 {
-        return "auto";
-    }
-    let ar = w as f64 / h as f64;
-    let (mut best, mut diff) = ("auto", f64::INFINITY);
-    for (ratio, mode) in [
-        (16.0 / 9.0, "16:9"),
-        (4.0 / 3.0, "4:3"),
-        (21.0 / 9.0, "21:9"),
-        (2.35, "2.35:1"),
-        (1.0, "1:1"),
-        (9.0 / 16.0, "9:16"),
-    ] {
-        let d = (ar - ratio).abs();
-        if d < diff {
-            diff = d;
-            best = mode;
-        }
-    }
-    if diff <= 0.15 {
-        best
-    } else {
-        "auto"
-    }
+/// The picture's box for an Aspect Ratio button: the largest of that shape the screen holds, in the
+/// middle, filled by the picture (what does not fit the shape is cut off). `auto` shows all of the
+/// picture. Written without `min()` or `aspect-ratio`, which older TVs do not have.
+fn aspect_css(mode: &str) -> String {
+    let ratio = mode.split_once(':').and_then(|(w, h)| {
+        let (w, h) = (w.parse::<f64>().ok()?, h.parse::<f64>().ok()?);
+        (w > 0.0 && h > 0.0).then_some(w / h)
+    });
+    let Some(r) = ratio else {
+        return "width: 100%; height: 100%; object-fit: contain;".into();
+    };
+    // `dvh` where it is known: on a phone `vh` counts the part under the address bar.
+    let wide = 100.0 * r;
+    let high = 100.0 / r;
+    format!(
+        "position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto; \
+         object-fit: cover; width: 100vw; height: {high:.3}vw; \
+         max-width: {wide:.3}vh; max-width: {wide:.3}dvh; max-height: 100vh; max-height: 100dvh;"
+    )
 }
 
 #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
@@ -1013,11 +1006,12 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let alignment = RwSignal::new("center center".to_owned());
     let rate = RwSignal::new(1.0f64);
     let sub_delay = RwSignal::new(0i64);
+    let tools_item = StoredValue::new(item_id.clone());
     // Counts the times the subtitle tracks were emptied. hls.js does that to every track when it
     // takes hold of the video and again when it lets go, the first stream included, so each time
     // the player gets new `<track>` elements, which load their text again.
     let track_set = RwSignal::new(0u32);
-    let aspect = RwSignal::new(detect_aspect(data.native_width, data.native_height).to_owned());
+    let aspect = RwSignal::new("auto".to_owned());
     let quality = RwSignal::new(qualities.first().cloned());
     let active_url = RwSignal::new(data.stream_url.clone());
     let active_hls = RwSignal::new(data.is_hls);
@@ -1246,6 +1240,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         volume.set(vol);
         muted.set(mute);
         super::player_tools::restore(v, rate, filter, transform, alignment);
+        sub_delay.set(super::player_tools::saved_delay(&tools_item.get_value()));
         sound.load();
     });
     Effect::new(move |before: Option<()>| {
@@ -1944,13 +1939,6 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         };
         format!("::cue {{ font-size: {size}; color: {colour}; background-color: {bg}; }}")
     };
-    let video_class = move || {
-        if aspect.get() == "auto" {
-            "w-full h-full object-contain"
-        } else {
-            "object-cover"
-        }
-    };
     let video_style = move || {
         let mut s = String::new();
         let f = filter.get();
@@ -1962,13 +1950,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             s.push_str(&format!("transform: {t};"));
         }
         s.push_str(&format!("object-position: {};", alignment.get()));
-        let a = aspect.get();
-        if a != "auto" {
-            s.push_str(&format!(
-                "aspect-ratio: {}; object-fit: cover; width: 100%; height: 100%;",
-                a.replace(':', "/")
-            ));
-        }
+        s.push_str(&aspect_css(&aspect.get()));
         s
     };
     let bar = move |top: bool| {
@@ -1992,7 +1974,6 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let show_quality = qualities.len() > 1;
     let quality_list = StoredValue::new(qualities.clone());
     let item_for_search = item_id.clone();
-    let tools_item = StoredValue::new(item_id.clone());
     let tools_title = StoredValue::new(data.item_title.clone());
     let tools_chapters = StoredValue::new(data.chapters.clone());
     let check = |on: bool| on.then(|| icons::check("h-3.5 w-3.5 text-white shrink-0"));
@@ -2037,7 +2018,6 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 
             <video
                 node_ref=video_ref
-                class=video_class
                 style=video_style
                 playsinline=true
                 on:loadedmetadata=on_loaded_metadata
@@ -2655,9 +2635,11 @@ mod tests {
 
     #[test]
     fn aspect_and_urls() {
-        assert_eq!(detect_aspect(1920, 1080), "16:9");
-        assert_eq!(detect_aspect(1436, 1080), "4:3");
-        assert_eq!(detect_aspect(0, 0), "auto");
+        assert!(aspect_css("auto").contains("object-fit: contain"));
+        let wide = aspect_css("2.35:1");
+        assert!(wide.contains("height: 42.553vw") && wide.contains("max-width: 235.000vh"));
+        let tall = aspect_css("9:16");
+        assert!(tall.contains("height: 177.778vw") && tall.contains("max-width: 56.250vh"));
         assert_eq!(height_cap("/api/media/hls/x/a0h720/master.m3u8"), "h720");
         assert_eq!(height_cap("/api/media/hls/x/a2/master.m3u8"), "");
         assert_eq!(height_cap("/api/media/stream/x"), "");

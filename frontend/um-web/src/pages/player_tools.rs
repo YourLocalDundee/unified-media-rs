@@ -4,9 +4,10 @@
 //! (bookmarks, chapters, snapshot).
 //!
 //! Settings persist under the reference's localStorage keys, so what a viewer set in the old player
-//! carries over. The player applies them as it starts ([`restore`], [`Sound`]), all but the subtitle
-//! delay: that suits one file, so it waits for the Subtitles tab. What has to go on working with the
-//! panel shut (the sound tools, the A/B loop) is kept by the player, not by the tab.
+//! carries over. The player applies them as it starts ([`restore`], [`Sound`]). The
+//! subtitle delay suits one file, so it is kept for the title it was set on ([`saved_delay`]). What
+//! has to go on working with the panel shut (the sound tools, the A/B loop) is kept by the player,
+//! not by the tab.
 //!
 //! The Web Audio graph is built the first time an audio tool needs it — `createMediaElementSource`
 //! can run once per element and routes all sound through the graph from then on — and is torn
@@ -201,7 +202,6 @@ impl Transform {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct SubStyle {
-    delay: i64,
     font_size: String,
     color: String,
     background: String,
@@ -213,7 +213,6 @@ struct SubStyle {
 impl Default for SubStyle {
     fn default() -> Self {
         Self {
-            delay: 0,
             font_size: "100%".into(),
             color: "#ffffff".into(),
             background: "transparent".into(),
@@ -587,11 +586,11 @@ impl Sound {
 
     /// Read the saved settings. They take effect with the first [`Sound::apply`].
     pub fn load(self) {
-        if let Some(saved) = stored::<Vec<f64>>(EQ_KEY) {
-            if let Ok(bands) = <[f64; 10]>::try_from(saved) {
-                self.eq.set(bands);
-                self.preset.set(preset_name(&bands).to_owned());
-            }
+        if let Some(saved) = stored::<SavedEq>(EQ_KEY) {
+            let (on, bands) = saved.read();
+            self.eq_on.set(on);
+            self.eq.set(bands);
+            self.preset.set(preset_name(&bands).to_owned());
         }
         let s = stored::<AudioPrefs>(AUDIO_KEY).unwrap_or_default();
         self.gain.set(s.gain.unwrap_or(1.0));
@@ -617,6 +616,12 @@ impl Sound {
 
     fn changed(self) {
         store(AUDIO_KEY, &self.prefs());
+        self.apply();
+    }
+
+    fn eq_changed(self) {
+        let (on, bands) = (self.eq_on.get_untracked(), self.eq.get_untracked());
+        store(EQ_KEY, &SavedEq::Now { on, bands });
         self.apply();
     }
 
@@ -669,6 +674,23 @@ impl Sound {
                 }
             }
             audio::resume();
+        }
+    }
+}
+
+/// The saved equalizer. The old player saved only the bands.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedEq {
+    Now { on: bool, bands: [f64; 10] },
+    Bands([f64; 10]),
+}
+
+impl SavedEq {
+    fn read(self) -> (bool, [f64; 10]) {
+        match self {
+            Self::Now { on, bands } => (on, bands),
+            Self::Bands(bands) => (false, bands),
         }
     }
 }
@@ -802,7 +824,7 @@ pub fn ToolsPanel(
                     Tab::Video => view! {
                         <div class="p-4 flex flex-col gap-4"><VideoEffects filter=targets.filter />{hr()}<TransformTool transform=targets.transform alignment=targets.alignment /></div>
                     }.into_any(),
-                    Tab::Subtitles => view! { <div class="p-4"><SubtitleTools v=v delay=targets.sub_delay /></div> }.into_any(),
+                    Tab::Subtitles => view! { <div class="p-4"><SubtitleTools v=v delay=targets.sub_delay item_id=item_id.get_value() /></div> }.into_any(),
                     Tab::Audio => view! { <div class="flex flex-col gap-6 p-4"><Equalizer sound=targets.sound />{hr()}<AudioTools sound=targets.sound /></div> }.into_any(),
                     Tab::Info => view! {
                         <div class="flex flex-col gap-6 p-4">
@@ -1189,6 +1211,26 @@ fn TransformTool(transform: RwSignal<String>, alignment: RwSignal<String>) -> im
 }
 
 const SUBTITLES_KEY: &str = "unified-player-subtitles";
+const DELAYS_KEY: &str = "unified-player-subtitle-delays";
+
+/// The subtitle delay set on this title, in milliseconds; 0 for any other.
+pub fn saved_delay(item_id: &str) -> i64 {
+    stored::<Vec<(String, i64)>>(DELAYS_KEY)
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|(id, ms)| (id == item_id).then_some(ms))
+        .unwrap_or(0)
+}
+
+/// `all` with this title's delay changed, the latest last. The oldest go beyond 200 titles.
+fn with_delay(mut all: Vec<(String, i64)>, item_id: &str, ms: i64) -> Vec<(String, i64)> {
+    all.retain(|(id, _)| id != item_id);
+    if ms != 0 {
+        all.push((item_id.to_owned(), ms));
+    }
+    let extra = all.len().saturating_sub(200);
+    all.split_off(extra)
+}
 
 /// Shift every cue on every track by `ms`, from each cue's original time.
 #[allow(unused_variables)]
@@ -1281,7 +1323,7 @@ fn inject_cue_style(css: &str) {
 }
 
 #[component]
-fn SubtitleTools(v: V, delay: RwSignal<i64>) -> impl IntoView {
+fn SubtitleTools(v: V, delay: RwSignal<i64>, item_id: String) -> impl IntoView {
     let style = RwSignal::new(SubStyle::default());
     let loaded = RwSignal::new(false);
     Effect::new(move |done: Option<()>| {
@@ -1299,10 +1341,18 @@ fn SubtitleTools(v: V, delay: RwSignal<i64>) -> impl IntoView {
         let s = style.get();
         inject_cue_style(&s.css());
         store(SUBTITLES_KEY, &s);
-        delay.set(s.delay);
-        shift_cues(v, s.delay);
     });
-    let adjust = move |d: i64| style.update(|s| s.delay = (s.delay + d).clamp(-5000, 5000));
+    let item_id = StoredValue::new(item_id);
+    let set_delay = move |ms: i64| {
+        delay.set(ms);
+        shift_cues(v, ms);
+        let all = stored(DELAYS_KEY).unwrap_or_default();
+        store(
+            DELAYS_KEY,
+            &item_id.with_value(|id| with_delay(all, id, ms)),
+        );
+    };
+    let adjust = move |d: i64| set_delay((delay.get_untracked() + d).clamp(-5000, 5000));
     let select_class = "rounded bg-zinc-700 border border-zinc-600 px-2 py-1 text-sm text-zinc-100";
     let btn = "px-2 py-1 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-sm";
     let select = move |title: &'static str,
@@ -1324,10 +1374,10 @@ fn SubtitleTools(v: V, delay: RwSignal<i64>) -> impl IntoView {
                 <p class=HEAD>"Subtitle Delay"</p>
                 <div class="flex items-center gap-3">
                     <button class=btn on:click=move |_| adjust(-100)>"-100ms"</button>
-                    <span class="text-sm text-zinc-300 w-20 text-center tabular-nums">{move || { let d = style.with(|s| s.delay); if d >= 0 { format!("+{d}ms") } else { format!("{d}ms") } }}</span>
+                    <span class="text-sm text-zinc-300 w-20 text-center tabular-nums">{move || { let d = delay.get(); if d >= 0 { format!("+{d}ms") } else { format!("{d}ms") } }}</span>
                     <button class=btn on:click=move |_| adjust(100)>"+100ms"</button>
-                    <Show when=move || style.with(|s| s.delay != 0)>
-                        <button class="text-xs text-zinc-500 hover:text-zinc-300 transition-colors" on:click=move |_| style.update(|s| s.delay = 0)>"Reset"</button>
+                    <Show when=move || delay.get() != 0>
+                        <button class="text-xs text-zinc-500 hover:text-zinc-300 transition-colors" on:click=move |_| set_delay(0)>"Reset"</button>
                     </Show>
                 </div>
             </div>
@@ -1352,12 +1402,11 @@ fn Equalizer(sound: Sound) -> impl IntoView {
     let set = move |values: [f64; 10]| {
         gains.set(values);
         preset.set(preset_name(&values).to_owned());
-        store(EQ_KEY, &values.to_vec());
-        sound.apply();
+        sound.eq_changed();
     };
     let toggle = move || {
         enabled.update(|on| *on = !*on);
-        sound.apply();
+        sound.eq_changed();
     };
     let band = move |i: usize, value: f64| {
         let mut values = gains.get_untracked();
@@ -1833,6 +1882,28 @@ mod tests {
     }
 
     #[test]
+    fn the_equalizer_switch_is_saved_with_its_bands() {
+        let bands = EQ_PRESETS[1].1;
+        let raw = serde_json::to_string(&SavedEq::Now { on: true, bands }).unwrap();
+        let read = |raw: &str| serde_json::from_str::<SavedEq>(raw).unwrap().read();
+        assert_eq!(read(&raw), (true, bands));
+        // As the old player saved it.
+        let old = serde_json::to_string(&bands).unwrap();
+        assert_eq!(read(&old), (false, bands));
+    }
+
+    #[test]
+    fn a_subtitle_delay_belongs_to_one_title() {
+        let all = with_delay(Vec::new(), "a", 300);
+        let all = with_delay(all, "b", -100);
+        assert_eq!(all, [("a".to_owned(), 300), ("b".to_owned(), -100)]);
+        assert_eq!(with_delay(all, "a", 0), [("b".to_owned(), -100)]);
+        let many = (0..200).map(|i| (i.to_string(), 100)).collect();
+        let many = with_delay(many, "new", 100);
+        assert_eq!((many.len(), many[0].0.as_str()), (200, "1"));
+    }
+
+    #[test]
     fn css_builders() {
         assert_eq!(
             Effects::default().css(),
@@ -1853,7 +1924,6 @@ mod tests {
         };
         assert_eq!(t.css(), "rotate(90deg) scaleX(-1) scale(1.5)");
         let s: SubStyle = serde_json::from_str(r#"{"delay":200,"fontSize":"130%"}"#).unwrap();
-        assert_eq!(s.delay, 200);
         assert!(s.css().contains("font-size: 130%") && s.css().contains("opacity: 1"));
         // Stronger than the player's `::cue` rule, and silent about what was not changed.
         assert!(s.css().starts_with("video::cue {"));
