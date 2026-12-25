@@ -137,3 +137,17 @@ pub async fn preferred_release(
     .await?;
     Ok(raw)
 }
+
+/// Which part of a show a request asked for, as `(scope_type, scope_seasons, scope_episodes)`.
+pub async fn scope(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<(Option<String>, Option<String>, Option<String>)> {
+    let found = sqlx::query_as(
+        "SELECT scope_type, scope_seasons, scope_episodes FROM media_requests WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.unwrap_or_default())
+}

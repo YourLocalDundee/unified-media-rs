@@ -63,6 +63,8 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
 
         let items =
             queries::media::items_for_request(pool, request.tmdb_id, &request.media_type).await?;
+        let (_, seasons, episodes) = queries::media_requests::scope(pool, request.id).await?;
+        let mut kept_a_file = false;
         let mut directories = BTreeSet::new();
         let mut identities = std::collections::HashSet::new();
 
@@ -71,14 +73,31 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
             if item.added_at < request.created_at {
                 continue;
             }
+            match item.kind.as_str() {
+                // Another part of the show, which this request did not ask for.
+                "episode"
+                    if !um_rank::grabber::scope_covers(
+                        seasons.as_deref(),
+                        episodes.as_deref(),
+                        item.season_number,
+                        item.episode_number,
+                    ) =>
+                {
+                    continue
+                }
+                // The show itself goes only when nothing of it is left. Its episodes came first.
+                "series" if queries::media::has_episodes(pool, &item.id).await? => continue,
+                _ => {}
+            }
             if let Some(path) = item.file_path.as_deref().filter(|path| !path.is_empty()) {
                 let path = Path::new(path);
                 // Before the delete: the file's other names (finished downloads, the Jellyfin
                 // mirror) are found by what it is, not what it is called.
-                identities.extend(file_identity(path));
-                remove_described(path);
+                let identity = file_identity(path);
                 match std::fs::remove_file(path) {
                     Ok(()) => {
+                        identities.extend(identity);
+                        remove_described(path);
                         if let Some(parent) = path.parent() {
                             directories.insert(parent.to_path_buf());
                         }
@@ -89,7 +108,12 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
                             directories.insert(parent.to_path_buf());
                         }
                     }
-                    Err(err) => warn!(path = %path.display(), error = %err, "could not delete"),
+                    Err(err) => {
+                        // Still on disk, so it is still in the library and still this request's.
+                        warn!(path = %path.display(), error = %err, "could not delete; trying again next time");
+                        kept_a_file = true;
+                        continue;
+                    }
                 }
             }
             // The row goes whether or not the file was there; an orphaned row is worse than none.
@@ -113,6 +137,9 @@ pub async fn run(pool: &SqlitePool, roots: &MediaRoots, now_ms: i64) -> anyhow::
             );
         }
 
+        if kept_a_file {
+            continue;
+        }
         writes::media_requests::expire(pool, request.id).await?;
         info!(
             request_id = request.id,

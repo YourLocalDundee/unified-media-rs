@@ -527,3 +527,90 @@ async fn each_expiring_request_is_handled_even_when_they_share_nothing() {
     assert!(!Path::new(&second).exists());
     assert!(library_ids(&db).await.is_empty());
 }
+
+async fn seed_episode(db: &TestDb, id: &str, season: i64, file: &str, added_at: i64) {
+    sqlx::query(
+        "INSERT INTO media_items
+             (id, type, title, file_path, series_id, season_number, episode_number, added_at, updated_at)
+         VALUES (?, 'episode', 'Show', ?, 'show', ?, 1, ?, ?)",
+    )
+    .bind(id)
+    .bind(file)
+    .bind(season)
+    .bind(added_at)
+    .bind(added_at)
+    .execute(db.pool())
+    .await
+    .expect("episode");
+}
+
+/// Episodes as the scanner writes them, with no catalog id of their own.
+#[tokio::test]
+async fn an_expired_season_goes_and_the_rest_of_the_show_stays() {
+    let db = TestDb::new().await.expect("db");
+    let library = Library::new();
+    let request = seed_request(&db, "alice", 1399, "tv", "available", 1, Some(NOW_MS - 1)).await;
+    sqlx::query("UPDATE media_requests SET scope_type = 'seasons', scope_seasons = '[2]'")
+        .execute(db.pool())
+        .await
+        .expect("scope");
+    seed_library_row(&db, "show", 1399, "series", None, NOW_MS - HOUR_MS).await;
+    let recent = NOW_MS - HOUR_MS;
+    let owned = library.file("Show/Season 1", "s01e01.mkv");
+    let asked = library.file("Show/Season 2", "s02e01.mkv");
+    let not_asked = library.file("Show/Season 3", "s03e01.mkv");
+    seed_episode(&db, "ep1", 1, &owned, NOW_MS - 200 * HOUR_MS).await;
+    seed_episode(&db, "ep2", 2, &asked, recent).await;
+    seed_episode(&db, "ep3", 3, &not_asked, recent).await;
+
+    assert_eq!(
+        run(db.pool(), &library.roots(), NOW_MS).await.expect("run"),
+        1
+    );
+    assert!(!Path::new(&asked).exists());
+    assert!(Path::new(&owned).exists() && Path::new(&not_asked).exists());
+    assert_eq!(library_ids(&db).await, ["ep1", "ep3", "show"]);
+    assert_eq!(request_status(&db, request).await.0, "expired");
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_deleted_stays_in_the_library_and_is_tried_again() {
+    let db = TestDb::new().await.expect("db");
+    let library = Library::new();
+    // A folder where the file should be is something unlink refuses whoever asks.
+    let stuck = library.root.join("Arrival (2016)/arrival.mkv");
+    std::fs::create_dir_all(&stuck).expect("mkdir");
+    let request = seed_request(
+        &db,
+        "alice",
+        329865,
+        "movie",
+        "available",
+        1,
+        Some(NOW_MS - 1),
+    )
+    .await;
+    seed_library_row(
+        &db,
+        "lib-1",
+        329865,
+        "movie",
+        stuck.to_str(),
+        NOW_MS - HOUR_MS,
+    )
+    .await;
+
+    assert_eq!(
+        run(db.pool(), &library.roots(), NOW_MS).await.expect("run"),
+        0
+    );
+    assert_eq!(library_ids(&db).await, ["lib-1"]);
+    assert_eq!(request_status(&db, request).await.0, "available");
+
+    std::fs::remove_dir(&stuck).expect("rmdir");
+    assert_eq!(
+        run(db.pool(), &library.roots(), NOW_MS).await.expect("run"),
+        1
+    );
+    assert_eq!(request_status(&db, request).await.0, "expired");
+}

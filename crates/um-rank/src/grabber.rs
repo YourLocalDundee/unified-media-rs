@@ -119,6 +119,45 @@ fn parse_seasons(raw: &str) -> Option<Vec<i64>> {
     )
 }
 
+/// Whether an episode is part of what an item or a request asked for. Columns that name nothing
+/// ask for the whole show; one that cannot be read covers nothing.
+pub fn scope_covers(
+    scope_seasons: Option<&str>,
+    scope_episodes: Option<&str>,
+    season: Option<i64>,
+    episode: Option<i64>,
+) -> bool {
+    if let Some(raw) = non_empty(scope_episodes) {
+        match parse_episodes(raw) {
+            Some(wanted) if wanted.is_empty() => {}
+            wanted => {
+                return wanted.is_some_and(|wanted| {
+                    wanted
+                        .iter()
+                        .any(|e| Some(e.season) == season && Some(e.episode) == episode)
+                })
+            }
+        }
+    }
+    if let Some(raw) = non_empty(scope_seasons) {
+        match parse_seasons(raw) {
+            Some(wanted) if wanted.is_empty() => {}
+            wanted => return wanted.is_some_and(|w| season.is_some_and(|s| w.contains(&s))),
+        }
+    }
+    true
+}
+
+/// The `(season, episode)` pairs a `scope_episodes` column names, none when it names nothing.
+pub fn named_episodes(scope_episodes: Option<&str>) -> Vec<(i64, i64)> {
+    non_empty(scope_episodes)
+        .and_then(parse_episodes)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| (e.season, e.episode))
+        .collect()
+}
+
 /// A profile's conditions column. One malformed condition is dropped and the rest still apply; a
 /// column that is not a JSON array at all means "no conditions" rather than failing the grab.
 pub fn parse_conditions(raw: &str) -> Vec<QualityCondition> {
@@ -812,6 +851,16 @@ mod tests {
     use super::*;
 
     // ── Pack searches ──────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_scope_covers_only_the_episodes_it_names() {
+        let covers = |seasons, episodes| scope_covers(seasons, episodes, Some(2), Some(5));
+        assert!(covers(None, None) && covers(Some("[]"), Some("")));
+        assert!(covers(Some("[1,2]"), None) && !covers(Some("[1]"), None));
+        assert!(covers(None, Some(r#"[{"s":2,"e":5}]"#)));
+        assert!(!covers(Some("[2]"), Some(r#"[{"s":2,"e":6}]"#)));
+        assert!(!covers(Some("not json"), None) && !covers(None, Some("not json")));
+    }
 
     #[test]
     fn one_malformed_condition_does_not_discard_the_others() {
