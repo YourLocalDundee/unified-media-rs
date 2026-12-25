@@ -240,6 +240,25 @@ fn height_cap(url: &str) -> String {
     }
 }
 
+/// The address of audio track `rel` at the chosen quality, and whether it is HLS. The addresses
+/// the server gives are all for its default audio track, so any other is asked for by number, at
+/// the same height limit.
+fn stream_for(d: &Playback, quality: Option<&Quality>, rel: i64) -> (String, bool) {
+    if rel != d.server_default_audio_rel() {
+        let cap = quality
+            .map(|q| height_cap(&q.stream_url))
+            .unwrap_or_default();
+        return (
+            format!("/api/media/hls/{}/a{rel}{cap}/master.m3u8", d.item_id),
+            true,
+        );
+    }
+    match quality {
+        Some(q) => (q.stream_url.clone(), q.is_hls),
+        None => (d.stream_url.clone(), d.is_hls),
+    }
+}
+
 // Language matching: the same table and rules as um-media's `codecs` (the web crate shares no
 // crate with it), plus the reference player's preference for a default-flagged full track.
 const ISO_639_TO_1: [(&str, &str); 31] = [
@@ -661,17 +680,24 @@ fn toggle_fullscreen(container: NodeRef<leptos::html::Div>, video: V) {
             };
             let el: wasm_bindgen::JsValue = el.into();
             let entered = js::call(&el, "requestFullscreen", &[]);
-            match entered {
-                Some(p) => js::quiet(Some(p)),
-                None => {
+            leptos::task::spawn_local(async move {
+                use wasm_bindgen::JsCast;
+                let entered = match entered.map(|p| p.dyn_into::<js_sys::Promise>()) {
+                    Some(Ok(p)) => wasm_bindgen_futures::JsFuture::from(p).await.is_ok(),
+                    Some(Err(_)) => true, // an older browser: no promise, but it was asked
+                    None => false,
+                };
+                if !entered {
+                    // An iPhone lets only the video itself fill the screen.
                     if let Some(v) = video.el() {
                         js::call(&v.into(), "webkitEnterFullscreen", &[]);
                     }
                 }
-            }
-            if let Some(o) = orientation {
-                js::quiet(js::call(&o, "lock", &["landscape".into()]));
-            }
+                // Refused unless the page is already full screen, so not before the wait.
+                if let Some(o) = orientation {
+                    js::quiet(js::call(&o, "lock", &["landscape".into()]));
+                }
+            });
         } else {
             if let Some(o) = orientation {
                 js::call(&o, "unlock", &[]);
@@ -864,6 +890,8 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let filter = RwSignal::new(String::new());
     let transform = RwSignal::new(String::new());
     let alignment = RwSignal::new("center center".to_owned());
+    let rate = RwSignal::new(1.0f64);
+    let sub_delay = RwSignal::new(0i64);
     let aspect = RwSignal::new(detect_aspect(data.native_width, data.native_height).to_owned());
     let quality = RwSignal::new(qualities.first().cloned());
     let active_url = RwSignal::new(data.stream_url.clone());
@@ -1136,37 +1164,30 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         });
     }
 
-    let change_quality = move |q: Quality| {
-        pending_seek.set_value(started.get_value().then(|| v.time()));
-        active_hls.set(q.is_hls);
-        active_url.set(q.stream_url.clone());
-        quality.set(Some(q));
+    // Start the stream for the chosen quality and audio track where the viewer is now. Before
+    // anything has played that is nowhere, unless the resume jump has already landed.
+    let switch_stream = move || {
+        let t = v.time();
+        pending_seek.set_value((started.get_value() || t > 0.0).then_some(t));
+        let (url, is_hls) = d.with_value(|d| {
+            quality.with_untracked(|q| stream_for(d, q.as_ref(), audio_rel.get_untracked()))
+        });
+        active_hls.set(is_hls);
+        active_url.set(url);
         retry.update(|r| *r += 1);
+    };
+    let change_quality = move |q: Quality| {
+        quality.set(Some(q));
+        switch_stream();
     };
     let change_audio = move |rel: i64| {
         if rel == audio_rel.get_untracked() {
             audio_menu.set(false);
             return;
         }
-        pending_seek.set_value(started.get_value().then(|| v.time()));
         audio_rel.set(rel);
-        if rel == server_audio_rel {
-            d.with_value(|d| {
-                active_hls.set(d.is_hls);
-                active_url.set(d.stream_url.clone());
-            });
-        } else {
-            let cap = quality.with_untracked(|q| {
-                q.as_ref()
-                    .map(|q| height_cap(&q.stream_url))
-                    .unwrap_or_default()
-            });
-            let id = d.with_value(|d| d.item_id.clone());
-            active_hls.set(true);
-            active_url.set(format!("/api/media/hls/{id}/a{rel}{cap}/master.m3u8"));
-        }
         audio_menu.set(false);
-        retry.update(|r| *r += 1);
+        switch_stream();
     };
 
     // The subtitle tracks, in menu order.
@@ -1427,6 +1448,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 
     let on_loaded_metadata = move |_| {
         resolution.set(v.size());
+        // Changing the stream puts the speed back to normal without a ratechange event, and
+        // hls.js turns every subtitle track off as it lets go of the old one.
+        rate.set(v.rate());
+        v.show_track(active_sub.get_untracked());
         if let Some(t) = pending_seek.get_value() {
             v.set_time(t);
             pending_seek.set_value(None);
@@ -1648,6 +1673,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 }
                 on:play=on_play
                 on:pause=on_pause
+                on:ratechange=move |_| rate.set(v.rate())
                 on:waiting=move |_| loading.set(true)
                 on:canplay=move |_| {
                     loading.set(false);
@@ -1660,14 +1686,21 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 on:click=move |_| toggle_play()
             >
                 <For each=move || tracks.get() key=|t| t.src.clone() let:t>
-                    <track kind="subtitles" src=t.src label=t.label srclang=t.lang />
+                    <track
+                        kind="subtitles"
+                        src=t.src
+                        label=t.label
+                        srclang=t.lang
+                        // A track that arrives after a delay was set gets it too.
+                        on:load=move |_| super::player_tools::shift_cues(v, sub_delay.get_untracked())
+                    />
                 </For>
             </video>
             <style>{cue_style}</style>
 
             {move || resume_prompt.get().map(|t| view! {
                 <div class="absolute inset-0 z-40 flex items-center justify-center bg-black/60">
-                    <div class="rounded-xl bg-zinc-900 border border-zinc-700 p-6 flex flex-col gap-4 max-w-xs w-full mx-4 text-white">
+                    <div role="dialog" aria-modal="true" aria-label="Resume playback?" class="rounded-xl bg-zinc-900 border border-zinc-700 p-6 flex flex-col gap-4 max-w-xs w-full mx-4 text-white">
                         <p class="text-base font-semibold">"Resume playback?"</p>
                         <p class="text-sm text-zinc-400">{format!("You were at {}", resume_label(t))}</p>
                         <div class="flex gap-3">
@@ -1897,7 +1930,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     item_id=tools_item.get_value()
                     item_title=tools_title.get_value()
                     chapters=tools_chapters.get_value()
-                    targets=super::player_tools::Targets { aspect, filter, transform, alignment }
+                    targets=super::player_tools::Targets { aspect, filter, transform, alignment, rate, sub_delay }
                     on_close=Callback::new(move |_| tools_open.set(false))
                 />
             </Show>
@@ -1925,7 +1958,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 
             {move || error.get().map(|msg| view! {
                 <div class="absolute inset-0 flex flex-col items-center justify-center z-30 bg-black/90 p-6">
-                    <div class="w-full max-w-md bg-zinc-900 rounded-xl border border-zinc-700 p-6 text-center">
+                    <div role="dialog" aria-modal="true" aria-label="Unable to play this title" class="w-full max-w-md bg-zinc-900 rounded-xl border border-zinc-700 p-6 text-center">
                         <div class="mb-4 flex justify-center">{icons::alert_triangle("h-12 w-12 text-red-500")}</div>
                         <h3 class="text-lg font-semibold text-white mb-2">"Unable to play this title"</h3>
                         <p class="text-sm text-zinc-400 mb-6">{msg}</p>
@@ -2139,7 +2172,7 @@ fn SubtitleSearch(
         "rounded bg-zinc-800 border border-zinc-700 px-2 py-1.5 text-sm text-zinc-100";
     view! {
         <div class="absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-4" on:click=move |_| on_close.run(())>
-            <div class="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl" on:click=|e| e.stop_propagation()>
+            <div role="dialog" aria-modal="true" aria-label="Search subtitles" class="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl" on:click=|e| e.stop_propagation()>
                 <div class="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
                     <h2 class="text-sm font-semibold">"Search subtitles"</h2>
                     <button on:click=move |_| on_close.run(()) class="text-zinc-400 hover:text-white transition-colors" aria-label="Close subtitle search">{icons::x("h-5 w-5")}</button>
@@ -2238,6 +2271,55 @@ mod tests {
         assert_eq!(
             with_hw_accel("/api/media/stream/x", "software"),
             "/api/media/stream/x"
+        );
+    }
+
+    #[test]
+    fn quality_and_audio_choices_keep_each_other() {
+        let quality = |url: &str, is_hls: bool| Quality {
+            stream_url: url.into(),
+            is_hls,
+            ..Default::default()
+        };
+        let d = Playback {
+            item_id: "x".into(),
+            stream_url: "/api/media/stream/x".into(),
+            default_audio_index: 1,
+            audio_streams: vec![
+                AudioStream {
+                    index: 1,
+                    rel_index: 0,
+                    ..Default::default()
+                },
+                AudioStream {
+                    index: 2,
+                    rel_index: 1,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let direct = quality("/api/media/stream/x", false);
+        let p720 = quality("/api/media/hls/x/a0h720/master.m3u8", true);
+        let url = |q, rel| stream_for(&d, Some(q), rel);
+        // A smaller size keeps the second audio track…
+        assert_eq!(
+            url(&p720, 1),
+            ("/api/media/hls/x/a1h720/master.m3u8".into(), true)
+        );
+        assert_eq!(
+            url(&direct, 1),
+            ("/api/media/hls/x/a1/master.m3u8".into(), true)
+        );
+        // …and going back to the first track keeps the smaller size.
+        assert_eq!(
+            url(&p720, 0),
+            ("/api/media/hls/x/a0h720/master.m3u8".into(), true)
+        );
+        assert_eq!(url(&direct, 0), ("/api/media/stream/x".into(), false));
+        assert_eq!(
+            stream_for(&d, None, 0),
+            ("/api/media/stream/x".into(), false)
         );
     }
 
