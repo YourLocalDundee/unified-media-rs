@@ -92,6 +92,7 @@ async fn main() -> anyhow::Result<()> {
     um_db::migrate::assert_up_to_date(&pool)
         .await
         .context("checking migrations")?;
+    um_api::seed::from_env(&pool, um_auth::middleware::now_ms()).await?;
 
     let auth = AuthContext::from_env(pool.clone());
     if !auth.secure_cookies {

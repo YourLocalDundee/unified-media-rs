@@ -19,6 +19,7 @@ use axum::Router;
 
 pub mod mail;
 pub mod routes;
+pub mod seed;
 pub mod state;
 
 pub use state::AppState;

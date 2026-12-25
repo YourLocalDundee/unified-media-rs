@@ -3,6 +3,14 @@ use um_models::{Session, User};
 
 use crate::error::Result;
 
+/// Whether there is any account at all.
+pub async fn any(pool: &SqlitePool) -> Result<bool> {
+    let row = sqlx::query_scalar!("SELECT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(pool)
+        .await?;
+    Ok(row != 0)
+}
+
 /// Look up an account by username. `username` carries a unique index.
 pub async fn by_username(pool: &SqlitePool, username: &str) -> Result<Option<User>> {
     let row = sqlx::query_as!(

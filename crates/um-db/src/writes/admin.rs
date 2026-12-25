@@ -20,6 +20,31 @@ use sqlx::SqlitePool;
 
 use crate::error::Result;
 
+/// Create the first account of a new install, an active admin with no address.
+pub async fn insert_first_admin(
+    pool: &SqlitePool,
+    id: &str,
+    username: &str,
+    password_hash: &str,
+    force_pw_change: bool,
+    now: i64,
+) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO users (id, username, role, password_hash, created_at, updated_at, is_active,
+                            force_pw_change)
+         VALUES (?, ?, 'admin', ?, ?, ?, 1, ?)",
+        id,
+        username,
+        password_hash,
+        now,
+        now,
+        force_pw_change
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Create an account.
 ///
 /// `force_pw_change` is set on every account made this way: the password an admin types is a
