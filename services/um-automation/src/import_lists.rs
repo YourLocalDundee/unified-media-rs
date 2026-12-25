@@ -203,13 +203,31 @@ pub async fn sync_one(
     list: &ImportList,
     now_ms: i64,
 ) -> anyhow::Result<u64> {
+    Ok(sync_counted(pool, sources, list, now_ms).await?.added)
+}
+
+/// What one sync of a list came to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Synced {
+    pub added: u64,
+    /// The titles looked at, already known ones included.
+    pub seen: u64,
+}
+
+/// [`sync_one`], also saying how many titles the list held.
+pub async fn sync_counted(
+    pool: &SqlitePool,
+    sources: &Sources<'_>,
+    list: &ImportList,
+    now_ms: i64,
+) -> anyhow::Result<Synced> {
     let candidates = match candidates(sources, list).await {
         Ok(candidates) => candidates,
         Err(err) => {
             let message = err.to_string();
             warn!(list = %list.name, error = %message, "import list sync failed");
             writes::import_lists::record_sync_error(pool, list.id, now_ms, &message).await?;
-            return Ok(0);
+            return Ok(Synced::default());
         }
     };
 
@@ -219,7 +237,9 @@ pub async fn sync_one(
         .collect();
 
     let mut added = 0;
+    let mut seen = 0;
     for candidate in candidates.into_iter().take(MAX_ITEMS_PER_SYNC) {
+        seen += 1;
         if known.contains(&(candidate.tmdb_id, candidate.media_type.to_string())) {
             continue;
         }
@@ -268,7 +288,7 @@ pub async fn sync_one(
     if added > 0 {
         info!(list = %list.name, added, "import list added new titles");
     }
-    Ok(added)
+    Ok(Synced { added, seen })
 }
 
 /// Sync every enabled list. One list failing does not stop the others.

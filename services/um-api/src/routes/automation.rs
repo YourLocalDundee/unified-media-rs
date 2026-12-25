@@ -696,12 +696,14 @@ async fn sync_list(
         tmdb,
         trakt: trakt.as_ref(),
     };
-    let added =
-        match um_automation::import_lists::sync_one(&state.pool, &sources, &list, now_ms()).await {
-            Ok(added) => added,
+    let synced =
+        match um_automation::import_lists::sync_counted(&state.pool, &sources, &list, now_ms())
+            .await
+        {
+            Ok(synced) => synced,
             Err(err) => return server_error("syncing an import list", err),
         };
-    // `sync_one` records a source failure on the list rather than returning it; read it back.
+    // A sync records a source failure on the list rather than returning it; read it back.
     match admin_db::import_list(&state.pool, list.id).await {
         Ok(Some(after)) => match after.last_error {
             Some(message) => (
@@ -709,7 +711,8 @@ async fn sync_list(
                 Json(json!({ "ok": false, "added": 0, "error": message })),
             )
                 .into_response(),
-            None => Json(json!({ "ok": true, "added": added })).into_response(),
+            None => Json(json!({ "ok": true, "added": synced.added, "seen": synced.seen }))
+                .into_response(),
         },
         Ok(None) => error(StatusCode::NOT_FOUND, "Not found"),
         Err(err) => server_error("reading an import list", err),

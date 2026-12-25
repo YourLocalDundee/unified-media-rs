@@ -4,7 +4,7 @@
 //! happens on the second sync, on a source that has stopped answering, and on a title TMDB cannot
 //! resolve.
 
-use um_automation::import_lists::{sync_all, sync_one, Sources};
+use um_automation::import_lists::{sync_all, sync_counted, sync_one, Sources, Synced};
 use um_clients::tmdb::TmdbClient;
 use um_clients::trakt::TraktClient;
 use um_db::queries::import_lists::ImportList;
@@ -159,11 +159,12 @@ async fn a_second_sync_of_the_same_list_adds_nothing() {
             .expect("sync"),
         1
     );
+    // Nothing new, and the page still says how many titles were looked at.
     assert_eq!(
-        sync_one(db.pool(), &sources, &list, NOW_MS)
+        sync_counted(db.pool(), &sources, &list, NOW_MS)
             .await
             .expect("sync"),
-        0
+        Synced { added: 0, seen: 1 }
     );
 
     // Deleted by hand, and still not re-added: the ledger outlives the item.
