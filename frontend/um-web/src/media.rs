@@ -87,8 +87,8 @@ pub fn MediaCard(
                 })}
             </div>
             <div class="mt-1.5 px-0.5">
-                <p class="text-sm font-medium text-white truncate leading-tight">{title}</p>
-                {year.filter(|_| show_year).map(|y| view! { <p class="text-xs text-zinc-400 mt-0.5">{y}</p> })}
+                <p class="text-sm font-medium text-foreground truncate leading-tight">{title}</p>
+                {year.filter(|_| show_year).map(|y| view! { <p class="text-xs text-muted-foreground mt-0.5">{y}</p> })}
             </div>
         </a>
     }
