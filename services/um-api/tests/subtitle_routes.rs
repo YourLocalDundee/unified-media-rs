@@ -195,3 +195,34 @@ async fn the_passes_say_when_there_is_no_pipeline() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"], "OPENSUBTITLES_API_KEY is not set.");
 }
+
+#[tokio::test]
+async fn a_scan_says_how_many_files_it_looked_at() {
+    let db = TestDb::new().await.expect("db");
+    seed(db.pool()).await;
+    sqlx::query(
+        "INSERT INTO media_items (id, type, title, file_path, added_at, updated_at)
+         VALUES ('m1', 'movie', 'Film', '/m/film.mkv', 0, 0)",
+    )
+    .execute(db.pool())
+    .await
+    .expect("insert item");
+    let service = um_media::subtitle_jobs::SubtitleService::new(
+        db.pool().clone(),
+        um_clients::opensubtitles::OpenSubtitlesClient::new(
+            reqwest::Client::new(),
+            Default::default(),
+        ),
+        reqwest::Client::new(),
+        vec!["en".to_owned()],
+        false,
+    );
+    let app = app_with_state(db.pool().clone(), |state| {
+        state.with_subtitles(Some(std::sync::Arc::new(service)), None)
+    });
+
+    let (status, body) = send(&app, admin("POST", "/api/subtitle/scan", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["scanned"], 1, "the admin page prints it: {body}");
+    assert_eq!(body["created"], 1);
+}

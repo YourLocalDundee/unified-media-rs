@@ -142,6 +142,7 @@ async fn scan(
     };
     match service.scan(now_ms()).await {
         Ok(summary) => Json(json!({
+            "scanned": summary.scanned,
             "created": summary.created,
             "pruned": summary.pruned,
             "seriesRenumbered": summary.series_renumbered,

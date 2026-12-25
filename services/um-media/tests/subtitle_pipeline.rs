@@ -160,6 +160,136 @@ async fn scanning_twice_creates_nothing_the_second_time() {
 }
 
 #[tokio::test]
+async fn a_want_is_named_so_that_it_can_be_told_from_the_others() {
+    let db = TestDb::new().await.unwrap();
+    let server = MockServer::start().await;
+    let file = Some("/m/x.mkv");
+    insert_item(
+        db.pool(),
+        MOVIE,
+        "movie",
+        "A Film",
+        file,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    insert_item(
+        db.pool(),
+        "undated",
+        "movie",
+        "Undated",
+        file,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    insert_item(
+        db.pool(),
+        SERIES,
+        "series",
+        "A Show",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    insert_item(
+        db.pool(),
+        EPISODE,
+        "episode",
+        "Pilot",
+        file,
+        Some(SERIES),
+        Some(1),
+        Some(2),
+        None,
+    )
+    .await;
+    insert_item(
+        db.pool(),
+        "stray",
+        "episode",
+        "Stray",
+        file,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    sqlx::query("UPDATE media_items SET year = 1999, imdb_id = 'tt0133093' WHERE id = ?")
+        .bind(MOVIE)
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+    let summary = service(db.pool(), &server, &["en"], true)
+        .scan(NOW)
+        .await
+        .unwrap();
+    assert_eq!((summary.scanned, summary.created), (4, 4));
+
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT title, imdb_id FROM subtitle_wants ORDER BY title")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("A Film (1999)".to_owned(), Some("0133093".to_owned())),
+            ("A Show S01E02 - Pilot".to_owned(), None),
+            ("Undated (?)".to_owned(), None),
+            ("Unknown Series S00E00 - Stray".to_owned(), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_subtitle_picked_by_hand_is_not_looked_for_again() {
+    let db = TestDb::new().await.unwrap();
+    let server = MockServer::start().await;
+    insert_item(
+        db.pool(),
+        MOVIE,
+        "movie",
+        "A Film",
+        Some("/m/film.mkv"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    // The viewer chose a hearing-impaired one, so its row is not the plain one a scan makes.
+    sqlx::query(
+        "INSERT INTO subtitle_wants (media_item_id, title, language, forced, hi, status, \
+         created_at, updated_at) VALUES (?, 'A Film', 'en', 0, 1, 'downloaded', 0, 0)",
+    )
+    .bind(MOVIE)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let svc = service(db.pool(), &server, &["en"], true);
+    assert_eq!(svc.scan(NOW).await.unwrap().created, 0);
+
+    // One that failed is no subtitle, so the plain one is still wanted.
+    sqlx::query("UPDATE subtitle_wants SET status = 'failed'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(svc.scan(NOW).await.unwrap().created, 1);
+}
+
+#[tokio::test]
 async fn a_scan_prunes_wants_whose_media_row_has_gone() {
     let db = TestDb::new().await.unwrap();
     let server = MockServer::start().await;

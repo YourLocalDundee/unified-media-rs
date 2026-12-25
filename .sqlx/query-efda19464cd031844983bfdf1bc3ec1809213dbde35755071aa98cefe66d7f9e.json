@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT EXISTS (\n            SELECT 1 FROM subtitle_wants\n            WHERE media_item_id = ? AND language = ? AND status <> 'failed'\n        ) AS \"found!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "efda19464cd031844983bfdf1bc3ec1809213dbde35755071aa98cefe66d7f9e"
+}

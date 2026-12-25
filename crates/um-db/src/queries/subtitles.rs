@@ -184,6 +184,24 @@ pub async fn upsert_want(
     Ok(result.rows_affected() > 0)
 }
 
+/// Whether an item already has a subtitle in this language, or one on the way: any want that has
+/// not failed, forced and hearing-impaired ones included.
+pub async fn has_live_want(pool: &SqlitePool, media_item_id: &str, language: &str) -> Result<bool> {
+    let found = sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM subtitle_wants
+            WHERE media_item_id = ? AND language = ? AND status <> 'failed'
+        ) AS "found!: i64"
+        "#,
+        media_item_id,
+        language
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(found != 0)
+}
+
 /// Delete wants whose media row has gone.
 ///
 /// A rename or a reorganise gives a file a fresh `media_items` row on the next scan, which orphans
@@ -308,23 +326,33 @@ pub struct ScannableItem {
     pub id: String,
     pub media_type: String,
     pub title: String,
+    pub year: Option<i64>,
     pub imdb_id: Option<String>,
     pub file_path: String,
     pub series_id: Option<String>,
+    /// The show's title, for an episode whose show is in the library.
+    pub series_title: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
 }
 
 pub async fn scannable_items(pool: &SqlitePool) -> Result<Vec<ScannableItem>> {
     let rows = sqlx::query!(
         r#"
-        SELECT id        AS "id!: String",
-               type      AS "media_type!: String",
-               title     AS "title!: String",
-               imdb_id   AS "imdb_id: String",
-               file_path AS "file_path!: String",
-               series_id AS "series_id: String"
-        FROM media_items
-        WHERE type IN ('movie', 'episode') AND file_path IS NOT NULL AND file_path <> ''
-        ORDER BY id
+        SELECT mi.id             AS "id!: String",
+               mi.type           AS "media_type!: String",
+               mi.title          AS "title!: String",
+               mi.year           AS "year: i64",
+               mi.imdb_id        AS "imdb_id: String",
+               mi.file_path      AS "file_path!: String",
+               mi.series_id      AS "series_id: String",
+               s.title           AS "series_title?: String",
+               mi.season_number  AS "season_number: i64",
+               mi.episode_number AS "episode_number: i64"
+        FROM media_items mi
+        LEFT JOIN media_items s ON s.id = mi.series_id
+        WHERE mi.type IN ('movie', 'episode') AND mi.file_path IS NOT NULL AND mi.file_path <> ''
+        ORDER BY mi.id
         "#
     )
     .fetch_all(pool)
@@ -336,9 +364,13 @@ pub async fn scannable_items(pool: &SqlitePool) -> Result<Vec<ScannableItem>> {
             id: r.id,
             media_type: r.media_type,
             title: r.title,
+            year: r.year,
             imdb_id: r.imdb_id,
             file_path: r.file_path,
             series_id: r.series_id,
+            series_title: r.series_title,
+            season_number: r.season_number,
+            episode_number: r.episode_number,
         })
         .collect())
 }
