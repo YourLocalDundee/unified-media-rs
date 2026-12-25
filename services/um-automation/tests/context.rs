@@ -237,3 +237,52 @@ async fn only_the_latest_run_of_each_job_is_reported_and_old_ones_can_be_pruned(
         .expect("count");
     assert_eq!(remaining, 1);
 }
+
+#[tokio::test]
+async fn maintenance_keeps_a_month_of_job_runs_and_the_last_run_of_every_job() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    let now = 1_787_400_000_000;
+    let db = TestDb::new().await.expect("db");
+    for (name, days_ago) in [
+        ("grab", 40),
+        ("grab", 29),
+        ("grab", 0),
+        ("retired", 90),
+        ("retired", 60),
+    ] {
+        um_db::writes::job_runs::record(db.pool(), name, now - days_ago * DAY_MS, 1, "ok", 0, None)
+            .await
+            .expect("record");
+    }
+
+    um_automation::maintenance::run(db.pool(), now)
+        .await
+        .expect("maintenance");
+
+    let left: Vec<(String, i64)> =
+        sqlx::query_as("SELECT name, (? - started_at) / ? FROM job_runs ORDER BY id")
+            .bind(now)
+            .bind(DAY_MS)
+            .fetch_all(db.pool())
+            .await
+            .expect("rows");
+    let left: Vec<(&str, i64)> = left.iter().map(|(name, d)| (name.as_str(), *d)).collect();
+    assert_eq!(left, [("grab", 29), ("grab", 0), ("retired", 60)]);
+}
+
+#[tokio::test]
+async fn availability_messages_are_on_only_when_unset_or_one() {
+    let db = TestDb::new().await.expect("db");
+    let on = || um_automation::config::notifications_enabled(db.pool());
+    assert!(on().await.expect("unset"));
+    for (value, expected) in [("1", true), ("0", false), ("", false), ("false", false)] {
+        sqlx::query(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('notify_on_available', ?)",
+        )
+        .bind(value)
+        .execute(db.pool())
+        .await
+        .expect("set");
+        assert_eq!(on().await.expect("read"), expected, "{value:?}");
+    }
+}

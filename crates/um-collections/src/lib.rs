@@ -32,11 +32,8 @@ use um_db::{queries, writes, SqlitePool};
 /// A malformed date is no year rather than a guess: the year is only a display and search hint, and
 /// a wrong one is worse than none.
 pub fn release_year(release_date: Option<&str>) -> Option<i64> {
-    let date = release_date?;
-    if date.len() < 4 {
-        return None;
-    }
-    date[..4].parse::<i64>().ok()
+    // `get`, since a slice through the middle of a character panics.
+    release_date?.get(..4)?.parse::<i64>().ok()
 }
 
 /// What one collection's sync did.
@@ -161,5 +158,7 @@ mod tests {
         assert_eq!(release_year(Some("")), None);
         assert_eq!(release_year(Some("TBA")), None);
         assert_eq!(release_year(Some("20")), None);
+        // Four bytes in is the middle of a character here.
+        assert_eq!(release_year(Some("20\u{5e74}")), None);
     }
 }

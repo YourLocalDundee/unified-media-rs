@@ -20,8 +20,8 @@ use um_automation::config::{Config, DEFAULT_ADDR};
 use um_automation::notify::Configured;
 use um_automation::scan::{Library, SETTLE};
 use um_automation::{
-    auto_delete, availability, dedupe, grab, import, import_lists, reap, upgrade, Importer, Job,
-    JobHistory, Schedule, Scheduler,
+    auto_delete, availability, dedupe, grab, import, import_lists, maintenance, reap, upgrade,
+    Importer, Job, JobHistory, Schedule, Scheduler,
 };
 
 fn now_ms() -> i64 {
@@ -317,7 +317,7 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         Schedule::every_hours_at(1, 0),
         move || {
             let pool = pool_.clone();
-            async move { Ok(um_db::writes::auth::prune_auth_tables(&pool, now_ms()).await?) }
+            async move { Ok(maintenance::run(&pool, now_ms()).await?) }
         },
     ));
 
@@ -344,14 +344,16 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         tracing::warn!("MEDIA_ROOTS is not set; the library-scan job is not registered");
     } else {
         let (pool_, roots_) = (pool.clone(), Arc::new(library_roots));
+        let missing_ = Arc::new(um_library::scanner::Missing::default());
         scheduler.register(Job::new(
             "library-scan",
             Schedule::every_minutes(15),
             move || {
                 let (pool, roots) = (pool_.clone(), Arc::clone(&roots_));
+                let missing = Arc::clone(&missing_);
                 async move {
                     let probe = um_library::scanner::Ffprobe::from_env();
-                    Ok(um_library::scanner::watch_pass(&pool, &roots, &probe).await?)
+                    Ok(um_library::scanner::watch_pass(&pool, &roots, &probe, &missing).await?)
                 }
             },
         ));

@@ -30,8 +30,8 @@ pub use gates::{evaluate_gates, gate_key, GateConfig, GateReason};
 pub use grabber::{
     arc_pack_dedupe_key, arc_pack_queries, auto_pick_score, build_search_params, filter_arc_packs,
     filter_by_scope, filter_season_packs, find_best_release, season_pack_query,
-    select_covering_packs, split_tiers, ChosenPack, GateOpts, PackCandidate, ScopeItem,
-    ScoredCandidate,
+    select_covering_packs, split_tiers, ChosenPack, EpisodeNumber, GateOpts, PackCandidate,
+    ScopeItem, ScoredCandidate,
 };
 pub use parser::{
     extract_title, parse_audio_mode, parse_language, parse_release_name, score_release,

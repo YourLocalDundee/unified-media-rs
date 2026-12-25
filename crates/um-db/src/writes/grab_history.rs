@@ -47,10 +47,21 @@ pub async fn record(
     .fetch_optional(pool)
     .await?;
 
-    Ok(match id {
-        Some(id) => GrabRecord::Recorded(id),
-        None => GrabRecord::AlreadyGrabbed,
-    })
+    if let Some(id) = id {
+        return Ok(GrabRecord::Recorded(id));
+    }
+    // The release was handed to the client again, so its row is live again and is the latest one.
+    // Left superseded, or older than another grab, the importer would never look for it.
+    sqlx::query(
+        "UPDATE grab_history SET superseded_at = NULL, grabbed_at = max(grabbed_at, ?)
+         WHERE item_id = ? AND info_hash = ?",
+    )
+    .bind(grabbed_at)
+    .bind(item_id)
+    .bind(info_hash)
+    .execute(pool)
+    .await?;
+    Ok(GrabRecord::AlreadyGrabbed)
 }
 
 /// Whether this release has already been grabbed for this item.

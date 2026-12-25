@@ -163,48 +163,47 @@ pub async fn items_at_path(pool: &SqlitePool, file_path: &str) -> Result<Vec<Str
 }
 
 /// A library row, with what auto-delete needs to decide whether it may take it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct LibraryFile {
     pub id: String,
+    /// `movie`, `episode` or `series`.
+    #[sqlx(rename = "type")]
+    pub kind: String,
     pub file_path: Option<String>,
     pub added_at: i64,
+    pub series_id: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
 }
 
-/// The library rows a request could be responsible for.
-///
-/// For TV this is the episodes *and* the series stub: the stub carries no `file_path` but is still a
-/// row that has to go, or the library keeps showing a show with nothing in it.
+/// The library rows a title covers: the film, or the show and its episodes, episodes first. An
+/// episode is found through its show, since only the show's row is matched to the catalog.
 pub async fn items_for_request(
     pool: &SqlitePool,
     tmdb_id: i64,
     media_type: &str,
 ) -> Result<Vec<LibraryFile>> {
-    let rows = if media_type == "movie" {
-        sqlx::query_as!(
-            LibraryFile,
-            r#"
-            SELECT id AS "id!: String", file_path, added_at
-            FROM media_items
-            WHERE tmdb_id = ? AND type = 'movie'
-            "#,
-            tmdb_id
-        )
-        .fetch_all(pool)
-        .await?
+    let sql = if media_type == "movie" {
+        "SELECT id, type, file_path, added_at, series_id, season_number, episode_number
+         FROM media_items WHERE tmdb_id = ?1 AND type = 'movie'"
     } else {
-        sqlx::query_as!(
-            LibraryFile,
-            r#"
-            SELECT id AS "id!: String", file_path, added_at
-            FROM media_items
-            WHERE tmdb_id = ? AND type IN ('episode', 'series')
-            "#,
-            tmdb_id
-        )
-        .fetch_all(pool)
-        .await?
+        "SELECT id, type, file_path, added_at, series_id, season_number, episode_number
+         FROM media_items
+         WHERE (tmdb_id = ?1 AND type IN ('episode', 'series'))
+            OR (type = 'episode' AND series_id IN
+                    (SELECT id FROM media_items WHERE tmdb_id = ?1 AND type = 'series'))
+         ORDER BY type"
     };
-    Ok(rows)
+    Ok(sqlx::query_as(sql).bind(tmdb_id).fetch_all(pool).await?)
+}
+
+/// Whether a show's row still has episodes under it.
+pub async fn has_episodes(pool: &SqlitePool, series_id: &str) -> Result<bool> {
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items WHERE series_id = ?")
+        .bind(series_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(left > 0)
 }
 
 // --- The browse surface ------------------------------------------------------------------
@@ -818,4 +817,13 @@ pub async fn display_mode(pool: &SqlitePool, tmdb_id: i64) -> Result<Option<Stri
             .fetch_optional(pool)
             .await?;
     Ok(mode)
+}
+
+/// Every library row that has a file, as `(id, path)`.
+pub async fn file_paths(pool: &SqlitePool) -> Result<Vec<(String, String)>> {
+    Ok(
+        sqlx::query_as("SELECT id, file_path FROM media_items WHERE file_path IS NOT NULL")
+            .fetch_all(pool)
+            .await?,
+    )
 }

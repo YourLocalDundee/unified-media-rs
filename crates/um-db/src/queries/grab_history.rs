@@ -224,3 +224,17 @@ pub async fn hashes_for_title(
     .await?;
     Ok(rows.into_iter().filter(|hash| !hash.is_empty()).collect())
 }
+
+/// Whether another item also holds this release. One pack can fill several items of a show, and
+/// then its files are not this item's alone to delete.
+pub async fn held_by_another(pool: &SqlitePool, item_id: i64, info_hash: &str) -> Result<bool> {
+    let held: i64 = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM grab_history
+          WHERE lower(info_hash) = lower(?) AND item_id <> ? AND superseded_at IS NULL)",
+    )
+    .bind(info_hash)
+    .bind(item_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(held != 0)
+}

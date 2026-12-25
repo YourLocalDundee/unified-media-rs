@@ -645,3 +645,68 @@ async fn a_hashless_grab_row_is_not_a_competitor() {
     );
     assert!(client.purged().is_empty());
 }
+
+#[tokio::test]
+async fn a_duplicate_another_item_is_waiting_for_keeps_its_files() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_item(&db, "grabbed").await;
+    let other: i64 = sqlx::query_scalar(
+        "INSERT INTO monitored_items (type, title, status, scope_key, created_at, updated_at)
+         VALUES ('movie', 'Other', 'grabbed', 'other', 0, 0) RETURNING id",
+    )
+    .fetch_one(db.pool())
+    .await
+    .expect("other item");
+    let title = "Arrival.2016.1080p.WEB-DL.x264";
+    seed_grab(&db, item_id, "aa1111", title, NOW_MS - 2 * HOUR_MS).await;
+    seed_grab(&db, item_id, "bb2222", title, NOW_MS - HOUR_MS).await;
+    for hash in ["aa1111", "bb2222"] {
+        seed_grab(&db, other, hash, title, NOW_MS).await;
+    }
+    sqlx::query(
+        "UPDATE grab_history SET superseded_at = 1 WHERE item_id = ? AND info_hash = 'aa1111'",
+    )
+    .bind(other)
+    .execute(db.pool())
+    .await
+    .expect("supersede");
+
+    let client = FakeClient::holding(vec![
+        finished("aa1111", "/downloads/complete"),
+        finished("bb2222", "/downloads/complete"),
+    ]);
+    resolve(db.pool(), &client, &roots(), NOW_MS)
+        .await
+        .expect("resolve");
+    assert_eq!(
+        live_hashes(&db, item_id).await,
+        ["aa1111"],
+        "the earlier of two equals"
+    );
+    assert!(
+        client.purged().is_empty(),
+        "the other item still needs bb2222"
+    );
+}
+
+#[tokio::test]
+async fn two_seasons_of_a_show_are_not_duplicates() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_item(&db, "grabbed").await;
+    sqlx::query("UPDATE monitored_items SET type = 'tv'")
+        .execute(db.pool())
+        .await
+        .expect("tv");
+    seed_grab(&db, item_id, "aa1111", "Show.S01.1080p.WEB-DL", NOW_MS - 2).await;
+    seed_grab(&db, item_id, "bb2222", "Show.S02.1080p.WEB-DL", NOW_MS - 1).await;
+
+    let client = FakeClient::holding(vec![
+        finished("aa1111", "/downloads/complete"),
+        finished("bb2222", "/downloads/complete"),
+    ]);
+    resolve(db.pool(), &client, &roots(), NOW_MS)
+        .await
+        .expect("resolve");
+    assert!(client.purged().is_empty());
+    assert_eq!(live_hashes(&db, item_id).await.len(), 2);
+}

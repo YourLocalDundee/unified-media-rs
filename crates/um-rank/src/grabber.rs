@@ -119,10 +119,53 @@ fn parse_seasons(raw: &str) -> Option<Vec<i64>> {
     )
 }
 
-/// A profile's conditions column, with a malformed value treated as "no conditions" — the old app
-/// swallows the parse error rather than failing the grab.
+/// Whether an episode is part of what an item or a request asked for. Columns that name nothing
+/// ask for the whole show; one that cannot be read covers nothing.
+pub fn scope_covers(
+    scope_seasons: Option<&str>,
+    scope_episodes: Option<&str>,
+    season: Option<i64>,
+    episode: Option<i64>,
+) -> bool {
+    if let Some(raw) = non_empty(scope_episodes) {
+        match parse_episodes(raw) {
+            Some(wanted) if wanted.is_empty() => {}
+            wanted => {
+                return wanted.is_some_and(|wanted| {
+                    wanted
+                        .iter()
+                        .any(|e| Some(e.season) == season && Some(e.episode) == episode)
+                })
+            }
+        }
+    }
+    if let Some(raw) = non_empty(scope_seasons) {
+        match parse_seasons(raw) {
+            Some(wanted) if wanted.is_empty() => {}
+            wanted => return wanted.is_some_and(|w| season.is_some_and(|s| w.contains(&s))),
+        }
+    }
+    true
+}
+
+/// The `(season, episode)` pairs a `scope_episodes` column names, none when it names nothing.
+pub fn named_episodes(scope_episodes: Option<&str>) -> Vec<EpisodeNumber> {
+    non_empty(scope_episodes)
+        .and_then(parse_episodes)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| (e.season, e.episode))
+        .collect()
+}
+
+/// A profile's conditions column. One malformed condition is dropped and the rest still apply; a
+/// column that is not a JSON array at all means "no conditions" rather than failing the grab.
 pub fn parse_conditions(raw: &str) -> Vec<QualityCondition> {
-    serde_json::from_str(raw).unwrap_or_default()
+    let items: Vec<Value> = serde_json::from_str(raw).unwrap_or_default();
+    items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect()
 }
 
 fn pad2(n: i64) -> String {
@@ -251,7 +294,13 @@ fn matches_episode(title: &str, ep: &EpisodeRef) -> bool {
         ep.season,
         pad2(ep.episode)
     ));
-    if standard.is_match(title) {
+    // S01E10 is not S01E100, and 1x01 is not 11x01.
+    let named = is_match_asserted(&standard, title, |caps| {
+        let m = caps.get(0).expect("group 0");
+        !char_before(title, m.start()).is_some_and(|c| c.is_ascii_digit())
+            && !char_at(title, m.end()).is_some_and(|c| c.is_ascii_digit())
+    });
+    if named {
         return true;
     }
     if ep.episode <= 99 {
@@ -556,6 +605,54 @@ pub fn split_tiers<T>(
 
 static PACK_RANGE_RE: LazyLock<Regex> =
     LazyLock::new(|| re("([0-9]{2,4})\\s*[-–~]\\s*([0-9]{2,4})"));
+/// `S02`, `S01-S03`, `S01-03`, `Season 2`, `Seasons 1-3`, `2nd Season`.
+static SEASON_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re("(?i)(?-u:\\b)(?:S|Seasons?[ ._]?)([0-9]{1,2})(?:[-–](?:S|Season[ ._]?)?([0-9]{1,2}))?|(?-u:\\b)([0-9]{1,2})(?:st|nd|rd|th)[ ._]Season(?-u:\\b)")
+});
+
+/// The season names in a title, as `(start, end, first season, last season)`.
+fn season_names(title: &str) -> Vec<(usize, usize, i64, i64)> {
+    SEASON_RE
+        .captures_iter(title)
+        .filter_map(|caps| {
+            let whole = caps.get(0)?;
+            // A longer number is not a season ("S1080").
+            if char_at(title, whole.end()).is_some_and(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let number = |group: usize| caps.get(group).and_then(|m| m.as_str().parse().ok());
+            let first: i64 = number(1).or(number(3))?;
+            let last = number(2).unwrap_or(first);
+            Some((whole.start(), whole.end(), first.min(last), first.max(last)))
+        })
+        .collect()
+}
+
+/// Whether a release names seasons and none of them is one of these episodes'. Numbers above 99
+/// run through the whole show, so what season a release puts them in says nothing.
+fn is_another_season(title: &str, episodes: &[EpisodeNumber]) -> bool {
+    let named = season_names(title);
+    !named.is_empty()
+        && !episodes.iter().any(|&(season, episode)| {
+            episode > 99
+                || named
+                    .iter()
+                    .any(|&(_, _, first, last)| (first..=last).contains(&season))
+        })
+}
+
+/// The episode numbers a pack's name says it runs from and to.
+fn numeric_range(title: &str) -> Option<(i64, i64)> {
+    // Bracketed by `(?<![0-9])` / `(?![0-9])` in the old app, so a longer digit run is not read
+    // as a range.
+    let caps = captures_asserted(&PACK_RANGE_RE, title, |caps| {
+        let m = caps.get(0).expect("group 0");
+        !char_before(title, m.start()).is_some_and(|c| c.is_ascii_digit())
+            && !char_at(title, m.end()).is_some_and(|c| c.is_ascii_digit())
+    })?;
+    let (first, second) = (caps[1].parse::<i64>().ok()?, caps[2].parse::<i64>().ok()?);
+    Some((first.min(second), first.max(second)))
+}
 
 /// A candidate pack: its title, health, auto-pick score, and whatever the caller wants back out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -566,52 +663,73 @@ pub struct PackCandidate<'a, T> {
     pub release: T,
 }
 
-/// A pack that was chosen, and the requested episode numbers it covers.
+/// An episode as `(season, episode)`.
+pub type EpisodeNumber = (i64, i64);
+
+/// A pack that was chosen, and the requested `(season, episode)` pairs it covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenPack<T> {
     pub release: T,
-    pub covers: Vec<i64>,
+    pub covers: Vec<EpisodeNumber>,
 }
 
 /// Pick a minimal set of healthy packs covering as many requested episodes as possible — widest
 /// coverage first, ties broken by quality score. Dead packs and non-range singles are ignored.
 ///
-/// Returns the chosen packs and the union of the numbers they cover, sorted ascending; the caller
+/// An episode is a `(season, episode)` pair. A range such as `01-10` says nothing about the season,
+/// so it covers an episode only when the title names that season, or names none and the episode is
+/// in season one. `absolute` lists the seasons whose numbers run on from the season before; for
+/// those, and for any number above 99, the number alone tells the episode.
+///
+/// Returns the chosen packs and the union of the episodes they cover, sorted ascending; the caller
 /// fans out per-episode singles only for the rest.
 pub fn select_covering_packs<T>(
-    requested_nums: &[i64],
+    requested: &[EpisodeNumber],
+    absolute: &[i64],
     candidates: Vec<PackCandidate<'_, T>>,
-) -> (Vec<ChosenPack<T>>, Vec<i64>) {
-    let mut requested: Vec<i64> = requested_nums.iter().copied().filter(|n| *n > 0).collect();
+) -> (Vec<ChosenPack<T>>, Vec<EpisodeNumber>) {
+    let mut requested: Vec<EpisodeNumber> = requested
+        .iter()
+        .copied()
+        .filter(|(_, episode)| *episode > 0)
+        .collect();
     requested.sort_unstable();
     requested.dedup();
     if requested.is_empty() {
         return (Vec::new(), Vec::new());
     }
 
-    let mut packs: Vec<(T, Vec<i64>, i64)> = Vec::new();
+    let mut packs: Vec<(T, Vec<EpisodeNumber>, i64)> = Vec::new();
     for candidate in candidates {
         if candidate.seeders == 0 {
             continue; // never auto-grab a dead pack
         }
-        // Bracketed by `(?<![0-9])` / `(?![0-9])` in the old app, so a longer digit run is not read
-        // as a range.
         let title = candidate.title;
-        let Some(caps) = captures_asserted(&PACK_RANGE_RE, title, |caps| {
-            let m = caps.get(0).expect("group 0");
-            !char_before(title, m.start()).is_some_and(|c| c.is_ascii_digit())
-                && !char_at(title, m.end()).is_some_and(|c| c.is_ascii_digit())
-        }) else {
-            continue;
-        };
-        let (Ok(first), Ok(second)) = (caps[1].parse::<i64>(), caps[2].parse::<i64>()) else {
-            continue;
-        };
-        let (lo, hi) = (first.min(second), first.max(second));
-        let covers: Vec<i64> = requested
+        let by_number = numeric_range(title);
+        // Without the season names, so "S01-03" is not read as episodes one to three.
+        let seasons = season_names(title);
+        let mut rest = title.to_owned();
+        for &(start, end, ..) in seasons.iter().rev() {
+            rest.replace_range(start..end, " ");
+        }
+        let in_season = numeric_range(&rest);
+        let covers: Vec<EpisodeNumber> = requested
             .iter()
             .copied()
-            .filter(|n| *n >= lo && *n <= hi)
+            .filter(|&(season, episode)| {
+                let range = if episode > 99 || absolute.contains(&season) {
+                    by_number
+                } else if seasons.is_empty() && season == 1
+                    || seasons
+                        .iter()
+                        .any(|&(_, _, first, last)| first == season && last == season)
+                {
+                    in_season
+                } else {
+                    None
+                };
+                range.is_some_and(|(low, high)| (low..=high).contains(&episode))
+            })
             .collect();
         if covers.len() >= 2 {
             // Two or more requested episodes makes it a real multi-episode pack.
@@ -622,7 +740,7 @@ pub fn select_covering_packs<T>(
     // sort, matching the old app.
     packs.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(b.2.cmp(&a.2)));
 
-    let mut covered: Vec<i64> = Vec::new();
+    let mut covered: Vec<EpisodeNumber> = Vec::new();
     let mut chosen: Vec<ChosenPack<T>> = Vec::new();
     for (release, covers, _) in packs {
         if covers.iter().all(|n| covered.contains(n)) {
@@ -743,8 +861,10 @@ pub fn arc_pack_dedupe_key<'a>(info_hash: &'a str, title: &'a str) -> &'a str {
 /// The range pattern here is `[-–]`, **not** `PACK_RANGE_RE`'s `[-–~]`. The two are different
 /// patterns in the old app and are kept different: this one decides what an arc search looked at, and
 /// that one decides which packs cover which episodes.
-pub fn filter_arc_packs(titles: &[&str], episodes: &[i64]) -> Vec<usize> {
-    let mut nums: Vec<i64> = episodes.iter().copied().filter(|n| *n > 0).collect();
+///
+/// Either way, a release that names only other seasons is not the arc's.
+pub fn filter_arc_packs(titles: &[&str], episodes: &[EpisodeNumber]) -> Vec<usize> {
+    let mut nums: Vec<i64> = episodes.iter().map(|e| e.1).filter(|n| *n > 0).collect();
     nums.sort_unstable();
     nums.dedup();
     let (Some(&start), Some(&end)) = (nums.first(), nums.last()) else {
@@ -754,6 +874,7 @@ pub fn filter_arc_packs(titles: &[&str], episodes: &[i64]) -> Vec<usize> {
     let overlapping: Vec<usize> = titles
         .iter()
         .enumerate()
+        .filter(|(_, title)| !is_another_season(title, episodes))
         .filter(|(_, title)| names_overlapping_range(title, start, end))
         .map(|(index, _)| index)
         .collect();
@@ -764,6 +885,7 @@ pub fn filter_arc_packs(titles: &[&str], episodes: &[i64]) -> Vec<usize> {
     titles
         .iter()
         .enumerate()
+        .filter(|(_, title)| !is_another_season(title, episodes))
         .filter(|(_, title)| nums.iter().any(|&n| names_bare_number(title, n)))
         .map(|(index, _)| index)
         .collect()
@@ -808,6 +930,85 @@ mod tests {
     use super::*;
 
     // ── Pack searches ──────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn a_scope_covers_only_the_episodes_it_names() {
+        let covers = |seasons, episodes| scope_covers(seasons, episodes, Some(2), Some(5));
+        assert!(covers(None, None) && covers(Some("[]"), Some("")));
+        assert!(covers(Some("[1,2]"), None) && !covers(Some("[1]"), None));
+        assert!(covers(None, Some(r#"[{"s":2,"e":5}]"#)));
+        assert!(!covers(Some("[2]"), Some(r#"[{"s":2,"e":6}]"#)));
+        assert!(!covers(Some("not json"), None) && !covers(None, Some("not json")));
+    }
+
+    #[test]
+    fn a_pack_of_one_season_does_not_cover_another() {
+        let wanted: Vec<(i64, i64)> = (1..=10).map(|e| (2, e)).collect();
+        let covered = |title: &str, wanted: &[(i64, i64)], absolute: &[i64]| {
+            let pack = PackCandidate {
+                title,
+                seeders: 5,
+                score: 1,
+                release: (),
+            };
+            select_covering_packs(wanted, absolute, vec![pack]).1.len()
+        };
+        for other in [
+            "Show S01E01-10 1080p",
+            "Show S01 01-10 1080p",
+            "Show Season 1 (01-10)",
+            "[Group] Show - 01-10 [1080p]",
+            "Show S01-03 1080p",
+            "Show S01-S03 1080p",
+        ] {
+            assert_eq!(covered(other, &wanted, &[]), 0, "{other}");
+        }
+        for same in [
+            "Show S02E01-10 1080p",
+            "Show Season 2 (01-10)",
+            "Show 2nd Season 01-10",
+        ] {
+            assert_eq!(covered(same, &wanted, &[]), 10, "{same}");
+        }
+        let first: Vec<(i64, i64)> = (1..=10).map(|e| (1, e)).collect();
+        assert_eq!(covered("[Group] Show - 01-10", &first, &[]), 10);
+        // Numbers that run through the whole show need no season.
+        assert_eq!(covered("Show 62-77", &[(2, 62), (2, 63)], &[2]), 2);
+        assert_eq!(covered("Show 422-456", &[(13, 422), (13, 423)], &[]), 2);
+        // The same number in two seasons is two episodes.
+        let both = [(1, 1), (1, 2), (2, 1), (2, 2)];
+        assert_eq!(covered("Show S01E01-02", &both, &[]), 2);
+    }
+
+    #[test]
+    fn an_arc_search_drops_releases_of_another_season() {
+        let titles = ["Show S01 05-08", "Show S02 05-08", "Show 05-08"];
+        assert_eq!(filter_arc_packs(&titles, &[(2, 5), (2, 8)]), [1, 2]);
+    }
+
+    #[test]
+    fn an_episode_is_not_matched_inside_a_longer_number() {
+        let matches =
+            |title: &str, season, episode| matches_episode(title, &EpisodeRef { season, episode });
+        assert!(matches("Show S01E10 1080p", 1, 10) && matches("Show 1x01", 1, 1));
+        assert!(!matches("Show S01E100 1080p", 1, 10));
+        assert!(!matches("Show 11x01 1080p", 1, 1));
+    }
+
+    #[test]
+    fn one_malformed_condition_does_not_discard_the_others() {
+        let parsed = parse_conditions(
+            r#"[{"type":"resolution","value":"1080p","required":true},
+                {"type":"source"}, 7,
+                {"type":"codec","value":"x265"}]"#,
+        );
+        let kept: Vec<_> = parsed
+            .iter()
+            .map(|c| (c.kind.as_str(), c.required))
+            .collect();
+        assert_eq!(kept, [("resolution", true), ("codec", false)]);
+        assert!(parse_conditions("not json").is_empty());
+    }
 
     #[test]
     fn a_season_query_pads_the_season() {
@@ -872,27 +1073,27 @@ mod tests {
         ];
         // Only the overlapping range; the non-overlapping one and the single are left out while
         // any range matches.
-        assert_eq!(filter_arc_packs(&titles, &[422, 456]), vec![0]);
+        assert_eq!(filter_arc_packs(&titles, &[(13, 422), (13, 456)]), vec![0]);
     }
 
     #[test]
     fn an_arc_filter_falls_back_to_bare_episode_numbers() {
         let titles = ["One Piece 422 [1080p]", "One Piece 999 [1080p]"];
-        assert_eq!(filter_arc_packs(&titles, &[422, 423]), vec![0]);
+        assert_eq!(filter_arc_packs(&titles, &[(13, 422), (13, 423)]), vec![0]);
     }
 
     #[test]
     fn the_bare_number_fallback_ignores_a_crc_tail() {
         // The reason for `(?![0-9a-fA-F])`: 422 appears inside this CRC32 tail and must not count.
         let titles = ["One Piece 999 [422A1B2C]"];
-        assert!(filter_arc_packs(&titles, &[422]).is_empty());
+        assert!(filter_arc_packs(&titles, &[(13, 422)]).is_empty());
     }
 
     #[test]
     fn a_longer_digit_run_is_not_a_range() {
         // Bracketed by `(?<![0-9])`/`(?![0-9])` in the old app.
         let titles = ["Show 1422-4567 something"];
-        assert!(filter_arc_packs(&titles, &[422, 456]).is_empty());
+        assert!(filter_arc_packs(&titles, &[(13, 422), (13, 456)]).is_empty());
     }
 
     #[test]
@@ -900,8 +1101,8 @@ mod tests {
         // `PACK_RANGE_RE` allows `~` and this pattern does not. They are different patterns in the
         // TS and are kept different.
         let titles = ["One Piece 420~460 [1080p]"];
-        assert!(filter_arc_packs(&titles, &[999]).is_empty());
+        assert!(filter_arc_packs(&titles, &[(13, 999)]).is_empty());
         // Falls through to the bare-number pass, which finds nothing either.
-        assert!(filter_arc_packs(&titles, &[422]).is_empty());
+        assert!(filter_arc_packs(&titles, &[(13, 422)]).is_empty());
     }
 }

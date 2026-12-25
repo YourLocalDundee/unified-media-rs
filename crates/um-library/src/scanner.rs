@@ -10,15 +10,17 @@
 //! does not look like one. Under a TV root the show comes from the first folder and the season from
 //! the folder the file sits in, when those exist.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use crate::parser::parse_filename;
+use crate::parser::{parse_filename, ParsedFilename};
 
 /// Extensions the library plays.
 pub const MEDIA_EXTENSIONS: [&str; 9] = [
@@ -163,6 +165,25 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// What a file is by its name and where it sits: the show and season come from the folders under a
+/// TV root, and which root it is under decides whether it is an episode.
+fn read_path(roots: &[PathBuf], path: &Path) -> ParsedFilename {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut read = parse_filename(name);
+    if let Some(root) = roots.iter().find(|r| path.starts_with(r)) {
+        read.is_episode = is_tv_root(root);
+    }
+    if read.is_episode {
+        if let Some((show, dir_season)) = series_from_path(roots, path) {
+            read.title = show;
+            if dir_season.is_some_and(|s| s != 0) {
+                read.season = dir_season;
+            }
+        }
+    }
+    read
+}
+
 /// Give one file a row, if it has none. `true` when a row was added.
 pub async fn scan_file(
     pool: &SqlitePool,
@@ -189,24 +210,17 @@ pub async fn scan_file(
         return Ok(false);
     };
 
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let parsed = parse_filename(name);
     let now = now_ms();
-    let is_episode = match roots.iter().find(|r| path.starts_with(r)) {
-        Some(root) => is_tv_root(root),
-        None => parsed.is_episode,
-    };
-
-    let mut title = parsed.title.clone();
-    let mut season = parsed.season;
+    let ParsedFilename {
+        title,
+        episode_title,
+        year,
+        season,
+        episode,
+        is_episode,
+    } = read_path(roots, path);
     let mut series_id = None;
     if is_episode {
-        if let Some((show, dir_season)) = series_from_path(roots, path) {
-            title = show;
-            if dir_season.is_some_and(|s| s != 0) {
-                season = dir_season;
-            }
-        }
         let id = row_id(&format!("series:{}", title.to_lowercase()));
         sqlx::query(
             "INSERT OR IGNORE INTO media_items
@@ -216,7 +230,7 @@ pub async fn scan_file(
         .bind(&id)
         .bind(&title)
         .bind(sort_title(&title))
-        .bind(parsed.year)
+        .bind(year)
         .bind(now)
         .bind(now)
         .bind(now)
@@ -225,27 +239,33 @@ pub async fn scan_file(
         series_id = Some(id);
     }
 
+    // A row moved by hand keeps the id of its old path. A new file at that old path must not
+    // overwrite it, so it takes an id of its own.
+    let mut id = row_id(file_path);
+    let taken: Option<String> = sqlx::query_scalar("SELECT id FROM media_items WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await?;
+    if taken.is_some() {
+        id = row_id(&format!("{file_path}\n{now}"));
+    }
     sqlx::query(
-        "INSERT OR REPLACE INTO media_items
+        "INSERT INTO media_items
             (id, type, title, sort_title, year, runtime_ticks, file_path, series_id, season_number,
              episode_number, episode_title, added_at, updated_at, scanned_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(row_id(file_path))
+    .bind(id)
     .bind(if is_episode { "episode" } else { "movie" })
     .bind(&title)
     .bind(sort_title(&title))
-    .bind(parsed.year)
+    .bind(year)
     .bind((seconds * 10_000_000.0).round() as i64)
     .bind(file_path)
     .bind(series_id)
     .bind(season)
-    .bind(parsed.episode)
-    .bind(if is_episode {
-        parsed.episode_title
-    } else {
-        None
-    })
+    .bind(episode)
+    .bind(if is_episode { episode_title } else { None })
     .bind(now)
     .bind(now)
     .bind(now)
@@ -330,6 +350,53 @@ fn is_settled(path: &Path) -> bool {
         })
 }
 
+/// How long a file whose whole folder went with it is waited for before its row is dropped.
+pub const MISSING_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// When each file was first found missing. Kept by whoever runs [`watch_pass`] between passes; a
+/// restart starts the wait again, which keeps rows longer rather than dropping them sooner.
+#[derive(Debug)]
+pub struct Missing {
+    wait: std::time::Duration,
+    since: Mutex<HashMap<String, Instant>>,
+}
+
+impl Missing {
+    pub fn new(wait: std::time::Duration) -> Self {
+        Self {
+            wait,
+            since: Mutex::default(),
+        }
+    }
+
+    /// Whether this file has now been missing for the whole wait.
+    fn waited_out(&self, path: &str) -> bool {
+        let mut since = self.since.lock().expect("missing files lock");
+        since
+            .entry(path.to_owned())
+            .or_insert_with(Instant::now)
+            .elapsed()
+            >= self.wait
+    }
+
+    /// Forget files that are back or whose rows are gone, so a later absence waits afresh.
+    fn keep_only(&self, root: &Path, missing: &[&LibraryRow]) {
+        self.since
+            .lock()
+            .expect("missing files lock")
+            .retain(|path, _| {
+                !Path::new(path).starts_with(root)
+                    || missing.iter().any(|row| row.file_path == *path)
+            });
+    }
+}
+
+impl Default for Missing {
+    fn default() -> Self {
+        Self::new(MISSING_FOR)
+    }
+}
+
 /// One timed pass over the library, in place of the reference's file watcher: add whatever has no
 /// row yet and is not still being written, and drop the rows of files that are gone. Returns how
 /// many media files were found.
@@ -340,6 +407,7 @@ pub async fn watch_pass(
     pool: &SqlitePool,
     roots: &[PathBuf],
     duration: &dyn Duration,
+    missing: &Missing,
 ) -> sqlx::Result<u64> {
     let mut found = 0;
     for root in roots {
@@ -349,33 +417,167 @@ pub async fn watch_pass(
         }
         found += files.len() as u64;
         for file in files.iter().filter(|file| is_settled(file)) {
-            scan_file(pool, roots, duration, file).await?;
+            // One file that cannot be recorded must not keep the ones behind it out.
+            if let Err(err) = scan_file(pool, roots, duration, file).await {
+                warn!(path = %printable(&file.to_string_lossy()), error = %err, "could not add the file");
+            }
         }
-        remove_missing(pool, root).await?;
+        remove_missing(pool, roots, root, missing).await?;
     }
     Ok(found)
 }
 
-/// Delete the rows of files under `root` that no longer exist. Only a plain "not found" counts: a
+fn printable(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
+/// A library row with a file, as [`remove_missing`] compares them.
+#[derive(Debug, sqlx::FromRow)]
+struct LibraryRow {
+    id: String,
+    #[sqlx(rename = "type")]
+    kind: String,
+    tmdb_id: Option<i64>,
+    series_id: Option<String>,
+    season_number: Option<i64>,
+    episode_number: Option<i64>,
+    runtime_ticks: Option<i64>,
+    file_path: String,
+    added_at: i64,
+}
+
+/// Where a file's name and folders put it, for telling a move from a different title.
+fn place(read: &ParsedFilename) -> (String, Option<i64>, Option<i64>, Option<i64>) {
+    let year = if read.is_episode { None } else { read.year };
+    (read.title.to_lowercase(), year, read.season, read.episode)
+}
+
+/// Whether `other` is the title `gone` was: the same film or episode, or the very file under
+/// another folder.
+fn is_same_title(roots: &[PathBuf], gone: &LibraryRow, other: &LibraryRow) -> bool {
+    if other.id == gone.id || other.kind != gone.kind {
+        return false;
+    }
+    let (from, to) = (Path::new(&gone.file_path), Path::new(&other.file_path));
+    let moved = other.added_at >= gone.added_at
+        && from.file_name() == to.file_name()
+        && gone.runtime_ticks.is_some_and(|ticks| ticks > 0)
+        && gone.runtime_ticks == other.runtime_ticks;
+    if moved {
+        return true;
+    }
+    let (was, is) = (read_path(roots, from), read_path(roots, to));
+    if gone.kind == "movie" {
+        gone.tmdb_id.is_some_and(|id| other.tmdb_id == Some(id))
+            // Without a year a name says too little ("movie.mkv").
+            || (was.year.is_some() && place(&was) == place(&is))
+    } else {
+        let same_number = gone.episode_number.is_some()
+            && gone.series_id.is_some()
+            && gone.series_id == other.series_id
+            && gone.season_number == other.season_number
+            && gone.episode_number == other.episode_number;
+        same_number || (was.episode.is_some() && place(&was) == place(&is))
+    }
+}
+
+/// A title down to its letters and digits, without a year at its end.
+fn bare_title(title: &str) -> String {
+    static YEAR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\s*\(?(19|20)\d{2}\)?\s*$").expect("year"));
+    YEAR.replace(title, "")
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn is_gone(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Drop the rows of files under `root` that no longer exist. Only a plain "not found" counts: a
 /// file that cannot be looked at for another reason may well still be there.
-async fn remove_missing(pool: &SqlitePool, root: &Path) -> sqlx::Result<()> {
-    let paths: Vec<String> =
-        sqlx::query_scalar("SELECT file_path FROM media_items WHERE file_path IS NOT NULL")
-            .fetch_all(pool)
-            .await?;
-    for path in paths
+///
+/// A file that was renamed or moved has a new row by now, and what belongs to the old one goes to
+/// it. A file whose folder is missing or empty too may be on a drive that is not mounted, so its
+/// row is kept until it has been gone for the whole of [`Missing`]'s wait.
+async fn remove_missing(
+    pool: &SqlitePool,
+    roots: &[PathBuf],
+    root: &Path,
+    missing: &Missing,
+) -> sqlx::Result<()> {
+    let rows: Vec<LibraryRow> = sqlx::query_as(
+        "SELECT id, type, tmdb_id, series_id, season_number, episode_number, runtime_ticks,
+                file_path, added_at
+         FROM media_items WHERE file_path IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    let gone: Vec<&LibraryRow> = rows
         .iter()
-        .filter(|path| Path::new(path).starts_with(root))
-    {
-        let gone = tokio::fs::symlink_metadata(path)
-            .await
-            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
-        if gone {
-            sqlx::query("DELETE FROM media_items WHERE file_path = ?")
-                .bind(path)
-                .execute(pool)
-                .await?;
-            info!(path = %path.replace(['\r', '\n'], " "), "removed from the library; the file is gone");
+        .filter(|row| Path::new(&row.file_path).starts_with(root) && is_gone(&row.file_path))
+        .collect();
+    missing.keep_only(root, &gone);
+
+    for row in gone {
+        let now_at = rows
+            .iter()
+            .filter(|other| {
+                is_same_title(roots, row, other) && Path::new(&other.file_path).is_file()
+            })
+            .max_by_key(|other| other.added_at);
+        // Something else still in the folder says the folder is really there and the file is not.
+        let folder_there = Path::new(&row.file_path)
+            .parent()
+            .and_then(|folder| std::fs::read_dir(folder).ok())
+            .is_some_and(|mut entries| entries.next().is_some());
+        if now_at.is_none() && !folder_there && !missing.waited_out(&row.file_path) {
+            continue;
+        }
+        let path = printable(&row.file_path);
+        match drop_row(pool, roots, row, now_at).await {
+            Ok(()) => match now_at {
+                Some(other) => {
+                    info!(path = %path, to = %printable(&other.file_path), "the file was moved")
+                }
+                None => info!(path = %path, "removed from the library; the file is gone"),
+            },
+            // Per row: one that cannot be dropped must not keep the rest.
+            Err(err) => {
+                warn!(path = %path, error = %err, "could not drop the row of a missing file")
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Drop a missing file's row, after handing what belongs to it to the row that replaces it.
+async fn drop_row(
+    pool: &SqlitePool,
+    roots: &[PathBuf],
+    row: &LibraryRow,
+    now_at: Option<&LibraryRow>,
+) -> um_db::Result<()> {
+    use um_db::writes::media;
+    let Some(new) = now_at else {
+        return media::remove_row(pool, &row.id).await;
+    };
+    let was = read_path(roots, Path::new(&row.file_path));
+    let is = read_path(roots, Path::new(&new.file_path));
+    // An episode moved to another season or renumbered on disk was corrected there, and its old
+    // number, title and picture are not the new one's. A second copy that was already in the
+    // library has details of its own.
+    let details = new.added_at > row.added_at
+        && (row.kind == "movie" || (was.season, was.episode) == (is.season, is.episode));
+    media::carry_over(pool, &row.id, &new.id, details).await?;
+    media::carry_subtitles(pool, &row.id, &new.id, &new.file_path).await?;
+    media::remove_row(pool, &row.id).await?;
+    if let (Some(old), Some(new)) = (&row.series_id, &new.series_id) {
+        if old != new {
+            let same_show = bare_title(&was.title) == bare_title(&is.title);
+            media::retire_series(pool, old, new, same_show).await?;
         }
     }
     Ok(())

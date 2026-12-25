@@ -23,21 +23,28 @@ use um_storage::{purge_media_item, MediaRoots};
 /// A client that records what it was told to delete, and can be made to fail.
 struct StubClient {
     deleted: Mutex<Vec<String>>,
+    /// What it lists: hash and content path.
+    listed: Vec<(&'static str, String)>,
     fails: bool,
+    listing_fails: bool,
 }
 
 impl StubClient {
     fn new() -> Self {
         Self {
             deleted: Mutex::new(Vec::new()),
+            listed: Vec::new(),
             fails: false,
+            listing_fails: false,
         }
     }
 
     fn failing() -> Self {
         Self {
             deleted: Mutex::new(Vec::new()),
+            listed: Vec::new(),
             fails: true,
+            listing_fails: false,
         }
     }
 
@@ -49,7 +56,28 @@ impl StubClient {
 #[async_trait]
 impl DownloadClient for StubClient {
     async fn torrents(&self, _filter: &TorrentFilter) -> Result<Vec<Torrent>> {
-        Ok(Vec::new())
+        if self.listing_fails {
+            return Err(DownloadError::Login("client unreachable".to_owned()));
+        }
+        Ok(self
+            .listed
+            .iter()
+            .map(|(hash, content)| Torrent {
+                hash: hash.to_string(),
+                name: String::new(),
+                state: um_clients::download::TorrentState::Uploading,
+                progress: 1.0,
+                dlspeed: 0,
+                upspeed: 0,
+                size: 0,
+                downloaded: 0,
+                eta: -1,
+                category: String::new(),
+                save_path: String::new(),
+                content_path: content.clone(),
+                added_on: 0,
+            })
+            .collect())
     }
 
     async fn transfer_info(&self) -> Result<TransferInfo> {
@@ -484,6 +512,37 @@ async fn a_download_client_that_fails_is_reported_and_the_purge_finishes() {
     );
 }
 
+/// Without the list nothing says what else a torrent holds, so none is deleted.
+#[tokio::test]
+async fn torrents_are_left_alone_when_the_client_cannot_list_them() {
+    let db = TestDb::new().await.expect("db");
+    insert_item(
+        db.pool(),
+        "m1",
+        "movie",
+        "Arrival",
+        Some(329865),
+        None,
+        None,
+    )
+    .await;
+    seed_grab_history(db.pool(), 329865, "movie", &["hash-a"]).await;
+
+    let client = StubClient {
+        listing_fails: true,
+        ..StubClient::new()
+    };
+    let roots = MediaRoots::parse("/media/movies");
+    let summary = purge_media_item(db.pool(), &roots, Some(&client), "m1")
+        .await
+        .expect("purge")
+        .expect("summary");
+
+    assert!(client.deleted().is_empty());
+    assert!(summary.errors[0].starts_with("torrent list:"));
+    assert_eq!(summary.rows_deleted, 1);
+}
+
 /// No client configured at all: say so, rather than pretending there was nothing to delete.
 #[tokio::test]
 async fn no_download_client_is_noted_when_there_were_torrents_to_remove() {
@@ -768,4 +827,112 @@ async fn deleting_one_episode_keeps_the_other_episodes_files() {
     assert!(
         season.join("Show - S01E02.mkv").exists() && season.join("Show - S01E02.en.srt").exists()
     );
+}
+
+/// One episode of a season pack: the pack's torrent holds the rest of the season.
+#[tokio::test]
+async fn deleting_one_episode_leaves_the_season_packs_torrent() {
+    let library = tempfile::tempdir().expect("tempdir");
+    let root = library.path().join("tv");
+    let pack = root.join("Show/Show.S01.1080p");
+    let (first, second) = (pack.join("Show.S01E01.mkv"), pack.join("Show.S01E02.mkv"));
+    write_file(&first);
+    write_file(&second);
+    let single = root.join("Show/Show.S02E01.mkv");
+    write_file(&single);
+
+    let db = TestDb::new().await.expect("db");
+    insert_item(db.pool(), "s", "series", "Show", Some(5), None, None).await;
+    for (id, path) in [("e1", &first), ("e2", &second), ("e3", &single)] {
+        insert_item(
+            db.pool(),
+            id,
+            "episode",
+            "Show",
+            None,
+            path.to_str(),
+            Some("s"),
+        )
+        .await;
+    }
+    let client = StubClient {
+        listed: vec![
+            ("pack", pack.to_string_lossy().into_owned()),
+            ("single", single.to_string_lossy().into_owned()),
+        ],
+        ..StubClient::new()
+    };
+    let roots = MediaRoots::parse(root.to_str().expect("root"));
+
+    for id in ["e1", "e3"] {
+        purge_media_item(db.pool(), &roots, Some(&client), id)
+            .await
+            .expect("purge")
+            .expect("summary");
+    }
+    assert_eq!(
+        client.deleted(),
+        ["single"],
+        "the pack still holds episode two"
+    );
+    assert!(!first.exists() && second.exists());
+
+    // The last episode takes the pack with it.
+    purge_media_item(db.pool(), &roots, Some(&client), "e2")
+        .await
+        .expect("purge")
+        .expect("summary");
+    assert_eq!(client.deleted(), ["single", "pack"]);
+}
+
+#[tokio::test]
+async fn a_film_whose_name_starts_with_this_ones_keeps_its_files() {
+    let library = tempfile::tempdir().expect("tempdir");
+    for name in [
+        "Alien.mkv",
+        "Alien.en.srt",
+        "Alien-trailer.mp4",
+        "Alien.Resurrection.mkv",
+        "Alien.Resurrection.en.srt",
+    ] {
+        write_file(&library.path().join(name));
+    }
+
+    um_storage::remove_described(&library.path().join("Alien.mkv"));
+
+    let mut left: Vec<String> = std::fs::read_dir(library.path())
+        .expect("read")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "Alien.Resurrection.en.srt",
+            "Alien.Resurrection.mkv",
+            "Alien.mkv"
+        ]
+    );
+}
+
+/// A folder is removed whole once it holds no video, so everything the library plays has to count.
+#[tokio::test]
+async fn a_folder_that_still_holds_a_disc_image_or_a_linked_video_is_kept() {
+    let library = tempfile::tempdir().expect("tempdir");
+    let root = library.path().join("movies");
+    let roots = MediaRoots::parse(root.to_str().expect("root"));
+    let elsewhere = library.path().join("elsewhere.mkv");
+    write_file(&elsewhere);
+    for name in ["disc.iso", "stream.m2ts"] {
+        let folder = root.join(name);
+        write_file(&folder.join(name));
+        um_storage::prune_videoless(&roots, &folder);
+        assert!(folder.join(name).exists(), "{name}");
+    }
+    let linked = root.join("linked");
+    std::fs::create_dir_all(&linked).expect("mkdir");
+    std::os::unix::fs::symlink(&elsewhere, linked.join("film.mkv")).expect("symlink");
+    um_storage::prune_videoless(&roots, &linked);
+    assert!(linked.exists());
 }

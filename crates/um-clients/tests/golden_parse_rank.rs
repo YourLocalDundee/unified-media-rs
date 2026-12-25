@@ -656,16 +656,19 @@ impl ParseRankPort for UmRank {
                 release: c["release"].as_str().unwrap(),
             })
             .collect();
-        let (chosen, covered) = um_rank::select_covering_packs(requested_nums, packs);
+        // The old app knew numbers only, which is what a season of absolute numbers still does.
+        let requested: Vec<(i64, i64)> = requested_nums.iter().map(|&n| (1, n)).collect();
+        let (chosen, covered) = um_rank::select_covering_packs(&requested, &[1], packs);
+        let numbers = |pairs: Vec<(i64, i64)>| pairs.into_iter().map(|(_, n)| n).collect();
         (
             chosen
                 .into_iter()
                 .map(|pack| ChosenPack {
                     release_title: pack.release.to_string(),
-                    covers: pack.covers,
+                    covers: numbers(pack.covers),
                 })
                 .collect(),
-            covered,
+            numbers(covered),
         )
     }
 

@@ -394,3 +394,64 @@ async fn every_grabbed_item_is_considered_not_just_the_first() {
     assert_eq!(status_of(&db, second).await, "grabbed");
     assert_eq!(status_of(&db, third).await, "wanted");
 }
+
+#[tokio::test]
+async fn a_stalled_upgrade_leaves_the_item_with_the_copy_it_has() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_item(&db, "grabbed", &["oldhash", "newhash"]).await;
+    for sql in [
+        "INSERT INTO media_items (id, type, title, file_path, tmdb_id, added_at, updated_at)
+         VALUES ('lib-old', 'movie', 'Some Movie', '/srv/media/old.mkv', 42, 0, 0)",
+        "INSERT INTO pending_upgrades
+             (item_id, tmdb_id, media_type, old_info_hash, old_file_paths, old_score,
+              new_info_hash, new_release, status, created_at)
+         SELECT id, 42, 'movie', 'oldhash', '[\"/srv/media/old.mkv\"]', 0, 'newhash', 'x', 'pending', 0
+         FROM monitored_items",
+    ] {
+        sqlx::query(sql).execute(db.pool()).await.expect("seed");
+    }
+    let client = FakeClient::holding(vec![stalled("newhash", 5)]);
+
+    assert_eq!(reap(db.pool(), &client, NOW_MS).await.expect("reap"), 1);
+    assert_eq!(status_of(&db, item_id).await, "imported");
+    let upgrade: String = sqlx::query_scalar("SELECT status FROM pending_upgrades")
+        .fetch_one(db.pool())
+        .await
+        .expect("upgrade");
+    assert_eq!(
+        upgrade, "failed",
+        "nothing may finish it with another release"
+    );
+    let live: Vec<String> =
+        sqlx::query_scalar("SELECT info_hash FROM grab_history WHERE superseded_at IS NULL")
+            .fetch_all(db.pool())
+            .await
+            .expect("live");
+    assert_eq!(live, ["oldhash"]);
+}
+
+#[tokio::test]
+async fn a_finished_download_that_lost_its_files_is_not_deleted() {
+    let db = TestDb::new().await.expect("db");
+    seed_item(&db, "grabbed", &["aabbcc"]).await;
+    let client = FakeClient::holding(vec![DetailedTorrent {
+        state: "missingFiles".to_string(),
+        progress: 1.0,
+        ..stalled("aabbcc", 30)
+    }]);
+
+    assert_eq!(reap(db.pool(), &client, NOW_MS).await.expect("reap"), 0);
+    assert!(client.deleted().is_empty());
+}
+
+#[tokio::test]
+async fn every_item_waiting_on_a_stalled_pack_is_searched_for_again() {
+    let db = TestDb::new().await.expect("db");
+    let first = seed_item(&db, "grabbed", &["aabbcc"]).await;
+    let second = seed_item(&db, "grabbed", &["aabbcc"]).await;
+    let client = FakeClient::holding(vec![stalled("aabbcc", 5)]);
+
+    assert_eq!(reap(db.pool(), &client, NOW_MS).await.expect("reap"), 1);
+    assert_eq!(status_of(&db, first).await, "wanted");
+    assert_eq!(status_of(&db, second).await, "wanted");
+}

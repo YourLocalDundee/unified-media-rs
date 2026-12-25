@@ -70,6 +70,12 @@ struct Episode {
     episode: i64,
 }
 
+impl Episode {
+    fn pair(&self) -> (i64, i64) {
+        (self.season, self.episode)
+    }
+}
+
 /// What the caller asked to be grabbed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Scope {
@@ -422,12 +428,14 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
         Ok(shared) => shared,
         Err(err) => return server_error("loading the grab inputs", err),
     };
-    let numbers: Vec<i64> = episodes.iter().map(|ep| ep.episode).collect();
+    let wanted: Vec<(i64, i64)> = episodes.iter().map(Episode::pair).collect();
+    let absolute = absolute_seasons(state, context.tmdb_id, &episodes).await;
     let (chosen, covered) = match um_grab::find_covering_packs(
         &state.pool,
         indexer,
         &context.title,
-        &numbers,
+        &wanted,
+        &absolute,
         context.profile_id,
         &context.language,
         &context.audio_mode,
@@ -452,7 +460,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
         let covered_eps: Vec<Episode> = episodes
             .iter()
             .copied()
-            .filter(|ep| pack.covers.contains(&ep.episode))
+            .filter(|ep| pack.covers.contains(&ep.pair()))
             .collect();
 
         // One pack failing must not abandon the rest, so every step here is per-pack.
@@ -502,7 +510,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
     let gaps: Vec<Episode> = episodes
         .iter()
         .copied()
-        .filter(|ep| !covered.contains(&ep.episode))
+        .filter(|ep| !covered.contains(&ep.pair()))
         .collect();
     let mut queued = 0_u32;
     let mut failed = 0_u32;
@@ -540,6 +548,35 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
         "total": episodes.len(),
     }))
     .into_response()
+}
+
+/// The seasons among these whose numbering runs on from the season before (season two starting at
+/// 62), so a pack is told by its numbers alone. One TMDB cannot answer for counts as starting at
+/// one, which costs a search per episode rather than the wrong season.
+async fn absolute_seasons(state: &AppState, tmdb_id: i64, episodes: &[Episode]) -> Vec<i64> {
+    let mut seasons: Vec<i64> = episodes
+        .iter()
+        .filter(|ep| ep.season > 1 && ep.episode <= 99)
+        .map(|ep| ep.season)
+        .collect();
+    seasons.sort_unstable();
+    seasons.dedup();
+    let Some(tmdb) = state.tmdb.as_ref() else {
+        return Vec::new();
+    };
+    let mut absolute = Vec::new();
+    for season in seasons {
+        match tmdb.season_episode_numbers(tmdb_id, season).await {
+            Ok(numbers) if numbers.iter().min().is_some_and(|first| *first > 1) => {
+                absolute.push(season)
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(season, error = %err, "could not read how a season is numbered")
+            }
+        }
+    }
+    absolute
 }
 
 /// Leave a request row behind so the grab shows on the Requests page.
