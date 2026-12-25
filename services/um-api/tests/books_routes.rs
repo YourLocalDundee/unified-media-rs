@@ -196,3 +196,43 @@ async fn deleting_a_book_in_the_library_removes_its_folder_and_is_an_admins_call
     let (_, all) = send(&app, admin_request("GET", "/api/books", None)).await;
     assert!(all.as_array().expect("array").is_empty());
 }
+
+/// Open Library can list one book as two works; both then hold the same folder.
+#[tokio::test]
+async fn deleting_a_book_leaves_what_another_request_also_holds() {
+    let db = TestDb::new().await.expect("db");
+    seed_admin_and_user(&db).await;
+    for (id, folder) in [(1, "/b/A/T"), (2, "/b/A/T"), (3, "/b/A/U")] {
+        sqlx::query(
+            "INSERT INTO book_requests (id, user_id, work_key, title, format, status, info_hash,
+                                        file_path, created_at, updated_at)
+             VALUES (?1, 'u1', 'OL' || ?1, 'T', 'ebook', 'available', 'h' || (?1 / 2), ?2, 0, 0)",
+        )
+        .bind(id)
+        .bind(folder)
+        .execute(db.pool())
+        .await
+        .expect("book");
+    }
+    let mut shared = Vec::new();
+    for id in 1..=3 {
+        let book = um_db::queries::books::get(&db, id)
+            .await
+            .expect("read")
+            .expect("book");
+        shared.push(
+            um_db::queries::books::shared_with_others(&db, &book)
+                .await
+                .expect("shared"),
+        );
+    }
+    // Hashes h0, h1, h1.
+    assert_eq!(shared, [(false, true), (true, true), (true, false)]);
+
+    // Neither the shared folder nor the shared torrent is touched, so there is nothing to report,
+    // though no download client is set and the folder is outside the Books folder.
+    let app = app(db.pool().clone());
+    let (status, body) = send(&app, admin_request("DELETE", "/api/books/2", None)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["errors"], serde_json::json!([]));
+}
