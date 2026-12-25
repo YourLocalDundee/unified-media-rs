@@ -591,6 +591,18 @@ async fn an_admin_cannot_demote_or_suspend_or_delete_themselves() {
     assert_eq!(suspend, StatusCode::BAD_REQUEST);
     assert_eq!(suspend_body["error"], "Cannot suspend yourself");
 
+    let (patch, patch_body) = send(
+        &app,
+        admin(
+            "PATCH",
+            "/api/admin/users/admin1",
+            Some(json!({ "is_active": false })),
+        ),
+    )
+    .await;
+    assert_eq!(patch, StatusCode::BAD_REQUEST);
+    assert_eq!(patch_body["error"], "Cannot suspend yourself");
+
     let (delete, delete_body) = send(&app, admin("DELETE", "/api/admin/users/admin1", None)).await;
     assert_eq!(delete, StatusCode::BAD_REQUEST);
     assert_eq!(delete_body["error"], "Cannot delete yourself");

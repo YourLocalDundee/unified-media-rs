@@ -399,6 +399,12 @@ async fn a_title_that_looks_like_a_formula_cannot_run_in_a_spreadsheet() {
         !text.contains("\"=HYPERLINK"),
         "an unprefixed formula reached the file: {text}"
     );
+    // A quote inside a cell is doubled. A backslash before it, which this used to write, ends the
+    // cell there and pushes the rest of the row into the wrong columns.
+    assert!(
+        text.contains(r#""alice","'=HYPERLINK(""http://evil.test"",""click"")","movie""#),
+        "{text}"
+    );
 }
 
 #[tokio::test]

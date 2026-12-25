@@ -345,6 +345,9 @@ async fn edit_user(
     if edit.is_empty() {
         return error(StatusCode::BAD_REQUEST, "Nothing to update");
     }
+    if id == acting.user_id && edit.is_active == Some(0) {
+        return error(StatusCode::BAD_REQUEST, "Cannot suspend yourself");
+    }
 
     let now = now_ms();
     if let Err(err) = um_db::writes::admin::patch_user(&state.pool, &id, &edit, now).await {
@@ -817,7 +820,7 @@ async fn activity_export(
                 iso_8601(row.started_at),
             ]
             .iter()
-            .map(|cell| json_quoted(&formula_safe(cell)))
+            .map(|cell| csv_quoted(&formula_safe(cell)))
             .collect::<Vec<_>>()
             .join(",")
         })
@@ -913,27 +916,19 @@ fn formula_safe(cell: &str) -> String {
     }
 }
 
-/// `JSON.stringify` of a string, which is what the activity export quotes every cell with.
-///
-/// Always quoted, and the escapes are JSON's rather than CSV's — a quote inside a cell comes out
-/// as `\"` rather than `""`. That is not how CSV escapes a quote, and a strict reader will
-/// disagree with a spreadsheet about such a row. It is the reference's encoder and the file it
-/// produces is the one that exists in the wild, so it is reproduced rather than corrected; the
-/// audit export below uses the other encoder, which is a proper one.
-fn json_quoted(cell: &str) -> String {
-    Value::String(cell.to_owned()).to_string()
+/// A quoted CSV cell, with an internal quote doubled.
+fn csv_quoted(cell: &str) -> String {
+    format!("\"{}\"", cell.replace('"', "\"\""))
 }
 
-/// The audit export's encoder: quote only when the cell needs it, and double an internal quote.
-///
-/// This is the correct CSV escape, and the reference uses it on one of its two exports.
+/// The audit export's encoder: quote only when the cell needs it.
 fn csv_field(value: Option<String>) -> String {
     let Some(value) = value else {
         return String::new();
     };
     let value = formula_safe(&value);
-    if value.contains(',') || value.contains('"') || value.contains('\n') {
-        format!("\"{}\"", value.replace('"', "\"\""))
+    if value.contains([',', '"', '\n', '\r']) {
+        csv_quoted(&value)
     } else {
         value
     }
@@ -1863,18 +1858,8 @@ mod tests {
             csv_field(Some("say \"hi\"".to_owned())),
             "\"say \"\"hi\"\"\""
         );
+        assert_eq!(csv_field(Some("a\rb".to_owned())), "\"a\rb\"");
         assert_eq!(csv_field(None), "");
-    }
-
-    #[test]
-    fn the_two_encoders_disagree_on_a_quote_and_that_is_the_references_shape() {
-        // JSON escapes a quote with a backslash; CSV doubles it. The activity export uses the
-        // first because the reference does.
-        assert_eq!(json_quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
-        assert_eq!(
-            csv_field(Some("say \"hi\"".to_owned())),
-            "\"say \"\"hi\"\"\""
-        );
     }
 
     #[test]
