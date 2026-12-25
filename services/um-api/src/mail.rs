@@ -2,7 +2,8 @@
 //!
 //! Configured from `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`, the
 //! same names the old app read. Port 465 is TLS from the first byte; any other port starts plain
-//! and upgrades with STARTTLS when the server offers it.
+//! and upgrades with STARTTLS. A server that does not offer the upgrade is sent nothing, neither
+//! the password nor the message, unless it is on this machine (`localhost`, `127.0.0.1`, `::1`).
 //!
 //! **With host, user or password unset nothing is sent and the whole message is written to the
 //! log**, reset link or code included. That is the old app's behaviour and the forgot-password
@@ -125,8 +126,10 @@ impl Mailer {
         let parameters = parameters.build().context("SMTP_HOST")?;
         let tls = if implicit_tls {
             Tls::Wrapper(parameters)
-        } else {
+        } else if is_loopback(&config.host) {
             Tls::Opportunistic(parameters)
+        } else {
+            Tls::Required(parameters)
         };
         let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(config.host)
             .port(config.port)
@@ -150,7 +153,7 @@ impl Mailer {
             ),
             Route::Smtp(smtp) => {
                 if let Err(err) = smtp.deliver(mail).await {
-                    tracing::error!(error = %err, subject = %mail.subject, "could not send mail");
+                    tracing::error!(error = %format!("{err:#}"), subject = %mail.subject, "could not send mail");
                 }
             }
             Route::Unusable => {
@@ -170,9 +173,28 @@ impl Smtp {
                 mail.text.clone(),
                 mail.html.clone(),
             ))?;
-        self.transport.send(message).await?;
+        self.transport.send(message).await.map_err(|err| {
+            let err = anyhow::Error::from(err);
+            if format!("{err:#}").contains("STARTTLS is not supported") {
+                err.context(
+                    "the mail server does not offer encryption (STARTTLS), so neither the \
+                     password nor the message was sent; use port 465 or a server that offers it",
+                )
+            } else {
+                err
+            }
+        })?;
         Ok(())
     }
+}
+
+/// Whether the mail server is on this machine, where nobody is in between to read along.
+fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// The registration code, valid for ten minutes.

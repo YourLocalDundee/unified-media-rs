@@ -519,6 +519,41 @@ async fn a_mail_server_with_an_untrusted_certificate_gets_nothing() {
 
 /// Waiting for the mail server only when the address has an account tells anyone who asks which
 /// addresses do.
+/// `127.1` is this machine to the resolver and not one of the names that may go unencrypted.
+#[tokio::test]
+async fn a_mail_server_elsewhere_that_offers_no_tls_is_not_even_logged_in_to() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&heard);
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.split();
+        let mut lines = BufReader::new(read).lines();
+        write.write_all(b"220 fake ready\r\n").await.unwrap();
+        while let Ok(Some(line)) = lines.next_line().await {
+            kept.lock().unwrap().push(line);
+            let _ = write.write_all(b"250-fake\r\n250 AUTH PLAIN\r\n").await;
+        }
+    });
+    let mailer = Mailer::smtp(SmtpConfig {
+        host: "127.1".into(),
+        ..config_on(port)
+    })
+    .expect("mailer");
+    let log = log_of_a_reset(mailer, |log| log.contains("could not send mail")).await;
+    assert!(log.contains("does not offer encryption"), "{log}");
+    assert!(!log.contains("token="), "{log}");
+    let heard = heard.lock().unwrap();
+    assert!(!heard.is_empty(), "it was asked what it offers");
+    assert!(
+        heard
+            .iter()
+            .all(|line| line.starts_with("EHLO") || line == "QUIT"),
+        "{heard:?}"
+    );
+}
+
 #[tokio::test]
 async fn asking_for_a_reset_does_not_wait_for_the_mail_server() {
     let db = TestDb::new().await.unwrap();
