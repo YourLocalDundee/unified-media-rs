@@ -32,9 +32,10 @@ Shut the emulator down after a test (`adb -s emulator-5554 emu kill`).
 Tested 2026-12-25 on the phone emulator: a page that goes full screen hides the status and
 navigation bars, and they come back when it leaves.
 
-A build from a new folder that shares `CARGO_TARGET_DIR` with an old one stops on `Unresolved
-reference 'TauriActivity'`: Tauri's build step is cached and does not write that file again. Copy
-`TauriActivity.kt` from the old folder's `gen/android/app/src/main/java/dev/minijoe/unified/generated`.
+A new folder needs a new `CARGO_TARGET_DIR` too. Sharing the old folder's leaves out files Tauri's
+build step writes (`TauriActivity.kt`, `proguard-tauri.pro`), and without the second the release
+build succeeds and the app closes as soon as it is opened. So open the signed release once before
+giving it to anybody.
 
 Installing on a real TV: turn on Developer options → USB/Network debugging on the TV, then
 `adb connect <tv-ip>:5555`, accept the prompt on the TV, and `adb install -r out/unified-media-tv.apk`.
