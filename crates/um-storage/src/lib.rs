@@ -16,7 +16,7 @@ const UNSAFE_IN_SEGMENT: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '
 
 /// Make a title safe to use as a directory name, the way the old app `sanitizePath` does.
 pub fn sanitize_segment(segment: &str) -> String {
-    segment
+    let segment = segment
         .chars()
         .map(|c| {
             if UNSAFE_IN_SEGMENT.contains(&c) {
@@ -27,7 +27,12 @@ pub fn sanitize_segment(segment: &str) -> String {
         })
         .collect::<String>()
         .trim()
-        .to_string()
+        .to_string();
+    // "." and ".." are not names but the folder itself and the one above it.
+    if !segment.is_empty() && segment.chars().all(|c| c == '.') {
+        return "-".repeat(segment.len());
+    }
+    segment
 }
 
 /// Which half of the library something belongs in.
@@ -227,6 +232,10 @@ mod tests {
         assert_eq!(sanitize_segment("Face/Off"), "Face-Off");
         assert_eq!(sanitize_segment("../../etc"), "..-..-etc");
         assert_eq!(sanitize_segment("  Arrival  "), "Arrival");
+        // A whole name of dots would be the root itself, or the folder above it.
+        assert_eq!(sanitize_segment(".."), "--");
+        assert_eq!(sanitize_segment(" . "), "-");
+        assert_eq!(sanitize_segment("...And Justice"), "...And Justice");
         assert_eq!(
             MediaRoots::parse("/media/movies").target_dir(MediaKind::Movie, "Face/Off", Some(1997)),
             Some(PathBuf::from("/media/movies/Face-Off (1997)"))
@@ -235,7 +244,8 @@ mod tests {
 }
 
 /// Delete the files that only describe a media file: the same name with another ending
-/// (`.nfo`, `.en.srt`, `-thumb.jpg`). Files belonging to other videos in the same folder stay.
+/// (`.nfo`, `.en.srt`, `-thumb.jpg`), and its own trailer or sample. Any other video stays, and so
+/// does what describes one: `Alien.Resurrection.srt` is not `Alien.mkv`'s.
 pub fn remove_described(media: &Path) {
     let (Some(directory), Some(stem)) = (media.parent(), media.file_stem()) else {
         return;
@@ -244,16 +254,36 @@ pub fn remove_described(media: &Path) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
-    for entry in entries.flatten() {
-        if entry.path() == media {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let describes = name
-            .strip_prefix(&stem)
-            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('-'));
-        if describes && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            let _ = std::fs::remove_file(entry.path());
+    let belongs_to = |name: &str, stem: &str| {
+        name.strip_prefix(stem)
+            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('-'))
+    };
+    let beside: Vec<(PathBuf, String)> = entries
+        .flatten()
+        .filter(|entry| entry.path() != media)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            (entry.path(), name)
+        })
+        .filter(|(_, name)| belongs_to(name, &stem))
+        .collect();
+    let is_extra = |path: &Path| {
+        path.file_stem().is_some_and(|name| {
+            let name = name.to_string_lossy().to_lowercase();
+            ["-trailer", "-sample"]
+                .iter()
+                .any(|end| name.ends_with(end))
+        })
+    };
+    let other_videos: Vec<String> = beside
+        .iter()
+        .filter(|(path, _)| is_video(path) && !is_extra(path))
+        .filter_map(|(path, _)| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    for (path, name) in &beside {
+        if !other_videos.iter().any(|other| belongs_to(name, other)) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -284,11 +314,11 @@ pub fn prune_videoless(roots: &MediaRoots, directory: &Path) {
 // ── one file, however many names ───────────────────────────────────────────────────────────────
 
 /// What counts as the media itself when deciding whether a folder still holds anything.
-pub const VIDEO_EXTENSIONS: [&str; 9] = [
-    "mkv", "mp4", "avi", "mov", "m4v", "ts", "wmv", "webm", "mpg",
+pub const VIDEO_EXTENSIONS: [&str; 11] = [
+    "mkv", "mp4", "avi", "mov", "m4v", "ts", "m2ts", "iso", "wmv", "webm", "mpg",
 ];
 
-fn is_video(path: &Path) -> bool {
+pub fn is_video(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
@@ -318,16 +348,21 @@ pub fn file_identity(path: &Path) -> Option<(u64, u64)> {
     meta.is_file().then(|| (meta.dev(), meta.ino()))
 }
 
+/// Whether a folder may still hold a video. It is asked before the folder is removed whole, so what
+/// cannot be read, and a link to another folder, count as yes.
 fn has_video(directory: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return false;
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(err) => return err.kind() != std::io::ErrorKind::NotFound,
     };
-    entries.flatten().any(|entry| {
+    entries.into_iter().any(|entry| {
+        let Ok(entry) = entry else { return true };
         let path = entry.path();
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => has_video(&path),
-            Ok(kind) if kind.is_file() => is_video(&path),
-            _ => false,
+            Ok(kind) if kind.is_symlink() => is_video(&path) || path.is_dir(),
+            Ok(_) => is_video(&path),
+            Err(_) => true,
         }
     })
 }
@@ -530,13 +565,31 @@ pub async fn purge_media_item_with_links(
                 .await
             {
                 Ok(torrents) => {
+                    // A season pack holds the show's other episodes: deleting one of them must not
+                    // take the pack, and the rest of the season with it.
+                    let row_ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+                    let others: Vec<PathBuf> = um_db::queries::media::file_paths(pool)
+                        .await?
+                        .into_iter()
+                        .filter(|(id, _)| !row_ids.contains(&id.as_str()))
+                        .map(|(_, path)| PathBuf::from(path))
+                        .filter(|path| path.exists())
+                        .collect();
                     for torrent in torrents {
+                        if torrent_holds_any(&torrent, &others) {
+                            hashes.retain(|hash| !hash.eq_ignore_ascii_case(&torrent.hash));
+                            continue;
+                        }
                         if torrent_holds_any(&torrent, &deleted_paths) {
                             found_by_path.push(torrent.hash.to_lowercase());
                         }
                     }
                 }
-                Err(err) => summary.errors.push(format!("torrent list: {err}")),
+                Err(err) => {
+                    // Nothing says what else these torrents hold, so they are left alone.
+                    hashes.clear();
+                    summary.errors.push(format!("torrent list: {err}"));
+                }
             }
             for hash in &found_by_path {
                 if !hashes.iter().any(|h| h.eq_ignore_ascii_case(hash)) {
@@ -588,16 +641,29 @@ pub async fn purge_media_item_with_links(
 /// Exact on purpose. Several torrents can share a save folder (a show's season packs), and only
 /// the one whose own content is the deleted file may go.
 pub fn torrent_holds_any(torrent: &um_clients::download::Torrent, paths: &[PathBuf]) -> bool {
-    let content = if !torrent.content_path.is_empty() {
-        PathBuf::from(&torrent.content_path)
-    } else if !torrent.save_path.is_empty() && !torrent.name.is_empty() {
-        Path::new(&torrent.save_path).join(&torrent.name)
+    content_holds_any(
+        &torrent.content_path,
+        &torrent.save_path,
+        &torrent.name,
+        paths,
+    )
+}
+
+/// [`torrent_holds_any`] on the three fields it reads, which every listing of a client has.
+pub fn content_holds_any(
+    content_path: &str,
+    save_path: &str,
+    name: &str,
+    paths: &[PathBuf],
+) -> bool {
+    let content = if !content_path.is_empty() {
+        PathBuf::from(content_path)
+    } else if !save_path.is_empty() && !name.is_empty() {
+        Path::new(save_path).join(name)
     } else {
         return false;
     };
-    paths
-        .iter()
-        .any(|path| path == &content || path.starts_with(&content))
+    paths.iter().any(|path| path.starts_with(&content))
 }
 
 #[cfg(test)]
