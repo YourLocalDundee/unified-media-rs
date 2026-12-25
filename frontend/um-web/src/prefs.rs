@@ -22,7 +22,6 @@ pub struct PlaybackPrefs {
     pub subtitle_color: String,
     pub auto_play_next: bool,
     pub auto_play_delay: i64,
-    pub skip_intro: bool,
     pub resume_mode: String,
     pub hw_accel: String,
 }
@@ -38,7 +37,6 @@ impl Default for PlaybackPrefs {
             subtitle_color: "white".into(),
             auto_play_next: true,
             auto_play_delay: 10,
-            skip_intro: false,
             resume_mode: "resume".into(),
             hw_accel: "auto".into(),
         }

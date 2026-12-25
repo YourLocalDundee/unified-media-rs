@@ -853,7 +853,6 @@ pub fn Playback() -> impl IntoView {
                 {card("Playback Behavior", view! {
                     {row("Auto-play Next Episode", view! { {move || toggle(p().auto_play_next, move |v| prefs.set_playback(|x| x.auto_play_next = v))} }.into_any())}
                     {row("Auto-play Delay", view! { {move || select(&[("5", "5 seconds"), ("10", "10 seconds"), ("15", "15 seconds"), ("0", "Immediately")], p().auto_play_delay.to_string(), move |v| prefs.set_playback(|x| x.auto_play_delay = v.parse().unwrap_or(10)))} }.into_any())}
-                    {row("Skip Intro", view! { {move || toggle(p().skip_intro, move |v| prefs.set_playback(|x| x.skip_intro = v))} }.into_any())}
                     {row("Resume Mode", view! { {move || select(&[("ask", "Always ask"), ("resume", "Resume automatically"), ("restart", "Always restart")], p().resume_mode, move |v| prefs.set_playback(|x| x.resume_mode = v))} }.into_any())}
                 }.into_any())}
             </div>

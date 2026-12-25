@@ -211,7 +211,7 @@ fn aspect_css(mode: &str) -> String {
     )
 }
 
-/// Whether `t` is in the opening, with enough of it left to be worth a jump.
+/// Whether `t` is in the opening, with enough of it left to be worth a button.
 fn in_intro(t: f64, start: f64, end: f64) -> bool {
     t >= start && t < end - 2.0
 }
@@ -1600,30 +1600,31 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         v.set_time(t);
         current.set(t);
     };
-    // Past the opening, for a viewer who asked for that in Settings. Once: going back to it after
-    // that is somebody who wants to see it.
+    // The Skip Intro button, up for as long as the opening plays.
     let intro = data.intro_start.zip(data.intro_end);
-    let intro_done = StoredValue::new(false);
-    let skip_intro = move || {
-        let Some((start, end)) = intro else { return };
-        if intro_done.get_value()
-            || v.paused()
-            || scrubbing.get_value()
-            || pending_seek.get_value().is_some()
-            || resume_target.get_value().is_some()
-            || !prefs.playback.get_untracked().skip_intro
-        {
+    let intro_on = Memo::new(move |_| {
+        let t = current.get();
+        intro.is_some_and(|(start, end)| in_intro(t, start, end))
+    });
+    let intro_skipping = RwSignal::new(false);
+    // A stream still being converted is only as long as what is ready, so a press can come before
+    // the end of the opening does. It is kept, and the jump is made once there is somewhere to land.
+    let skip_when_ready = move || {
+        if !intro_skipping.get_untracked() {
             return;
         }
-        let t = v.time();
-        if t >= end {
-            intro_done.set_value(true);
-        } else if in_intro(t, start, end) && v.duration() > end {
-            // A stream still being converted is only as long as what is ready; until the end of
-            // the opening is, it plays on.
-            intro_done.set_value(true);
+        let Some((_, end)) = intro.filter(|_| intro_on.get_untracked()) else {
+            intro_skipping.set(false); // played or moved out of it meanwhile
+            return;
+        };
+        if pending_seek.get_value().is_none() && v.duration() > end {
+            intro_skipping.set(false);
             seek_to(end);
         }
+    };
+    let press_skip_intro = move || {
+        intro_skipping.set(true);
+        skip_when_ready();
     };
     let toggle_mute = move || {
         if muted.get_untracked() {
@@ -2059,12 +2060,15 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     moved();
                     if is_alive() && !scrubbing.get_value() {
                         current.set(v.time());
-                        skip_intro();
+                        skip_when_ready();
                     }
                 }
                 on:durationchange=move |_| {
                     moved();
                     duration.set(v.duration());
+                    if is_alive() {
+                        skip_when_ready();
+                    }
                 }
                 on:play=on_play
                 on:pause=on_pause
@@ -2320,6 +2324,17 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     </button>
                 </div>
             </div>
+
+            // Above the control bar, not in it: it stays when the bar fades, and the bar's menus open over it.
+            <Show when=move || intro_on.get() && resume_prompt.with(Option::is_none) && error.with(Option::is_none)>
+                <button
+                    data-skip-intro=""
+                    on:click=move |_| press_skip_intro()
+                    class="absolute bottom-36 sm:bottom-32 right-4 sm:right-6 z-10 rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-black shadow-lg hover:bg-zinc-200 transition-colors"
+                >
+                    {move || if intro_skipping.get() { "Skipping…" } else { "Skip Intro" }}
+                </button>
+            </Show>
 
             {move || (countdown_on.get()).then(|| next_ep.get()).flatten().map(|ep| view! {
                 <div class="absolute bottom-24 right-6 z-30 bg-black/80 rounded-lg p-4 w-72">
@@ -2658,7 +2673,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_opening_is_skipped_only_from_inside_it() {
+    fn the_skip_button_is_up_only_inside_the_opening() {
         assert!(!in_intro(43.0, 44.0, 120.0));
         assert!(in_intro(44.0, 44.0, 120.0));
         assert!(in_intro(100.0, 44.0, 120.0));

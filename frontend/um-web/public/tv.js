@@ -6,7 +6,8 @@
 //
 // In the player, with no control highlighted: OK = play/pause, Right = forward 30 s, Left = back 10 s
 // (the player's own shortcuts), Up/Down = show the controls and highlight one. Back then returns
-// to plain watching, and Back again leaves the player. The remote's play, pause, rewind,
+// to plain watching, and Back again leaves the player. While the Skip Intro button is up, OK presses
+// it instead (the play/pause key still pauses). The remote's play, pause, rewind,
 // fast-forward and stop keys work there too.
 //
 // Off everywhere else: a computer or phone never runs any of this unless ?tv=1 was opened on it
@@ -33,6 +34,7 @@
     // Drawn just inside the edge, so a scrolling row of posters cannot cut it off.
     ".tv-mode .tv-focus{outline:4px solid #60a5fa !important;outline-offset:-4px;border-radius:8px;" +
     "box-shadow:0 0 0 8px rgba(96,165,250,.35) !important;position:relative;z-index:5}" +
+    ".tv-mode .tv-ok{outline:4px solid #60a5fa;outline-offset:3px}" +
     ".tv-mode{scroll-behavior:smooth}";
   (document.head || document.documentElement).appendChild(style);
 
@@ -210,6 +212,12 @@
     finally { synthetic = false; }
     wakeControls();
   }
+  // The Skip Intro button, when OK would press it: the video is playing and no control is highlighted.
+  function skipIntro() {
+    var b = document.querySelector("[data-skip-intro]"), v = video();
+    if (!b || !visible(b) || !v || v.paused) return null;
+    return current && document.contains(current) && visible(current) ? null : b;
+  }
   function leavePlayer() {
     var b = document.querySelector('button[aria-label="Go back"]');
     if (b) b.click(); else history.back();
@@ -287,6 +295,7 @@
         case "ok":
           // A focused button answers OK itself; the play button lets go of the focus when pressed.
           if (controlHighlighted) { if (/^(A|BUTTON|SELECT)$/.test(current.tagName) && active === current) return; current.click(); }
+          else if (skipIntro()) skipIntro().click();
           else playerKey("k");
           break;
         case "left": case "right":
@@ -363,6 +372,9 @@
     } else if (current && !document.contains(current)) {
       current = null;
     }
+    // Show which button OK presses.
+    var skip = document.querySelector("[data-skip-intro]");
+    if (skip) skip.classList.toggle("tv-ok", skipIntro() === skip);
   }, 300);
 
   // Inside the Samsung app, ask the TV to send the media keys to the page too.
