@@ -42,6 +42,9 @@ pub async fn touch_last_login(pool: &SqlitePool, user_id: &str, now: i64) -> Res
 ///
 /// `details` is a JSON string; the column is TEXT, not a JSON type. Callers treat a failure here
 /// as non-fatal — an audit write that fails must never turn a successful action into an error.
+///
+/// `country` and `city` say where `ip` is, and are empty for an event with no address.
+#[allow(clippy::too_many_arguments)]
 pub async fn record_audit_event(
     pool: &SqlitePool,
     event_type: &str,
@@ -49,16 +52,20 @@ pub async fn record_audit_event(
     user_id: Option<&str>,
     username: Option<&str>,
     ip: Option<&str>,
+    country: &str,
+    city: &str,
     now: i64,
 ) -> Result<()> {
     sqlx::query!(
         "INSERT INTO audit_log (user_id, username, event_type, details, ip_address, country, city, created_at)
-         VALUES (?, ?, ?, ?, ?, '', '', ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         user_id,
         username,
         event_type,
         details,
         ip,
+        country,
+        city,
         now
     )
     .execute(pool)

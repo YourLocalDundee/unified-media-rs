@@ -43,6 +43,7 @@ pub mod monitored_items;
 pub mod pending_upgrades;
 pub mod push;
 pub mod quality;
+pub mod rate_limits;
 pub mod requests_api;
 pub mod settings;
 pub mod subtitles;

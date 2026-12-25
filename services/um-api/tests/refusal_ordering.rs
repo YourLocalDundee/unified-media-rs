@@ -268,3 +268,55 @@ async fn the_refusal_is_the_same_whether_or_not_there_is_a_session() {
         assert_eq!(anonymous, signed_in, "{method} {uri}");
     }
 }
+
+/// An account with a temporary password can reach nothing gated until it has replaced it, not
+/// even as an admin on the right network. `change-password` is the way out and is left open.
+#[tokio::test]
+async fn an_account_owing_a_password_change_is_refused_by_every_gated_route() {
+    let db = TestDb::new().await.unwrap();
+    insert_user_as(db.pool(), "admin1", "root", 1, "not-a-hash", "admin").await;
+    insert_session(db.pool(), "s-admin", "admin1").await;
+    let app = app(db.pool().clone());
+
+    let reads = [
+        "/api/admin/users",
+        "/api/admin/settings",
+        "/api/admin/server-status",
+        "/api/auth/profile",
+        "/api/auth/profile/sessions",
+        "/api/auth/history",
+        "/api/books",
+        "/api/books/search?q=x",
+        "/api/jobs/x",
+        "/api/media/match-torrent?name=x",
+        "/api/media/resume",
+        "/api/media/seasons/x/episodes",
+        "/api/media/stats",
+        "/api/media/subtitles/search",
+        "/api/media/subtitles/want/1",
+        "/api/push/vapid-public-key",
+        "/api/quality-profiles",
+        "/api/requests",
+        "/api/torrent-search",
+        "/api/torznab/search",
+    ]
+    .into_iter()
+    .map(|uri| ("GET", uri, None));
+    for (method, uri, body) in gated_routes().into_iter().chain(reads) {
+        // One profile's routes answer 404 for a missing row before they look at who is asking,
+        // as the reference's do.
+        if uri == "/api/auth/change-password" || uri == "/api/quality-profiles/1" {
+            continue;
+        }
+        let body = body.map(|body| body.to_string());
+        let answer = send(&app, admin_request(method, uri, body.as_deref())).await;
+        assert_eq!(
+            answer,
+            (
+                StatusCode::FORBIDDEN,
+                json!({ "error": "Password change required" })
+            ),
+            "{method} {uri}"
+        );
+    }
+}

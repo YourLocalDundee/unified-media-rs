@@ -652,6 +652,7 @@ async fn audit(
     now: i64,
 ) {
     let details = details.to_string();
+    let place = state.geo.place(ip);
     if let Err(err) = um_db::writes::auth::record_audit_event(
         &state.pool,
         event_type,
@@ -659,6 +660,8 @@ async fn audit(
         user_id,
         username,
         ip,
+        &place.country,
+        &place.city,
         now,
     )
     .await
@@ -1038,9 +1041,10 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 ///
 /// An allowlist rather than a free-form table, so a typo is a 400 naming the key rather than a row
 /// nothing ever reads. The list is the reference's `KNOWN_SETTING_KEYS`, and every entry has a
-/// consumer: the gates and the reaper in `um-automation`, the notification channels, and the
-/// Trakt client id the import lists need.
-const KNOWN_SETTING_KEYS: [&str; 11] = [
+/// consumer: the gates and the reaper in `um-automation`, the notification channels, the
+/// Trakt client id the import lists need, and the subtitle language `um-media` starts a viewer
+/// with who has none set.
+const KNOWN_SETTING_KEYS: [&str; 12] = [
     "auto_approve",
     "gate_min_seeders",
     "gate_max_size_movie_gb",
@@ -1052,6 +1056,7 @@ const KNOWN_SETTING_KEYS: [&str; 11] = [
     "notify_discord_webhook",
     "notify_ntfy_url",
     "trakt_client_id",
+    "default_subtitle_lang",
 ];
 
 /// `GET /api/admin/settings` — every stored setting, as text.

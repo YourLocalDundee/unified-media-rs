@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO rate_limits (key, count, reset_at) VALUES (?, ?, ?)\n         ON CONFLICT(key) DO UPDATE SET count = excluded.count, reset_at = excluded.reset_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "03597a7a285790aba695989e35d42e1265525e6a24295c0a6f4307a5c61ee828"
+}

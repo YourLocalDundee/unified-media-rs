@@ -8,7 +8,7 @@
 //! Three of them, and the choice between them is the authorization decision:
 //!
 //! * [`MaybeSession`] — the default. Absent is an ordinary answer, not a failure.
-//! * [`RequireUser`] — a session is required.
+//! * [`RequireUser`] — a session is required, with no password change owing.
 //! * [`RequireAdmin`] — a session, the admin role, **and** an allowed source network.
 //!
 //! Reading is public in this app, so [`MaybeSession`] is what most routes want and the other two
@@ -83,6 +83,9 @@ pub enum AuthError {
     /// off-network admin indistinguishable so that route existence does not leak, and that
     /// property is worth more than the diagnostic.
     Forbidden,
+    /// A real session, but one that owes a password change and may reach nothing until it is
+    /// made. The reference redirects it to `/change-password` from every gated route.
+    PasswordChange,
 }
 
 #[derive(Serialize)]
@@ -95,6 +98,7 @@ impl IntoResponse for AuthError {
         let (status, error) = match self {
             AuthError::Unauthenticated => (StatusCode::UNAUTHORIZED, "Unauthorized"),
             AuthError::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
+            AuthError::PasswordChange => (StatusCode::FORBIDDEN, "Password change required"),
         };
         (status, Json(ErrorBody { error })).into_response()
     }
@@ -123,7 +127,23 @@ impl MaybeSession {
     }
 }
 
-/// A session is required.
+/// `requireAuth()`: a session, and one that does not owe a password change.
+///
+/// An account with a temporary password gets a session so it can replace that password. Without
+/// this check it could ignore the redirect after sign-in and use the app with the temporary one.
+fn settled_session(parts: &Parts) -> Result<SessionData, AuthError> {
+    let session = parts
+        .extensions
+        .get::<SessionData>()
+        .cloned()
+        .ok_or(AuthError::Unauthenticated)?;
+    if session.force_pw_change {
+        return Err(AuthError::PasswordChange);
+    }
+    Ok(session)
+}
+
+/// A session is required, with no password change owing.
 #[derive(Debug, Clone)]
 pub struct RequireUser(pub SessionData);
 
@@ -131,12 +151,7 @@ impl<S: HasAuth> FromRequestParts<S> for RequireUser {
     type Rejection = AuthError;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        parts
-            .extensions
-            .get::<SessionData>()
-            .cloned()
-            .map(Self)
-            .ok_or(AuthError::Unauthenticated)
+        settled_session(parts).map(Self)
     }
 }
 
@@ -148,11 +163,7 @@ impl<S: HasAuth> FromRequestParts<S> for RequireAdmin {
     type Rejection = AuthError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let session = parts
-            .extensions
-            .get::<SessionData>()
-            .cloned()
-            .ok_or(AuthError::Unauthenticated)?;
+        let session = settled_session(parts)?;
 
         if !session.is_admin() {
             return Err(AuthError::Forbidden);
@@ -261,6 +272,33 @@ mod tests {
         assert!(RequireUser::from_request_parts(&mut p, &state)
             .await
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_account_owing_a_password_change_passes_neither_gate() {
+        let state = State(context());
+        for role in ["user", "admin"] {
+            let mut owing = session(role);
+            owing.force_pw_change = true;
+            let mut p = parts(Some(owing), Some("10.0.0.5")).await;
+            assert_eq!(
+                RequireUser::from_request_parts(&mut p, &state)
+                    .await
+                    .unwrap_err(),
+                AuthError::PasswordChange
+            );
+            assert_eq!(
+                RequireAdmin::from_request_parts(&mut p, &state)
+                    .await
+                    .unwrap_err(),
+                AuthError::PasswordChange
+            );
+            assert!(MaybeSession::from_request_parts(&mut p, &state)
+                .await
+                .unwrap()
+                .0
+                .is_some());
+        }
     }
 
     #[tokio::test]

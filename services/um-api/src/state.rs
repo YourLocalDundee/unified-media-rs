@@ -49,10 +49,12 @@ pub struct AppState {
     /// Password-reset links and registration codes. Writes them to the log when no mail server is
     /// configured, see [`crate::mail`].
     pub mailer: crate::mail::Mailer,
+    /// Where an address is, for the audit trail.
+    pub geo: um_auth::geo::GeoLookup,
     /// Where the app is reached, for the link in a reset mail (`NEXT_PUBLIC_APP_URL`).
     pub app_url: String,
-    /// In-process, so it resets on restart and is not shared between replicas. Sized as a speed
-    /// bump on credential stuffing rather than a lockout, which is what makes that acceptable.
+    /// `main` attaches one that is saved to the database, so a restart does not forgive a limit
+    /// in force; a bare state (tests) counts in memory only.
     pub rate_limiter: RateLimiter,
     /// When this process came up, for `GET /api/admin/server-status`.
     ///
@@ -78,6 +80,7 @@ impl AppState {
             media_url: None,
             vapid: None,
             mailer: crate::mail::Mailer::default(),
+            geo: um_auth::geo::GeoLookup::default(),
             app_url: "http://localhost:3001".to_owned(),
             rate_limiter: RateLimiter::new(),
             started_at: std::time::Instant::now(),
@@ -113,6 +116,18 @@ impl AppState {
         if let Some(url) = app_url {
             self.app_url = url.trim_end_matches('/').to_owned();
         }
+        self
+    }
+
+    /// Attach the address lookup behind the audit trail's country and city.
+    pub fn with_geo(mut self, geo: um_auth::geo::GeoLookup) -> Self {
+        self.geo = geo;
+        self
+    }
+
+    /// Attach a limiter, in place of the empty in-memory one.
+    pub fn with_rate_limiter(mut self, rate_limiter: RateLimiter) -> Self {
+        self.rate_limiter = rate_limiter;
         self
     }
 

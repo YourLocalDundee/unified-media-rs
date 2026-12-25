@@ -40,6 +40,9 @@ services:
     volumes:
       - db:/data
       - /srv/media:/srv/media
+      # The address lookup file the audit log's country and city come from (DB-IP City Lite), the
+      # same one the old app mounted.
+      - ${UM_GEOIP_DIR:-/home/joe/docker/unified-media/geoip}:/geoip:ro
     mem_limit: 512m
     depends_on:
       - um-indexer

@@ -134,7 +134,8 @@ unmatched in either direction.
 | `client_ip` | Which `X-Forwarded-For` entry is the caller, given how many proxies are trusted. |
 | `admin_network` | Whether an address may hold an admin session. |
 | `csrf` | Whether an origin may make a state-changing request. |
-| `rate_limit` | A sliding window, keyed by whatever the caller names. |
+| `rate_limit` | A sliding window, keyed by whatever the caller names, saved to the `rate_limits` table so a restart does not reset it. |
+| `geo` | The country and city the audit trail records, from a local MMDB file (`GEOIP_DB_PATH`). |
 | `device_name` | A human label for a session, for the sessions list. |
 | `extract` | `MaybeSession`, `RequireUser`, `RequireAdmin`, and the refusals they return. |
 | `middleware` | Resolves the session once per request and applies any cookie change. |
@@ -148,6 +149,10 @@ sometimes a write, so a handler taking two extractors would otherwise pay for it
 rotation run concurrently would have the second call operating on an id the first already
 replaced. The middleware puts the answer in request extensions and applies the cookie change on
 the way out; the extractors only read it.
+
+**An account that owes a password change is refused by both extractors and by the admin gate**, with
+a 403 saying so. `GET /api/auth/me` still answers it (with `requiresPasswordChange`, which is what
+sends the pages to `/change-password`), and `POST /api/auth/change-password` is the way out.
 
 **A failure to resolve makes the caller anonymous rather than failing the request.** On a surface
 where reading is public, a brief database problem should cost personalization, not the whole

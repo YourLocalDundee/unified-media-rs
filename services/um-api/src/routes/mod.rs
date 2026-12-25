@@ -56,7 +56,7 @@ pub(crate) fn server_error(context: &str, err: impl std::fmt::Display) -> Respon
 /// was signed in. That is the same trap [`account::mutating_session`] closes for the user-gated
 /// writes.
 ///
-/// The three checks below are `RequireAdmin`'s own, in its order. It lived in `routes/qbit.rs`
+/// The checks below are `RequireAdmin`'s own, in its order. It lived in `routes/qbit.rs`
 /// until the profile routes needed it too; its note there said the right home is beside the
 /// extractor in `um-auth`, and that is still true — this is one module closer, not the
 /// destination.
@@ -71,6 +71,9 @@ pub(crate) fn admin_refusal(
     let Some(session) = session.0 else {
         return Some(AuthError::Unauthenticated);
     };
+    if session.force_pw_change {
+        return Some(AuthError::PasswordChange);
+    }
     if !session.is_admin() {
         return Some(AuthError::Forbidden);
     }
@@ -131,10 +134,7 @@ pub(crate) fn admin_gate(
         return Err(Box::new(
             (
                 StatusCode::TOO_MANY_REQUESTS,
-                [(
-                    "retry-after",
-                    (decision.retry_after_ms / 1000).max(1).to_string(),
-                )],
+                [("retry-after", decision.retry_after_secs().to_string())],
                 Json(json!({ "error": limit.message })),
             )
                 .into_response(),

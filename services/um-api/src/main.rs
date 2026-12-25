@@ -168,6 +168,10 @@ async fn main() -> anyhow::Result<()> {
             .with_indexer(indexer)
             .with_subtitles(Some(subtitles), Some(opensubtitles))
             .with_vapid(um_clients::webpush::Vapid::from_env())
+            .with_geo(um_auth::geo::GeoLookup::from_env())
+            .with_rate_limiter(
+                um_auth::rate_limit::RateLimiter::load(pool, um_auth::middleware::now_ms()).await,
+            )
             .with_mail(
                 um_api::mail::Mailer::from_env(),
                 std::env::var("NEXT_PUBLIC_APP_URL")

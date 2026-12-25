@@ -16,6 +16,7 @@ pub mod cookie;
 pub mod csrf;
 pub mod device_name;
 pub mod extract;
+pub mod geo;
 pub mod middleware;
 pub mod password;
 pub mod rate_limit;

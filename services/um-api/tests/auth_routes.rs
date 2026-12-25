@@ -398,3 +398,142 @@ async fn a_successful_sign_in_clears_the_bucket() {
         assert_eq!(response.status(), StatusCode::OK, "sign-in {i}");
     }
 }
+
+/// Every audit row, oldest first: event, account id, username, details, address, country, city.
+type AuditRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    String,
+);
+
+async fn audit_rows(pool: &SqlitePool) -> Vec<AuditRow> {
+    sqlx::query_as(
+        "SELECT event_type, user_id, username, details, ip_address, country, city
+         FROM audit_log ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("audit rows")
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_is_filed_under_the_account_it_was_aimed_at() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", "user", 1, 0).await;
+    let app = app(db.pool().clone());
+
+    for username in ["JOE", "Nobody"] {
+        let mut request = login_request(username, "203.0.113.9");
+        *request.body_mut() =
+            Body::from(json!({ "username": username, "password": "Wr0ng!Passphrase" }).to_string());
+        let (status, _) = send(&app, request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    let ip = || Some("203.0.113.9".to_string());
+    let row = |id: Option<&str>, details: Value| {
+        (
+            "login_failure".to_string(),
+            id.map(|_| "u1".to_string()),
+            id.map(|_| "joe".to_string()),
+            details.to_string(),
+            ip(),
+            // No lookup file here, so a public address is somewhere unknown.
+            "Unknown".to_string(),
+            String::new(),
+        )
+    };
+    assert_eq!(
+        audit_rows(db.pool()).await,
+        [
+            row(Some("u1"), json!({ "username": "joe" })),
+            row(None, json!({ "username": "Nobody" })),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn signing_in_and_out_are_both_in_the_audit_trail() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", "user", 1, 0).await;
+    let app = app(db.pool().clone());
+
+    let signed_in = raw(&app, login_request("joe", "10.0.0.5")).await;
+    let cookie = session_cookie(&signed_in).unwrap();
+    let id = cookie
+        .split(';')
+        .next()
+        .unwrap()
+        .trim_start_matches("unified-session=");
+    let logout = || request("POST", "/api/auth/logout", Some(id), Some(ORIGIN), None);
+    assert_eq!(raw(&app, logout()).await.status(), StatusCode::OK);
+    // Nobody was signed in the second time, so there is nothing to record.
+    assert_eq!(raw(&app, logout()).await.status(), StatusCode::OK);
+
+    let rows = audit_rows(db.pool()).await;
+    let events: Vec<_> = rows.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(events, ["login_success", "logout"]);
+    assert_eq!(rows[0].5, "Local");
+    let logout = &rows[1];
+    assert_eq!(logout.1.as_deref(), Some("u1"));
+    assert_eq!(logout.2.as_deref(), Some("joe"));
+    // No address is recorded with a sign-out, so there is no place either.
+    assert_eq!((logout.4.as_deref(), logout.5.as_str()), (None, ""));
+}
+
+#[tokio::test]
+async fn sign_in_reads_the_body_whatever_its_content_type() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", "user", 1, 0).await;
+    let app = app(db.pool().clone());
+
+    let attempt = |body: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("content-type", "text/plain")
+            .header("origin", ORIGIN)
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    let good = json!({ "username": "joe", "password": PASSWORD }).to_string();
+    assert_eq!(raw(&app, attempt(&good)).await.status(), StatusCode::OK);
+    assert_eq!(
+        send(&app, attempt("not json")).await,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Invalid request" })
+        )
+    );
+    // A field of the wrong type is as good as missing, and says no more than a wrong password.
+    for body in [json!({}), json!({ "username": 7, "password": PASSWORD })] {
+        assert_eq!(
+            send(&app, attempt(&body.to_string())).await,
+            (
+                StatusCode::UNAUTHORIZED,
+                json!({ "error": "Invalid username or password" })
+            ),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn me_still_answers_an_account_that_owes_a_password_change_and_says_so() {
+    let db = TestDb::new().await.unwrap();
+    insert_user(db.pool(), "u1", "joe", "user", 1, 1).await;
+    insert_session(db.pool(), "s1", "u1").await;
+
+    let (status, body) = send(
+        &app(db.pool().clone()),
+        request("GET", "/api/auth/me", Some("s1"), None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["username"], "joe");
+    assert_eq!(body["requiresPasswordChange"], true);
+}

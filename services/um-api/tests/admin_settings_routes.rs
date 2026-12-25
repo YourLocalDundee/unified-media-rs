@@ -119,12 +119,14 @@ async fn a_put_stores_the_allowlisted_keys_and_answers_with_the_table() {
                 "auto_approve": "1",
                 "gate_min_seeders": "3",
                 "notify_ntfy_url": "https://ntfy.example/topic",
+                "default_subtitle_lang": "en",
             })),
         ),
     )
     .await;
 
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["default_subtitle_lang"], "en");
     assert_eq!(body["auto_approve"], "1");
     assert_eq!(body["gate_min_seeders"], "3");
     assert_eq!(

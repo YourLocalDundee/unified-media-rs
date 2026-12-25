@@ -189,10 +189,7 @@ pub(crate) fn ok() -> Response {
 pub(crate) fn rate_limited(decision: Decision, message: &str) -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
-        [(
-            "retry-after",
-            (decision.retry_after_ms / 1000).max(1).to_string(),
-        )],
+        [("retry-after", decision.retry_after_secs().to_string())],
         Json(json!({ "error": message })),
     )
         .into_response()
@@ -267,6 +264,7 @@ async fn audit(
     username: Option<&str>,
     ip: Option<&str>,
 ) {
+    let place = state.geo.place(ip);
     if let Err(err) = um_db::writes::auth::record_audit_event(
         &state.auth.pool,
         event,
@@ -274,6 +272,8 @@ async fn audit(
         user_id,
         username,
         ip,
+        &place.country,
+        &place.city,
         now_ms(),
     )
     .await

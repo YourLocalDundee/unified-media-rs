@@ -18,18 +18,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use um_auth::cookie::{self, CookieOptions, SESSION_COOKIE};
-use um_auth::extract::{MaybeSession, RequireUser};
+use um_auth::extract::{AuthError, MaybeSession};
 use um_auth::middleware::now_ms;
 use um_auth::session::SESSION_TTL;
 use um_auth::{client_ip, password};
 
+use crate::routes::account::{json_body, rate_limited, required_field};
 use crate::routes::error;
 use crate::state::AppState;
 
@@ -56,12 +58,6 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/auth/me", axum::routing::get(me))
 }
 
-#[derive(Deserialize)]
-pub struct Credentials {
-    username: Option<String>,
-    password: Option<String>,
-}
-
 #[derive(Serialize)]
 struct Identity {
     #[serde(rename = "userId")]
@@ -70,6 +66,13 @@ struct Identity {
     #[serde(rename = "displayName")]
     display_name: Option<String>,
     role: String,
+    /// Present, and `true`, only for an account that owes a password change, so the pages can
+    /// send it to `/change-password` instead of showing it a page every route behind it refuses.
+    #[serde(
+        rename = "requiresPasswordChange",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    requires_password_change: bool,
 }
 
 /// The same refusal for an unknown account and a wrong password.
@@ -80,7 +83,7 @@ fn invalid_credentials() -> Response {
 pub async fn login(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    body: Option<Json<Credentials>>,
+    body: Bytes,
 ) -> Response {
     // Before the rate-limit bucket, so a cross-origin attempt cannot burn another caller's
     // allowance, and before any credential is read.
@@ -94,23 +97,17 @@ pub async fn login(
         .rate_limiter
         .check(&format!("login:{ip}"), LOGIN_LIMIT, LOGIN_WINDOW_MS, now);
     if !limit.allowed {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(
-                "retry-after",
-                (limit.retry_after_ms / 1000).max(1).to_string(),
-            )],
-            Json(json!({ "error": "Too many attempts. Please wait before trying again." })),
-        )
-            .into_response();
+        return rate_limited(limit, "Too many attempts. Please wait before trying again.");
     }
 
-    let Json(credentials) = match body {
-        Some(body) => body,
-        None => return error(StatusCode::BAD_REQUEST, "Invalid request"),
+    let Some(body) = json_body(&body) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
     };
-    let (username, submitted) = match (credentials.username, credentials.password) {
-        (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => (u, p),
+    let (username, submitted) = match (
+        required_field(&body, "username"),
+        required_field(&body, "password"),
+    ) {
+        (Some(username), Some(password)) => (username.to_owned(), password.to_owned()),
         // Missing fields answer with the credential refusal rather than a 400: whether a field
         // was absent is not something an attacker needs confirmed.
         _ => return invalid_credentials(),
@@ -163,17 +160,20 @@ pub async fn login(
 
     let user = match (user, valid) {
         (Some(user), true) => user,
-        _ => {
+        (known, _) => {
             if recent_failures >= FAILURES_BEFORE_DELAY {
                 tokio::time::sleep(FAILURE_DELAY).await;
             }
             audit(
                 &state,
                 "login_failure",
-                json!({ "username": username }),
-                None,
-                Some(&username),
-                &ip,
+                // An existing account is named by its id and stored username, so the failure
+                // shows in that account's own audit list. Otherwise the submitted name is kept in
+                // the details only: it belongs to nobody.
+                json!({ "username": known.as_ref().map_or(&username, |user| &user.username) }),
+                known.as_ref().map(|user| user.id.as_str()),
+                known.as_ref().map(|user| user.username.as_str()),
+                Some(&ip),
             )
             .await;
             return invalid_credentials();
@@ -188,7 +188,7 @@ pub async fn login(
             json!({ "reason": "admin_network" }),
             Some(&user.id),
             Some(&user.username),
-            &ip,
+            Some(&ip),
         )
         .await;
         return error(
@@ -203,7 +203,7 @@ pub async fn login(
             json!({ "reason": "suspended" }),
             Some(&user.id),
             Some(&user.username),
-            &ip,
+            Some(&ip),
         )
         .await;
         return error(
@@ -244,7 +244,7 @@ pub async fn login(
         json!({}),
         Some(&user.id),
         Some(&user.username),
-        &ip,
+        Some(&ip),
     )
     .await;
 
@@ -286,6 +286,15 @@ pub async fn logout(
         if let Err(error_) = um_auth::session::destroy(&state.auth.pool, &data.session_id).await {
             tracing::warn!(%error_, "could not delete session");
         }
+        audit(
+            &state,
+            "logout",
+            json!({}),
+            Some(&data.user_id),
+            Some(&data.username),
+            None,
+        )
+        .await;
     }
 
     let mut response = (StatusCode::OK, Json(json!({ "ok": true }))).into_response();
@@ -307,8 +316,12 @@ pub async fn logout(
 /// Who the caller is, for the client-side auth context.
 ///
 /// One of the few routes that answers a real JSON 401 rather than redirecting, which is why the
-/// contract harness uses it as its identity probe.
-pub async fn me(RequireUser(session): RequireUser) -> Response {
+/// contract harness uses it as its identity probe. It answers an account that owes a password
+/// change too, as the reference's does; `RequireUser` would refuse one.
+pub async fn me(session: MaybeSession) -> Response {
+    let Some(session) = session.0 else {
+        return AuthError::Unauthenticated.into_response();
+    };
     (
         StatusCode::OK,
         Json(Identity {
@@ -316,6 +329,7 @@ pub async fn me(RequireUser(session): RequireUser) -> Response {
             username: session.username,
             display_name: session.display_name,
             role: session.role,
+            requires_password_change: session.force_pw_change,
         }),
     )
         .into_response()
@@ -328,15 +342,18 @@ async fn audit(
     details: serde_json::Value,
     user_id: Option<&str>,
     username: Option<&str>,
-    ip: &str,
+    ip: Option<&str>,
 ) {
+    let place = state.geo.place(ip);
     if let Err(error_) = um_db::writes::auth::record_audit_event(
         &state.auth.pool,
         event,
         &details.to_string(),
         user_id,
         username,
-        Some(ip),
+        ip,
+        &place.country,
+        &place.city,
         now_ms(),
     )
     .await
