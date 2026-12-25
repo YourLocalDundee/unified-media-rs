@@ -492,3 +492,38 @@ async fn a_new_file_at_a_moved_titles_old_path_does_not_overwrite_it() {
     paths.sort();
     assert_eq!(paths, [old.to_str().unwrap(), new.to_str().unwrap()]);
 }
+
+/// The old show's row goes with its last episode, not with the first one moved.
+#[tokio::test]
+async fn a_show_with_episodes_left_in_its_old_folder_keeps_its_row() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let tv = dir.path().join("tv");
+    for episode in ["Show - S01E01.mkv", "Show - S01E02.mkv"] {
+        settled_file(&tv.join("Show/Season 01").join(episode));
+    }
+    let roots = vec![tv.clone()];
+    let missing = Missing::default();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+
+    std::fs::create_dir_all(tv.join("Show (2011)/Season 01")).unwrap();
+    std::fs::rename(
+        tv.join("Show/Season 01/Show - S01E01.mkv"),
+        tv.join("Show (2011)/Season 01/Show - S01E01.mkv"),
+    )
+    .unwrap();
+    watch_pass(db.pool(), &roots, &OneHour, &missing)
+        .await
+        .unwrap();
+
+    let shows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT s.title, (SELECT COUNT(*) FROM media_items e WHERE e.series_id = s.id)
+         FROM media_items s WHERE s.type = 'series' ORDER BY s.title",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(shows, [("Show".into(), 1), ("Show (2011)".into(), 1)]);
+}

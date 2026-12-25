@@ -1051,3 +1051,23 @@ async fn only_a_film_held_once_is_upgraded_and_never_to_its_own_torrent() {
         assert!(client.added().is_empty(), "{copies} copies, {hash}");
     }
 }
+
+#[tokio::test]
+async fn an_old_copy_that_cannot_be_deleted_stays_in_the_library() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().expect("dir");
+    // A folder is something `remove_file` refuses.
+    let old = dir.path().join("arrival-1080p.mkv");
+    std::fs::create_dir(&old).expect("mkdir");
+    let old = old.to_string_lossy().into_owned();
+    let new = write_file(&dir, "arrival-2160p.mkv");
+    let item_id = seed_item(&db, "imported", 329865).await;
+    seed_library(&db, "lib-old", 329865, &old).await;
+    seed_library(&db, "lib-new", 329865, &new).await;
+    seed_pending(&db, item_id, 329865, None, &[&old], NOW_MS).await;
+
+    complete(db.pool(), &FakeClient::default(), NOW_MS)
+        .await
+        .expect("complete");
+    assert_eq!(library_ids(&db).await, ["lib-new", "lib-old"]);
+}
