@@ -141,6 +141,20 @@ pub async fn set_status(
     Ok(())
 }
 
+/// Record that fetching a want failed, unless it already has its subtitle: trying for another one
+/// and not getting it does not take the first one away.
+pub async fn mark_failed(pool: &SqlitePool, id: i64, now_ms: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE subtitle_wants SET status = 'failed', updated_at = ?
+         WHERE id = ? AND status <> 'downloaded'",
+    )
+    .bind(now_ms)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Create a want if there is not one already.
 ///
 /// `INSERT OR IGNORE` against the unique index on (item, language, forced, hi), so a nightly scan

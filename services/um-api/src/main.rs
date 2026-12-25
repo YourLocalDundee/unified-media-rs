@@ -150,13 +150,19 @@ async fn main() -> anyhow::Result<()> {
     // The subtitle pipeline for the admin page's manual passes. Always attached: the scan needs
     // no credentials, and a download run without them fails per want the way the reference does.
     let opensubtitles = um_clients::opensubtitles::Config::from_env();
+    // Subtitle downloads run one at a time, so an answer that never came would hold up every
+    // later one until a restart.
+    let subtitle_http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .context("building the subtitle client")?;
     let subtitles = Arc::new(um_media::subtitle_jobs::SubtitleService::new(
         pool.clone(),
         um_clients::opensubtitles::OpenSubtitlesClient::new(
-            reqwest::Client::new(),
+            subtitle_http.clone(),
             opensubtitles.clone(),
         ),
-        reqwest::Client::new(),
+        subtitle_http,
         um_media::subtitle_jobs::languages_from_env(),
         um_media::subtitle_jobs::writes_enabled_from_env(),
     ));

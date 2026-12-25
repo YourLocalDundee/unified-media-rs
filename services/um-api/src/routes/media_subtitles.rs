@@ -251,15 +251,7 @@ async fn grab(
     let fail = |status: StatusCode, message: &'static str| {
         let pool = state.pool.clone();
         async move {
-            if let Err(err) = um_db::queries::subtitles::set_status(
-                &pool,
-                want_id,
-                "failed",
-                None,
-                None,
-                now_ms(),
-            )
-            .await
+            if let Err(err) = um_db::queries::subtitles::mark_failed(&pool, want_id, now_ms()).await
             {
                 tracing::warn!(error = %err, "could not mark a subtitle want failed");
             }
@@ -325,8 +317,8 @@ async fn grab(
     if let Err(err) = written {
         tracing::warn!(error = %err, "could not write a grabbed subtitle");
         return fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Downloaded file was not a valid subtitle.",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The subtitle could not be saved next to the video.",
         )
         .await;
     }

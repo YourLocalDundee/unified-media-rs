@@ -62,6 +62,13 @@ pub enum OpenSubtitlesError {
     MissingApiKey,
 }
 
+impl OpenSubtitlesError {
+    /// The day's downloads are used up: `/download` answers 406 until the allowance resets.
+    pub fn is_quota_spent(&self) -> bool {
+        matches!(self, Self::Http { status: 406, path, .. } if path == "/download")
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Wire types
 // ---------------------------------------------------------------------------
@@ -234,7 +241,10 @@ pub struct SearchParams {
     /// For an episode, the **series** IMDB id. Combined with season and episode this finds far
     /// more than a per-episode id does, because per-episode ids are usually absent.
     pub parent_imdb_id: Option<String>,
+    /// A film's TMDB id, or an episode's **own**. A show's goes in `parent_tmdb_id`.
     pub tmdb_id: Option<i64>,
+    /// For an episode, the **series** TMDB id.
+    pub parent_tmdb_id: Option<i64>,
     /// Title, as the fallback when no id is known.
     pub query: Option<String>,
     pub season_number: Option<i64>,
@@ -252,6 +262,7 @@ impl SearchParams {
             imdb_id: Some(imdb_id.into()),
             parent_imdb_id: None,
             tmdb_id: None,
+            parent_tmdb_id: None,
             query: None,
             season_number: None,
             episode_number: None,
@@ -272,6 +283,7 @@ impl SearchParams {
             imdb_id: None,
             parent_imdb_id: Some(series_imdb_id.into()),
             tmdb_id: None,
+            parent_tmdb_id: None,
             query: None,
             season_number: Some(season),
             episode_number: Some(episode),
@@ -299,6 +311,9 @@ impl SearchParams {
         }
         if let Some(id) = self.tmdb_id {
             push("tmdb_id", id.to_string());
+        }
+        if let Some(id) = self.parent_tmdb_id {
+            push("parent_tmdb_id", id.to_string());
         }
         if let Some(query) = &self.query {
             push("query", query.clone());

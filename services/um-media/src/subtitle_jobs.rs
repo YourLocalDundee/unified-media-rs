@@ -232,7 +232,10 @@ impl SubtitleService {
                 break;
             }
 
-            let (outcome, spent) = self.process(&want, now_ms).await?;
+            let Some((outcome, spent)) = self.process(&want, now_ms).await? else {
+                summary.quota_exhausted = true;
+                break;
+            };
             summary.record(outcome);
             if let Some(left) = spent {
                 remaining = left;
@@ -253,12 +256,13 @@ impl SubtitleService {
         Ok(summary)
     }
 
-    /// One want. Returns what happened, and the quota left if this spent any.
+    /// One want. Returns what happened, and the quota left if this spent any; `None` when
+    /// the day's downloads turned out to be used up, which leaves the want as it was.
     async fn process(
         &self,
         want: &q::SubtitleWant,
         now_ms: i64,
-    ) -> Result<(WantOutcome, Option<i64>), um_db::DbError> {
+    ) -> Result<Option<(WantOutcome, Option<i64>)>, um_db::DbError> {
         // Costs nothing and catches the common orphan: a moved file gets a fresh media row on the
         // next scan, leaving this want pointing at a path that is gone. Without the check the
         // title-query fallback can still "find" something and spend a real download on content
@@ -306,6 +310,8 @@ impl SubtitleService {
                     .finish(want, DownloadStep::NoLink, None, None, None, now_ms)
                     .await
             }
+            // Nothing is wrong with this want: it stays wanted, and the run stops.
+            Err(err) if err.is_quota_spent() => return Ok(None),
             Err(err) => {
                 warn!(want = want.id, error = %err, "could not get a download link");
                 return self
@@ -411,7 +417,7 @@ impl SubtitleService {
         path: Option<PathBuf>,
         spent: Option<i64>,
         now_ms: i64,
-    ) -> Result<(WantOutcome, Option<i64>), um_db::DbError> {
+    ) -> Result<Option<(WantOutcome, Option<i64>)>, um_db::DbError> {
         let outcome = classify_download(step);
         q::set_status(
             &self.pool,
@@ -422,7 +428,7 @@ impl SubtitleService {
             now_ms,
         )
         .await?;
-        Ok((outcome, spent))
+        Ok(Some((outcome, spent)))
     }
 
     // -----------------------------------------------------------------------
@@ -459,6 +465,7 @@ impl SubtitleService {
             imdb_id: None,
             parent_imdb_id: None,
             tmdb_id: None,
+            parent_tmdb_id: None,
             query: None,
             season_number: None,
             episode_number: None,
@@ -498,6 +505,7 @@ impl SubtitleService {
             imdb_id: None,
             parent_imdb_id: None,
             tmdb_id: None,
+            parent_tmdb_id: None,
             query: None,
             season_number: None,
             episode_number: None,
@@ -516,7 +524,7 @@ impl SubtitleService {
         match (parent, own, series.as_ref().and_then(|s| s.tmdb_id)) {
             (Some(imdb), _, _) => base.parent_imdb_id = Some(imdb),
             (None, Some(imdb), _) => base.imdb_id = Some(imdb),
-            (None, None, Some(tmdb)) => base.tmdb_id = Some(tmdb),
+            (None, None, Some(tmdb)) => base.parent_tmdb_id = Some(tmdb),
             (None, None, None) => {
                 base.query = Some(
                     series

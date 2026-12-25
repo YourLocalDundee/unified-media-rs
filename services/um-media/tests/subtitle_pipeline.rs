@@ -495,6 +495,34 @@ async fn a_want_whose_media_file_has_gone_spends_no_quota() {
     assert_eq!(want_rows(db.pool()).await[0].1, "skipped");
 }
 
+/// Without a login the allowance is not known beforehand; the refusal is the first sign of it.
+#[tokio::test]
+async fn a_refusal_for_the_days_allowance_leaves_the_want_for_tomorrow() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = TestDb::new().await.unwrap();
+    let server = MockServer::start().await;
+    ready_to_download(tmp.path(), &db, &server).await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v1/subtitles"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(search_hit(77), "application/json"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/download"))
+        .respond_with(ResponseTemplate::new(406))
+        .mount(&server)
+        .await;
+
+    let summary = service(db.pool(), &server, &["en"], true)
+        .download_pending(NOW)
+        .await
+        .unwrap();
+    assert!(summary.quota_exhausted);
+    assert_eq!(summary.failed, 0);
+    assert_eq!(want_rows(db.pool()).await[0].1, "wanted");
+}
+
 #[tokio::test]
 async fn a_link_that_will_not_serve_the_file_is_a_failure() {
     let tmp = tempfile::tempdir().unwrap();
@@ -907,7 +935,34 @@ async fn an_episodes_own_imdb_id_is_not_sent_as_its_shows() {
     );
     assert!(!queries[0].contains("1480055"), "{queries:?}");
 
-    // With neither, the show's TMDB id as before.
+    // With neither, the show's TMDB id, named as the show's.
     let queries = episode_search_queries(None, None).await;
-    assert!(queries[0].contains("tmdb_id=1399"), "{queries:?}");
+    assert!(has(&queries[0], "parent_tmdb_id=1399"), "{queries:?}");
+    assert!(!has(&queries[0], "tmdb_id=1399"), "{queries:?}");
+}
+
+/// Trying by hand for another subtitle, and not getting it, does not lose the one there is.
+#[tokio::test]
+async fn a_failed_second_try_keeps_the_subtitle_already_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = TestDb::new().await.unwrap();
+    let server = MockServer::start().await;
+    ready_to_download(tmp.path(), &db, &server).await;
+    let want = um_db::queries::subtitles::wanted(db.pool())
+        .await
+        .unwrap()
+        .remove(0);
+
+    um_db::queries::subtitles::mark_failed(db.pool(), want.id, NOW)
+        .await
+        .unwrap();
+    assert_eq!(want_rows(db.pool()).await[0].1, "failed");
+
+    um_db::queries::subtitles::set_status(db.pool(), want.id, "downloaded", Some(77), None, NOW)
+        .await
+        .unwrap();
+    um_db::queries::subtitles::mark_failed(db.pool(), want.id, NOW)
+        .await
+        .unwrap();
+    assert_eq!(want_rows(db.pool()).await[0].1, "downloaded");
 }
