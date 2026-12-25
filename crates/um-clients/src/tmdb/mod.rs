@@ -13,14 +13,12 @@ pub mod browse;
 mod cache;
 pub mod detail;
 
-use std::collections::HashMap;
 use std::sync::{Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
-use tokio::sync::Mutex;
 use tokio::time::Instant;
 use tracing::warn;
 
@@ -206,9 +204,6 @@ pub struct TmdbClient {
     timeout: Duration,
     /// `None` asks TMDB every time.
     cache: Option<StdMutex<ResponseCache>>,
-    /// Arc structure is static per series, so the two-step episode-group resolution runs once per
-    /// series per process. Failures are deliberately not cached, so a transient error retries.
-    arc_cache: Mutex<HashMap<i64, Vec<SeriesArc>>>,
 }
 
 impl TmdbClient {
@@ -219,7 +214,6 @@ impl TmdbClient {
             base: BASE.to_string(),
             timeout: REQUEST_TIMEOUT,
             cache: Some(StdMutex::new(ResponseCache::new())),
-            arc_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -447,12 +441,9 @@ impl TmdbClient {
     ///
     /// Two calls: the groupings list, then the chosen group's detail. A failure of either is "no
     /// arcs" rather than an error, so the caller falls back to plain seasons — and is not cached,
-    /// so a transient failure retries on the next call.
+    /// so a transient failure retries on the next call. The answers are kept for a day like any
+    /// other and no longer: a show still airing gains episodes and arcs.
     pub async fn arcs(&self, tmdb_id: i64) -> Vec<SeriesArc> {
-        if let Some(cached) = self.arc_cache.lock().await.get(&tmdb_id) {
-            return cached.clone();
-        }
-
         let groups: Value = match self.get(&format!("/tv/{tmdb_id}/episode_groups")).await {
             Ok(groups) => groups,
             Err(err) => {
@@ -462,8 +453,6 @@ impl TmdbClient {
         };
 
         let Some(group_id) = select_arc_group(&groups) else {
-            // A series with no arc grouping genuinely has no arcs, so that answer is worth caching.
-            self.arc_cache.lock().await.insert(tmdb_id, Vec::new());
             return Vec::new();
         };
 
@@ -475,9 +464,7 @@ impl TmdbClient {
             }
         };
 
-        let arcs = flatten_arc_groups(&detail);
-        self.arc_cache.lock().await.insert(tmdb_id, arcs.clone());
-        arcs
+        flatten_arc_groups(&detail)
     }
 
     /// Alternative titles, deduplicated and capped at 20. Empty on any failure.

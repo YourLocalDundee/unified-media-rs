@@ -4,6 +4,8 @@
 //! left to prove here is the client around them: which endpoint is called, what a failure turns
 //! into, and that the arc cache does not memoise a transient error.
 
+use std::time::Duration;
+
 use um_clients::tmdb::{MediaKind, SearchKind, TmdbClient, TmdbError};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -158,6 +160,33 @@ async fn arcs_resolve_through_two_calls_and_are_cached() {
 
     let calls = server.received_requests().await.expect("requests").len();
     assert_eq!(calls, 2, "arc structure is static, so it is fetched once");
+}
+
+/// A show still airing gains arcs, and the server runs for months.
+#[tokio::test]
+async fn new_arcs_show_up_after_a_day() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/tv/37854/episode_groups"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(GROUPS))
+        .mount(&server)
+        .await;
+    let detail = GROUP_DETAIL.replace("Romance Dawn", "Egghead");
+    for body in [GROUP_DETAIL, detail.as_str()] {
+        Mock::given(method("GET"))
+            .and(path("/tv/episode_group/grp-arcs"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+
+    let client = client(&server);
+    assert_eq!(client.arcs(37854).await[0].name, "Romance Dawn");
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(25 * 60 * 60)).await;
+    tokio::time::resume();
+    assert_eq!(client.arcs(37854).await[0].name, "Egghead");
 }
 
 #[tokio::test]

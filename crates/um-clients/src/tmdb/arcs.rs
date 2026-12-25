@@ -81,9 +81,10 @@ fn is_official_arcs(name: &str) -> bool {
 
 /// Whether a group name contains "arc" as a whole word, matching the old app `\barc\b` fallback.
 fn has_arc_word(name: &str) -> bool {
-    let bytes = name.as_bytes();
+    let lower = name.to_lowercase();
+    let bytes = lower.as_bytes();
     let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    name.to_lowercase().match_indices("arc").any(|(index, _)| {
+    lower.match_indices("arc").any(|(index, _)| {
         let before_ok = index == 0 || !is_word(bytes[index - 1]);
         let after = index + 3;
         let after_ok = after >= bytes.len() || !is_word(bytes[after]);
@@ -157,4 +158,20 @@ pub fn flatten_arc_groups(group_detail: &Value) -> Vec<SeriesArc> {
 
 fn string_field(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_arc_word;
+
+    /// Four capital İ are eight bytes, and twelve in lower case.
+    #[test]
+    fn a_name_that_grows_in_lower_case_is_read_without_overrunning() {
+        assert!(has_arc_word("\u{130}\u{130}\u{130}\u{130} arc"));
+        assert!(!has_arc_word(
+            "\u{130}\u{130}\u{130}\u{130}\u{130}\u{130}\u{130}\u{130}arch"
+        ));
+        assert!(has_arc_word("Wano Arc"));
+        assert!(!has_arc_word("Monarch"));
+    }
 }

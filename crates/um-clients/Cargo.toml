@@ -29,3 +29,4 @@ golden-parity = []
 
 [dev-dependencies]
 wiremock.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
