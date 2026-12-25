@@ -102,9 +102,9 @@ pub fn quality(title: &str) -> &'static str {
 
 pub fn quality_class(label: &str) -> &'static str {
     match label {
-        "4K" => "bg-purple-900/50 text-purple-300",
-        "1080p" => "bg-blue-900/50 text-blue-300",
-        "720p" => "bg-green-900/40 text-green-300",
+        "4K" => "bg-purple-950 text-purple-300",
+        "1080p" => "bg-blue-950 text-blue-300",
+        "720p" => "bg-green-950 text-green-300",
         _ => "bg-zinc-700 text-zinc-400",
     }
 }
@@ -312,12 +312,24 @@ pub fn TorrentPick(
         leptos::task::spawn_local(async move {
             let found = torrent_search(q, media_type).await;
             // A newer search superseded this one: drop it, as the reference aborts it.
-            if generation.get_value() != mine {
+            if generation.try_get_value() != Some(mine) {
                 return;
             }
             match found {
-                Ok(list) => results.set(list),
-                Err(message) => error.set(Some(message)),
+                Ok(list) => {
+                    // An indexer picked for the last results may not be in these, and would hide
+                    // them all.
+                    indexer_filter.update(|f| {
+                        if !list.iter().any(|r| s(r, "indexerName") == *f) {
+                            *f = "all".to_owned();
+                        }
+                    });
+                    results.set(list)
+                }
+                Err(message) => {
+                    results.set(Vec::new());
+                    error.set(Some(message))
+                }
             }
             loading.set(false);
         });
@@ -353,6 +365,7 @@ pub fn TorrentPick(
         scope_episodes.set(Vec::new());
         let season = value.parse::<i64>().ok();
         scope_season.set(season);
+        episodes_loading.set(false);
         if let Some(season) = season {
             episodes_loading.set(true);
             let tmdb = target.with_value(|t| t.tmdb_id);
@@ -360,9 +373,15 @@ pub fn TorrentPick(
                 if let Ok(detail) =
                     api::get::<Value>(format!("/api/tmdb/tv/{tmdb}/season/{season}")).await
                 {
-                    scope_episodes.set(detail["episodes"].as_array().cloned().unwrap_or_default());
+                    // Another season may have been chosen while this one was on its way.
+                    if scope_season.try_get_untracked() == Some(Some(season)) {
+                        scope_episodes
+                            .set(detail["episodes"].as_array().cloned().unwrap_or_default());
+                    }
                 }
-                episodes_loading.set(false);
+                if scope_season.try_get_untracked() == Some(Some(season)) {
+                    episodes_loading.set(false);
+                }
             });
         }
         let q = scoped(season, None);
@@ -452,12 +471,12 @@ pub fn TorrentPick(
             match api::post::<Value>("/api/requests", body).await {
                 Ok(_) => {
                     if let Some(cb) = on_picked {
-                        cb.run(("pending".into(), dur));
+                        cb.try_run(("pending".into(), dur));
                     }
                 }
                 Err(err) if err.status == 409 => {
                     if let Some(cb) = on_picked {
-                        cb.run(("pending".into(), dur));
+                        cb.try_run(("pending".into(), dur));
                     }
                 }
                 Err(err) => {
@@ -473,7 +492,7 @@ pub fn TorrentPick(
 
     let filter_btn = |active: bool| {
         if active {
-            "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-white text-black"
+            "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-white text-black ring-1 ring-zinc-400"
         } else {
             "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
         }
@@ -497,13 +516,13 @@ pub fn TorrentPick(
                             <img src=format!("https://image.tmdb.org/t/p/w92{p}") alt=t.title.clone() width="40" height="56" class="h-14 w-10 rounded object-cover shrink-0" />
                         })}
                         <div class="min-w-0">
-                            <h2 id="torrent-pick-title" class="font-semibold text-white truncate">{t.title.clone()}</h2>
+                            <h2 id="torrent-pick-title" class="font-semibold text-foreground truncate">{t.title.clone()}</h2>
                             <p class="text-xs text-zinc-500">
                                 {format!("{} · {} · Choose a release", t.year.map(|y| y.to_string()).unwrap_or_default(), if is_tv { "TV Show" } else { "Movie" })}
                             </p>
                         </div>
                     </div>
-                    <button on:click=move |_| on_close.run(()) class="shrink-0 text-zinc-500 hover:text-white transition-colors text-xl leading-none" aria-label="Close">
+                    <button on:click=move |_| on_close.run(()) class="shrink-0 text-zinc-500 hover:text-foreground transition-colors text-xl leading-none" aria-label="Close">
                         <span aria-hidden="true">"✕"</span>
                     </button>
                 </div>
@@ -537,7 +556,7 @@ pub fn TorrentPick(
                                 }).collect_view()}
                             </select>
                         </Show>
-                        <span class="text-[10px] text-zinc-600 shrink-0">
+                        <span class="text-[10px] text-muted-foreground shrink-0">
                             {move || if episodes_loading.get() { "Loading episodes…" } else { "Results are scoped to this selection." }}
                         </span>
                     </div>
@@ -572,20 +591,20 @@ pub fn TorrentPick(
                             class="rounded px-2 py-0.5 text-xs bg-zinc-800 border border-zinc-700 text-zinc-300 focus:outline-none"
                         >
                             <option value="all">"All indexers"</option>
-                            {move || indexers.get().into_iter().map(|i| view! { <option value=i.clone()>{i.clone()}</option> }).collect_view()}
+                            {move || indexers.get().into_iter().map(|i| { let on = i.clone(); view! { <option value=i.clone() selected=move || indexer_filter.get() == on>{i.clone()}</option> } }).collect_view()}
                         </select>
                         <div class="h-4 w-px bg-zinc-700 shrink-0"></div>
                         <div class="flex gap-1 shrink-0">
                             {[("seeders", "Seeds"), ("size", "Size"), ("age", "Newest"), ("score", "Score")].into_iter().map(|(k, label)| view! {
                                 <button
                                     on:click=move |_| sort.set(k)
-                                    class=move || if sort.get() == k { "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-600 text-white" } else { "rounded px-2 py-0.5 text-xs font-medium transition-colors text-zinc-500 hover:text-zinc-300" }
+                                    class=move || if sort.get() == k { "rounded px-2 py-0.5 text-xs font-medium transition-colors bg-zinc-600 text-white" } else { "rounded px-2 py-0.5 text-xs font-medium transition-colors text-zinc-500 hover:text-foreground" }
                                 >
                                     {label}
                                 </button>
                             }).collect_view()}
                         </div>
-                        <span class="ml-auto text-xs text-zinc-600 shrink-0">{move || format!("{} results", visible.get().len())}</span>
+                        <span class="ml-auto text-xs text-muted-foreground shrink-0">{move || format!("{} results", visible.get().len())}</span>
                     </div>
                 </Show>
 
@@ -627,7 +646,7 @@ pub fn TorrentPick(
                                         view! {
                                             <tr
                                                 on:click=move |_| toggle()
-                                                class=move || if selected() { "border-b border-zinc-800/50 cursor-pointer transition-colors bg-blue-900/20 border-blue-800/50" } else { "border-b border-zinc-800/50 cursor-pointer transition-colors hover:bg-zinc-900/60" }
+                                                class=move || if selected() { "border-b border-zinc-800/50 cursor-pointer transition-colors bg-blue-900/20 border-blue-800/50" } else { "border-b border-zinc-800/50 cursor-pointer transition-colors hover:bg-muted/60" }
                                             >
                                                 <td class="py-2.5 pl-4 pr-2">
                                                     <div class=move || if selected() { "h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center shrink-0 border-blue-400 bg-blue-400" } else { "h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center shrink-0 border-zinc-600" }>
@@ -637,29 +656,29 @@ pub fn TorrentPick(
                                                 <td class="py-2.5 px-2 max-w-xs">
                                                     <div class="flex items-start gap-1.5">
                                                         {(!ql.is_empty()).then(|| view! { <span class=format!("shrink-0 mt-0.5 rounded px-1 py-0 text-[10px] font-semibold {}", quality_class(ql))>{ql}</span> })}
-                                                        {(!upscale.is_empty()).then(|| view! { <span class="shrink-0 mt-0.5 rounded bg-orange-900/50 px-1 py-0 text-[10px] font-semibold text-orange-300" title=upscale.clone()>"⚠ fake 4K?"</span> })}
-                                                        <span class=move || if selected() { "leading-tight text-xs line-clamp-2 text-white" } else { "leading-tight text-xs line-clamp-2 text-zinc-300" }>{title.clone()}</span>
+                                                        {(!upscale.is_empty()).then(|| view! { <span class="shrink-0 mt-0.5 rounded bg-orange-950 px-1 py-0 text-[10px] font-semibold text-orange-300" title=upscale.clone()>"⚠ fake 4K?"</span> })}
+                                                        <span class=move || if selected() { "leading-tight text-xs line-clamp-2 text-foreground font-medium" } else { "leading-tight text-xs line-clamp-2 text-foreground/80" }>{title.clone()}</span>
                                                     </div>
                                                 </td>
                                                 <td class="py-2.5 px-2 hidden sm:table-cell"><span class="text-xs text-zinc-500 truncate block max-w-[130px]">{s(&r, "indexerName")}</span></td>
                                                 <td class="py-2.5 px-2 text-right">
-                                                    <span class=format!("text-xs font-medium {}", if seeds > 50 { "text-green-400" } else if seeds > 5 { "text-yellow-400" } else { "text-red-400" })>{seeds}</span>
+                                                    <span class=format!("text-xs font-medium {}", if seeds > 50 { "text-green-400 [[data-theme=light]_&]:text-green-700" } else if seeds > 5 { "text-yellow-400 [[data-theme=light]_&]:text-yellow-800" } else { "text-red-400 [[data-theme=light]_&]:text-red-700" })>{seeds}</span>
                                                 </td>
                                                 <td class="py-2.5 px-2 text-right hidden md:table-cell"><span class="text-xs text-zinc-500">{size(n(&r, "size"))}</span></td>
                                                 <td class="py-2.5 px-2 text-right hidden lg:table-cell">
                                                     {match lang(&title) {
                                                         Some(code) => view! { <span class="text-[10px] font-medium bg-zinc-700 text-zinc-300 rounded px-1">{code.to_uppercase()}</span> }.into_any(),
-                                                        None => view! { <span class="text-[10px] text-zinc-700">"—"</span> }.into_any(),
+                                                        None => view! { <span class="text-[10px] text-zinc-500">"—"</span> }.into_any(),
                                                     }}
                                                 </td>
                                                 <td class="py-2.5 px-2 text-right hidden lg:table-cell">
                                                     {match audio_mode_v.as_str() {
-                                                        "dub" => view! { <span class="text-[10px] font-medium rounded px-1 bg-sky-900/60 text-sky-300">"Dub"</span> }.into_any(),
-                                                        "sub" => view! { <span class="text-[10px] font-medium rounded px-1 bg-amber-900/50 text-amber-300">"Sub"</span> }.into_any(),
-                                                        _ => view! { <span class="text-[10px] text-zinc-700">"—"</span> }.into_any(),
+                                                        "dub" => view! { <span class="text-[10px] font-medium rounded px-1 bg-sky-950 text-sky-300">"Dub"</span> }.into_any(),
+                                                        "sub" => view! { <span class="text-[10px] font-medium rounded px-1 bg-amber-950 text-amber-300">"Sub"</span> }.into_any(),
+                                                        _ => view! { <span class="text-[10px] text-zinc-500">"—"</span> }.into_any(),
                                                     }}
                                                 </td>
-                                                <td class="py-2.5 px-2 text-right hidden lg:table-cell"><span class="text-xs text-zinc-600">{age(&s(&r, "publishDate"))}</span></td>
+                                                <td class="py-2.5 px-2 text-right hidden lg:table-cell"><span class="text-xs text-muted-foreground">{age(&s(&r, "publishDate"))}</span></td>
                                                 <td class="py-2.5 pl-2 pr-4 text-right">
                                                     <button
                                                         on:click=move |ev| { ev.stop_propagation(); toggle(); }
@@ -684,8 +703,8 @@ pub fn TorrentPick(
                             let short: String = title.chars().take(70).collect();
                             let more = if title.chars().count() > 70 { "…" } else { "" };
                             view! {
-                                <p class="text-xs text-zinc-400 truncate">
-                                    <span class="text-white font-medium">{format!("{short}{more}")}</span>
+                                <p class="text-xs text-muted-foreground truncate">
+                                    <span class="text-foreground font-medium">{format!("{short}{more}")}</span>
                                     {format!(" · {} · {} seeds", s(&r, "indexerName"), n(&r, "seeders") as i64)}
                                 </p>
                             }
@@ -700,14 +719,14 @@ pub fn TorrentPick(
                                 {is_old.then(|| view! {
                                     <button
                                         on:click=move |_| duration.set("quick")
-                                        class=move || if duration.get() == "quick" { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-amber-800/60 text-amber-300 ring-1 ring-amber-600" } else { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700" }
+                                        class=move || if duration.get() == "quick" { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-amber-900 text-amber-300 ring-1 ring-amber-600" } else { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700" }
                                     >
                                         "48hr"
                                     </button>
                                 })}
                                 <button
                                     on:click=move |_| duration.set("longterm")
-                                    class=move || if duration.get() == "longterm" { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-blue-900/50 text-blue-300 ring-1 ring-blue-700" } else { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700" }
+                                    class=move || if duration.get() == "longterm" { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-blue-950 text-blue-300 ring-1 ring-blue-700" } else { "rounded px-2.5 py-1 text-xs font-medium transition-colors bg-zinc-800 text-zinc-400 hover:bg-zinc-700" }
                                 >
                                     "Long-term"
                                 </button>
@@ -726,11 +745,11 @@ pub fn TorrentPick(
                                     </select>
                                 </div>
                             })}
-                            <p class="text-[10px] text-zinc-600">"Interactive picks always go to admin queue regardless of retention."</p>
+                            <p class="text-[10px] text-muted-foreground">"Interactive picks always go to admin queue regardless of retention."</p>
                         </div>
                         <div class="flex gap-2 items-center self-end sm:self-auto">
                             {move || local_error.get().map(|e| view! { <span class="text-xs text-red-400 max-w-[180px]">{e}</span> })}
-                            <button on:click=move |_| on_close.run(()) class="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 transition-colors">"Cancel"</button>
+                            <button on:click=move |_| on_close.run(()) class="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-muted transition-colors">"Cancel"</button>
                             <button
                                 on:click=move |_| submit()
                                 disabled=move || picked.get().is_none() || submitting.get()
@@ -844,7 +863,7 @@ pub fn GrabConfirm(
                             .unwrap_or(fallback),
                     ));
                     if let Some(cb) = on_grabbed {
-                        cb.run(());
+                        cb.try_run(());
                     }
                 }
                 Err(err) => grab_error.set(if err.message.is_empty() {
@@ -878,7 +897,7 @@ pub fn GrabConfirm(
                                 .unwrap_or(fallback),
                         ));
                         if let Some(cb) = on_grabbed {
-                            cb.run(());
+                            cb.try_run(());
                         }
                         manual.set(false);
                     }

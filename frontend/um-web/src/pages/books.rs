@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use crate::api;
 use crate::auth::use_auth;
 use crate::pages::SignedIn;
-use crate::ui::{enc, Loading};
+use crate::ui::{enc, load_failed, LoadError, Loading};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -65,11 +65,26 @@ fn format_label(format: &str) -> &'static str {
 
 fn status_label(status: &str) -> (&'static str, &'static str) {
     match status {
-        "pending" => ("Waiting for approval", "bg-yellow-500/15 text-yellow-400"),
-        "approved" => ("Searching", "bg-blue-500/15 text-blue-400"),
-        "grabbed" => ("Downloading", "bg-indigo-500/15 text-indigo-300"),
-        "available" => ("In the library", "bg-green-500/15 text-green-400"),
-        "declined" => ("Declined", "bg-red-500/15 text-red-400"),
+        "pending" => (
+            "Waiting for approval",
+            "bg-yellow-500/15 text-yellow-400 [[data-theme=light]_&]:text-yellow-800",
+        ),
+        "approved" => (
+            "Searching",
+            "bg-blue-500/15 text-blue-400 [[data-theme=light]_&]:text-blue-700",
+        ),
+        "grabbed" => (
+            "Downloading",
+            "bg-indigo-500/15 text-indigo-300 [[data-theme=light]_&]:text-indigo-700",
+        ),
+        "available" => (
+            "In the library",
+            "bg-green-500/15 text-green-400 [[data-theme=light]_&]:text-green-700",
+        ),
+        "declined" => (
+            "Declined",
+            "bg-red-500/15 text-red-400 [[data-theme=light]_&]:text-red-700",
+        ),
         _ => ("Unknown", "bg-zinc-700 text-zinc-300"),
     }
 }
@@ -95,11 +110,7 @@ pub fn Books() -> impl IntoView {
     );
     let books = Resource::new(
         move || version.get(),
-        |_| async move {
-            api::get::<Vec<Book>>("/api/books")
-                .await
-                .unwrap_or_default()
-        },
+        |_| async move { api::get::<Vec<Book>>("/api/books").await },
     );
 
     view! {
@@ -116,7 +127,7 @@ type HitsResource = Resource<Option<Result<Vec<Hit>, api::ApiError>>>;
 fn BooksPage(
     q: Memo<String>,
     hits: HitsResource,
-    books: Resource<Vec<Book>>,
+    books: Resource<Result<Vec<Book>, api::ApiError>>,
     version: RwSignal<u32>,
 ) -> impl IntoView {
     let auth = use_auth();
@@ -201,15 +212,15 @@ fn BooksPage(
                         <button type="submit" class="rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-black hover:bg-zinc-200">"Search"</button>
                     </form>
                     <Show when=move || !message.get().is_empty()>
-                        <p class="rounded-md border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">{move || message.get()}</p>
+                        <p class="rounded-md border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300 [[data-theme=light]_&]:text-red-700">{move || message.get()}</p>
                     </Show>
                 </div>
 
                 <Suspense fallback=|| view! { <Loading /> }>
                     {move || hits.get().map(|found| match found {
                         None => ().into_any(),
-                        Some(Err(err)) => view! { <p class="text-sm text-zinc-400">{err.to_string()}</p> }.into_any(),
-                        Some(Ok(list)) if list.is_empty() => view! { <p class="text-sm text-zinc-400">"No books found."</p> }.into_any(),
+                        Some(Err(err)) => view! { <LoadError message=load_failed("search results", &err) on_retry=Callback::new(move |_| hits.refetch()) /> }.into_any(),
+                        Some(Ok(list)) if list.is_empty() => view! { <p class="text-sm text-muted-foreground">"No books found."</p> }.into_any(),
                         Some(Ok(list)) => view! {
                             <section>
                                 <h2 class="mb-4 text-xl font-semibold">"Results"</h2>
@@ -243,7 +254,7 @@ fn BooksPage(
                                                 }}
                                                 <div>
                                                     <p class="text-sm font-medium leading-tight">{hit.title.clone()}</p>
-                                                    <p class="text-xs text-zinc-400">
+                                                    <p class="text-xs text-muted-foreground">
                                                         {hit.author.clone().unwrap_or_default()}
                                                         {hit.year.map(|y| format!(" · {y}"))}
                                                     </p>
@@ -262,7 +273,11 @@ fn BooksPage(
                 </Suspense>
 
                 <Suspense fallback=|| ()>
-                    {move || books.get().map(|all| {
+                    {move || books.get().map(|answer| {
+                        let all = match answer {
+                            Ok(all) => all,
+                            Err(err) => return view! { <LoadError message=load_failed("the books", &err) on_retry=Callback::new(move |_| books.refetch()) /> }.into_any(),
+                        };
                         let (library, waiting): (Vec<Book>, Vec<Book>) =
                             all.into_iter().partition(|b| b.status == "available");
                         view! {
@@ -278,7 +293,7 @@ fn BooksPage(
                                                 let id = book.id;
                                                 let pending = book.status == "pending";
                                                 view! {
-                                                    <li class="flex items-center gap-4 px-4 py-3">
+                                                    <li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                                                         <BookLine book=book.clone() />
                                                         <span class=format!("rounded px-2 py-1 text-xs font-medium {badge}")>{label}</span>
                                                         {move || (is_admin() && pending).then(|| view! {
@@ -311,7 +326,7 @@ fn BooksPage(
                                                 let folder = book.file_path.clone().unwrap_or_default();
                                                 let question = format!("Delete \"{}\" from the server? Its files are removed everywhere and this cannot be undone.", book.title);
                                                 view! {
-                                                    <li class="flex items-center gap-4 px-4 py-3">
+                                                    <li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                                                         <BookLine book=book.clone() />
                                                         <span class="hidden truncate text-xs text-zinc-500 md:block md:max-w-xs" title=folder.clone()>{folder.clone()}</span>
                                                         {move || is_admin().then(|| {
@@ -334,6 +349,7 @@ fn BooksPage(
                                 }}
                             </section>
                         }
+                            .into_any()
                     })}
                 </Suspense>
             </div>
@@ -348,9 +364,9 @@ fn BookLine(book: Book) -> impl IntoView {
             Some(src) => view! { <img src=src alt="" loading="lazy" class="h-14 w-10 flex-shrink-0 rounded bg-zinc-800 object-cover" /> }.into_any(),
             None => view! { <div class="h-14 w-10 flex-shrink-0 rounded bg-zinc-800"></div> }.into_any(),
         }}
-        <div class="min-w-0 flex-1">
+        <div class="min-w-[12rem] flex-1">
             <p class="truncate text-sm font-medium">{book.title.clone()}</p>
-            <p class="truncate text-xs text-zinc-400">
+            <p class="truncate text-xs text-muted-foreground">
                 {book.author.clone().unwrap_or_else(|| "Unknown author".into())}
                 {book.year.map(|y| format!(" · {y}"))}
                 {format!(" · {}", format_label(&book.format))}
