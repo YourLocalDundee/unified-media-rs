@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use um_db::testing::TestDb;
 use um_library::parser::parse_filename;
-use um_library::scanner::{row_id, scan_all, series_from_path, Duration};
+use um_library::scanner::{row_id, scan_all, series_from_path, watch_pass, Duration};
 
 /// Every movie and episode row the reference holds, dumped as JSON, checked against what this
 /// scanner would give the same path: the row id, the type, the season, the episode and the
@@ -127,4 +127,73 @@ async fn a_scan_adds_movies_episodes_and_their_series_once() {
         ],
         "a second scan adds nothing"
     );
+}
+
+/// Put a file in place as if it had been there for a minute.
+fn settled_file(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, b"x").unwrap();
+    let minute_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(minute_ago)
+        .unwrap();
+}
+
+async fn titles(pool: &sqlx::SqlitePool) -> Vec<String> {
+    sqlx::query_scalar("SELECT title FROM media_items ORDER BY title")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_timed_pass_drops_the_rows_of_files_that_are_gone() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let movies = dir.path().join("movies");
+    let (kept, gone) = (movies.join("Kept.2001.mkv"), movies.join("Gone.2002.mkv"));
+    settled_file(&kept);
+    settled_file(&gone);
+    // A row outside the roots is not this scan's to judge.
+    sqlx::query(
+        "INSERT INTO media_items (id, type, title, file_path, added_at, updated_at)
+         VALUES ('x', 'movie', 'Elsewhere', '/no/such/file.mkv', 0, 0)",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let roots = vec![movies];
+
+    assert_eq!(watch_pass(db.pool(), &roots, &OneHour).await.unwrap(), 2);
+    assert_eq!(titles(db.pool()).await, ["Elsewhere", "Gone", "Kept"]);
+
+    std::fs::remove_file(&gone).unwrap();
+    assert_eq!(watch_pass(db.pool(), &roots, &OneHour).await.unwrap(), 1);
+    assert_eq!(titles(db.pool()).await, ["Elsewhere", "Kept"]);
+
+    // Nothing left at all is a drive that is not mounted, not a library that was deleted.
+    std::fs::remove_file(&kept).unwrap();
+    assert_eq!(watch_pass(db.pool(), &roots, &OneHour).await.unwrap(), 0);
+    assert_eq!(titles(db.pool()).await, ["Elsewhere", "Kept"]);
+}
+
+#[tokio::test]
+async fn a_timed_pass_leaves_a_file_that_is_still_being_written() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().unwrap();
+    let movies = dir.path().join("movies");
+    let file = movies.join("Copying.2003.mkv");
+    std::fs::create_dir_all(&movies).unwrap();
+    std::fs::write(&file, b"the first half").unwrap();
+    let roots = vec![movies];
+
+    watch_pass(db.pool(), &roots, &OneHour).await.unwrap();
+    assert!(titles(db.pool()).await.is_empty());
+
+    settled_file(&file);
+    watch_pass(db.pool(), &roots, &OneHour).await.unwrap();
+    assert_eq!(titles(db.pool()).await, ["Copying"]);
 }

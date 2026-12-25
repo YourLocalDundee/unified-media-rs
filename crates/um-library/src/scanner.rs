@@ -273,6 +273,19 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Every media file under `root`.
+async fn media_files(root: &Path) -> Vec<PathBuf> {
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        files.retain(|file| is_media_file(file));
+        files
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Walk every root and add whatever has no row yet. Returns how many media files were found
 /// (the reference's `scanned`), whether or not they were new.
 pub async fn scan_all(
@@ -282,20 +295,77 @@ pub async fn scan_all(
 ) -> sqlx::Result<u64> {
     let mut found = 0;
     for root in roots {
-        let root_dir = root.clone();
-        let files = tokio::task::spawn_blocking(move || {
-            let mut files = Vec::new();
-            walk(&root_dir, &mut files);
-            files
-        })
-        .await
-        .unwrap_or_default();
-        for file in files.iter().filter(|f| is_media_file(f)) {
+        for file in &media_files(root).await {
             found += 1;
             scan_file(pool, roots, duration, file).await?;
         }
     }
     Ok(found)
+}
+
+/// How long a file has to have been left alone before the timed pass takes it, the reference
+/// watcher's own wait. A row is made once and never revisited, so one made from a file still being
+/// copied would keep the running time of the part that was there.
+pub const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn is_settled(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|modified| {
+            // A time in the future is a clock or a copied timestamp, not a write in progress.
+            modified.elapsed().map_or(true, |age| age >= SETTLED_AFTER)
+        })
+}
+
+/// One timed pass over the library, in place of the reference's file watcher: add whatever has no
+/// row yet and is not still being written, and drop the rows of files that are gone. Returns how
+/// many media files were found.
+///
+/// A root with no media file in it at all is left as it is. That is what a drive that is not
+/// mounted looks like, and it must not empty the library.
+pub async fn watch_pass(
+    pool: &SqlitePool,
+    roots: &[PathBuf],
+    duration: &dyn Duration,
+) -> sqlx::Result<u64> {
+    let mut found = 0;
+    for root in roots {
+        let files = media_files(root).await;
+        if files.is_empty() {
+            continue;
+        }
+        found += files.len() as u64;
+        for file in files.iter().filter(|file| is_settled(file)) {
+            scan_file(pool, roots, duration, file).await?;
+        }
+        remove_missing(pool, root).await?;
+    }
+    Ok(found)
+}
+
+/// Delete the rows of files under `root` that no longer exist. Only a plain "not found" counts: a
+/// file that cannot be looked at for another reason may well still be there.
+async fn remove_missing(pool: &SqlitePool, root: &Path) -> sqlx::Result<()> {
+    let paths: Vec<String> =
+        sqlx::query_scalar("SELECT file_path FROM media_items WHERE file_path IS NOT NULL")
+            .fetch_all(pool)
+            .await?;
+    for path in paths
+        .iter()
+        .filter(|path| Path::new(path).starts_with(root))
+    {
+        let gone = tokio::fs::symlink_metadata(path)
+            .await
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
+        if gone {
+            sqlx::query("DELETE FROM media_items WHERE file_path = ?")
+                .bind(path)
+                .execute(pool)
+                .await?;
+            info!(path = %path.replace(['\r', '\n'], " "), "removed from the library; the file is gone");
+        }
+    }
+    Ok(())
 }
 
 /// `MEDIA_ROOTS`, colon-separated, as the reference reads it.
