@@ -157,6 +157,8 @@ mod tests {
             ("request.rs", include_str!("request.rs"), true),
             ("season.rs", include_str!("season.rs"), true),
             ("library.rs", include_str!("pages/library.rs"), true),
+            ("theme.rs", include_str!("theme.rs"), false),
+            ("player.rs", include_str!("pages/player.rs"), false),
             ("downloads.rs", include_str!("pages/downloads.rs"), false),
             (
                 "admin_automation.rs",
@@ -194,6 +196,10 @@ mod tests {
     fn pop_up_menus_close_outside_and_stay_open_between_polls() {
         let downloads = include_str!("pages/downloads.rs");
         assert!(include_str!("pages/library.rs").contains("use:close_outside="));
+        assert!(include_str!("theme.rs").contains("use:close_outside="));
+        // The account menu and the sign-in box.
+        let layout = include_str!("layout.rs");
+        assert_eq!(layout.matches("use:close_outside=").count(), 2);
         assert!(downloads.contains("use:close_outside="));
         assert!(downloads
             .contains("<Show when=move || transfer.with(Option::is_some)><SpeedLimit /></Show>"));

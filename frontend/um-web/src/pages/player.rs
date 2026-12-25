@@ -26,7 +26,7 @@ use leptos_router::hooks::{use_navigate, use_params_map};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{api, icons, prefs::use_prefs};
+use crate::{api, dialog::focus_trap, icons, prefs::use_prefs};
 
 // ---------------------------------------------------------------------------
 // The playback description
@@ -892,6 +892,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let alignment = RwSignal::new("center center".to_owned());
     let rate = RwSignal::new(1.0f64);
     let sub_delay = RwSignal::new(0i64);
+    // Counts streams after the first. hls.js empties every subtitle track as it lets go of a
+    // stream, so each new stream gets its own `<track>` elements, which load their text again.
+    let track_set = RwSignal::new(0u32);
     let aspect = RwSignal::new(detect_aspect(data.native_width, data.native_height).to_owned());
     let quality = RwSignal::new(qualities.first().cloned());
     let active_url = RwSignal::new(data.stream_url.clone());
@@ -1021,6 +1024,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         let hw = prefs.playback.get_untracked().hw_accel;
         #[cfg(feature = "hydrate")]
         hls::destroy();
+        if gen > Some(1) {
+            track_set.update(|n| *n += 1);
+        }
         if !is_hls {
             v.set_src(&url);
             loading.set(false);
@@ -1278,6 +1284,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     Effect::new(move |_| {
         let i = active_sub.get();
         tracks.with(|_| ());
+        track_set.with(|_| ());
         // After the `<track>` elements for a new list are in the DOM.
         crate::browser::after(0, move || {
             if is_alive() {
@@ -1315,6 +1322,12 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             goto.set(Some(format!("/watch/{}", ep.id)));
         }
     };
+    let resume_at = move |t: f64| {
+        resume_applied.set_value(true);
+        v.set_time(t);
+        resume_target.set_value(Some((t, 0)));
+        resume_prompt.set(None);
+    };
     let go_back = move || {
         report_stop();
         unlock_orientation();
@@ -1326,12 +1339,14 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     {
         let handle = window_event_listener(leptos::ev::keydown, move |e| {
             use wasm_bindgen::JsCast;
-            let tag = e
+            let target = e
                 .target()
-                .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-                .map(|el| el.tag_name())
-                .unwrap_or_default();
-            if matches!(tag.as_str(), "INPUT" | "TEXTAREA" | "SELECT") {
+                .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+            // Typing, or working a box over the video (Space presses its button).
+            if target.is_some_and(|el| {
+                matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                    || matches!(el.closest("[role=dialog]"), Ok(Some(_)))
+            }) {
                 return;
             }
             let key = e.key();
@@ -1448,10 +1463,8 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 
     let on_loaded_metadata = move |_| {
         resolution.set(v.size());
-        // Changing the stream puts the speed back to normal without a ratechange event, and
-        // hls.js turns every subtitle track off as it lets go of the old one.
+        // Changing the stream puts the speed back to normal without a ratechange event.
         rate.set(v.rate());
-        v.show_track(active_sub.get_untracked());
         if let Some(t) = pending_seek.get_value() {
             v.set_time(t);
             pending_seek.set_value(None);
@@ -1685,7 +1698,14 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                 on:ended=on_ended
                 on:click=move |_| toggle_play()
             >
-                <For each=move || tracks.get() key=|t| t.src.clone() let:t>
+                <For
+                    each=move || {
+                        let set = track_set.get();
+                        tracks.get().into_iter().map(move |t| (set, t)).collect::<Vec<_>>()
+                    }
+                    key=|(set, t)| (*set, t.src.clone())
+                    let((_, t))
+                >
                     <track
                         kind="subtitles"
                         src=t.src
@@ -1700,18 +1720,13 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 
             {move || resume_prompt.get().map(|t| view! {
                 <div class="absolute inset-0 z-40 flex items-center justify-center bg-black/60">
-                    <div role="dialog" aria-modal="true" aria-label="Resume playback?" class="rounded-xl bg-zinc-900 border border-zinc-700 p-6 flex flex-col gap-4 max-w-xs w-full mx-4 text-white">
-                        <p class="text-base font-semibold">"Resume playback?"</p>
+                    <div role="dialog" aria-modal="true" aria-labelledby="resume-title" use:focus_trap=Callback::new(move |()| resume_at(t)) class="rounded-xl bg-zinc-900 border border-zinc-700 p-6 flex flex-col gap-4 max-w-xs w-full mx-4 text-white">
+                        <p id="resume-title" class="text-base font-semibold">"Resume playback?"</p>
                         <p class="text-sm text-zinc-400">{format!("You were at {}", resume_label(t))}</p>
                         <div class="flex gap-3">
                             <button
                                 class="flex-1 rounded-lg bg-primary py-2 text-sm font-medium hover:bg-primary/90 transition-colors"
-                                on:click=move |_| {
-                                    resume_applied.set_value(true);
-                                    v.set_time(t);
-                                    resume_target.set_value(Some((t, 0)));
-                                    resume_prompt.set(None);
-                                }
+                                on:click=move |_| resume_at(t)
                             >"Resume"</button>
                             <button
                                 class="flex-1 rounded-lg border border-zinc-700 py-2 text-sm font-medium hover:bg-zinc-800 transition-colors"
@@ -1958,9 +1973,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
 
             {move || error.get().map(|msg| view! {
                 <div class="absolute inset-0 flex flex-col items-center justify-center z-30 bg-black/90 p-6">
-                    <div role="dialog" aria-modal="true" aria-label="Unable to play this title" class="w-full max-w-md bg-zinc-900 rounded-xl border border-zinc-700 p-6 text-center">
+                    <div role="dialog" aria-modal="true" aria-labelledby="play-error-title" use:focus_trap=Callback::new(move |()| go_back()) class="w-full max-w-md bg-zinc-900 rounded-xl border border-zinc-700 p-6 text-center">
                         <div class="mb-4 flex justify-center">{icons::alert_triangle("h-12 w-12 text-red-500")}</div>
-                        <h3 class="text-lg font-semibold text-white mb-2">"Unable to play this title"</h3>
+                        <h3 id="play-error-title" class="text-lg font-semibold text-white mb-2">"Unable to play this title"</h3>
                         <p class="text-sm text-zinc-400 mb-6">{msg}</p>
                         <div class="flex flex-col sm:flex-row gap-3 justify-center">
                             <button
@@ -2172,9 +2187,9 @@ fn SubtitleSearch(
         "rounded bg-zinc-800 border border-zinc-700 px-2 py-1.5 text-sm text-zinc-100";
     view! {
         <div class="absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-4" on:click=move |_| on_close.run(())>
-            <div role="dialog" aria-modal="true" aria-label="Search subtitles" class="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl" on:click=|e| e.stop_propagation()>
+            <div role="dialog" aria-modal="true" aria-labelledby="subtitle-search-title" use:focus_trap=on_close class="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl" on:click=|e| e.stop_propagation()>
                 <div class="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-                    <h2 class="text-sm font-semibold">"Search subtitles"</h2>
+                    <h2 id="subtitle-search-title" class="text-sm font-semibold">"Search subtitles"</h2>
                     <button on:click=move |_| on_close.run(()) class="text-zinc-400 hover:text-white transition-colors" aria-label="Close subtitle search">{icons::x("h-5 w-5")}</button>
                 </div>
                 <div class="flex flex-wrap items-center gap-3 border-b border-zinc-800 px-4 py-3">

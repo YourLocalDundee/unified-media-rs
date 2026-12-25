@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_location;
 
 use crate::auth::use_auth;
+use crate::dialog::close_outside;
 use crate::icons;
 
 struct NavItem {
@@ -224,7 +225,7 @@ fn Header() -> impl IntoView {
                                 let name = user.shown_name();
                                 let name2 = name.clone();
                                 view! {
-                                    <div class="relative">
+                                    <div class="relative" use:close_outside=Callback::new(move |()| menu_open.set(false))>
                                         <button
                                             on:click=move |_| menu_open.update(|o| *o = !*o)
                                             class="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent transition-colors"
@@ -298,7 +299,7 @@ fn LoginWidget() -> impl IntoView {
     });
     let pending = sign_in.pending();
     view! {
-        <div class="relative">
+        <div class="relative" use:close_outside=Callback::new(move |()| open.set(false))>
             <button
                 on:click=move |_| open.update(|o| *o = !*o)
                 class="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent transition-colors"
