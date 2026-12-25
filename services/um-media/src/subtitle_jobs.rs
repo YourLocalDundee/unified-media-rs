@@ -487,7 +487,10 @@ impl SubtitleService {
         hi: HearingImpaired,
     ) -> Result<Vec<Subtitle>, um_clients::opensubtitles::OpenSubtitlesError> {
         let series = match meta.series_id.as_deref() {
-            Some(id) => q::media_meta(&self.pool, id).await.ok().flatten(),
+            Some(id) => um_db::queries::media::item_by_id(&self.pool, id)
+                .await
+                .ok()
+                .flatten(),
             None => None,
         };
 
@@ -502,12 +505,19 @@ impl SubtitleService {
             media_type: MediaType::Episode,
             hearing_impaired: Some(hi),
         };
-        // The series IMDB id, not the episode's: per-episode ids are usually absent, and the
-        // series id plus the numbering is what actually finds anything.
-        match (&want.imdb_id, series.as_ref().and_then(|s| s.tmdb_id)) {
-            (Some(imdb), _) => base.parent_imdb_id = Some(imdb.clone()),
-            (None, Some(tmdb)) => base.tmdb_id = Some(tmdb),
-            (None, None) => {
+        // The series IMDB id before the episode's own: per-episode ids are usually absent, and the
+        // series id plus the numbering is what actually finds anything. The two are different
+        // parameters, and an episode's id sent as its parent's names some other show, or none.
+        let parent = series
+            .as_ref()
+            .and_then(|s| s.imdb_id.clone())
+            .filter(|id| !id.is_empty());
+        let own = want.imdb_id.clone().filter(|id| !id.is_empty());
+        match (parent, own, series.as_ref().and_then(|s| s.tmdb_id)) {
+            (Some(imdb), _, _) => base.parent_imdb_id = Some(imdb),
+            (None, Some(imdb), _) => base.imdb_id = Some(imdb),
+            (None, None, Some(tmdb)) => base.tmdb_id = Some(tmdb),
+            (None, None, None) => {
                 base.query = Some(
                     series
                         .as_ref()
