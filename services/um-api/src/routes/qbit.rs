@@ -78,6 +78,7 @@ use axum::{Json, Router};
 use serde_json::Value;
 use um_auth::extract::{MaybeSession, RequireAdmin};
 
+use crate::links::{Expired, Links};
 use crate::routes::{admin_refusal, error};
 use crate::state::AppState;
 
@@ -482,6 +483,30 @@ fn header_or(
         .to_string()
 }
 
+/// A form with the links put back where the browser only had references to them, as the manual
+/// search does when it adds a release. Any other form is passed on untouched.
+fn opened(links: &Links, body: Bytes) -> Result<Bytes, Expired> {
+    let Ok(form) = std::str::from_utf8(&body) else {
+        return Ok(body);
+    };
+    if !form.contains("release%3A") && !form.contains("release:") {
+        return Ok(body);
+    }
+    // The URL type is what is at hand to read and write a form with.
+    let mut url = reqwest::Url::parse("http://form/").expect("a constant");
+    url.set_query(Some(form));
+    let mut fields: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    for (name, value) in &mut fields {
+        if name == "urls" {
+            let lines: Result<Vec<String>, Expired> =
+                value.lines().map(|line| links.open_url(line)).collect();
+            *value = lines?.join("\n");
+        }
+    }
+    url.query_pairs_mut().clear().extend_pairs(fields);
+    Ok(url.query().unwrap_or_default().to_owned().into())
+}
+
 async fn proxy_post(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -528,6 +553,10 @@ async fn proxy_post(
         };
     }
 
+    let body = match opened(&state.links, body) {
+        Ok(body) => body,
+        Err(expired) => return expired.response(),
+    };
     match qbit_fetch(&upstream, "POST", &target, Some((FORM_CONTENT_TYPE, body))).await {
         Ok(value) => Json(value).into_response(),
         Err(message) => proxy_error(&message),
@@ -537,6 +566,36 @@ async fn proxy_post(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reference_in_a_form_becomes_the_link_and_other_forms_are_untouched() {
+        let links = Links::default();
+        let url = "https://indexer.test/dl?apikey=a b&id=1";
+        let sealed = links.sealed(serde_json::json!({ "downloadUrl": url }));
+        let reference = sealed["downloadUrl"].as_str().unwrap();
+        let form = format!(
+            "category=tv&urls={}%0Amagnet%3A%3Fxt%3D1",
+            reference.replace(':', "%3A")
+        );
+        let body = opened(&links, form.into()).unwrap();
+        let mut read = reqwest::Url::parse("http://form/").unwrap();
+        read.set_query(Some(std::str::from_utf8(&body).unwrap()));
+        let fields: Vec<(String, String)> = read.query_pairs().into_owned().collect();
+        assert_eq!(
+            fields,
+            [
+                ("category".to_owned(), "tv".to_owned()),
+                ("urls".to_owned(), format!("{url}\nmagnet:?xt=1")),
+            ]
+        );
+
+        let plain = Bytes::from_static(b"hashes=a%7Cb&deleteFiles=true");
+        assert_eq!(opened(&links, plain.clone()), Ok(plain));
+        assert_eq!(
+            opened(&links, Bytes::from_static(b"urls=release%3Anothing")),
+            Err(Expired)
+        );
+    }
 
     #[test]
     fn a_v5_session_cookie_is_read_with_its_name() {

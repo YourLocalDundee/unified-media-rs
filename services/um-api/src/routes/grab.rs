@@ -154,18 +154,18 @@ async fn candidates(
             Err(err) => return server_error("searching for candidates", err),
         };
         let rendered = render_fresh(&searched);
-        return tiers_response(shared, rendered, false, None, None);
+        return tiers_response(&state, shared, rendered, false, None, None);
     }
 
     match um_db::queries::grab_results::latest(&state.pool, item.id).await {
         // A brand-new item that has never been searched. Expected for the create-then-confirm
         // flows, where the client's next move is Refresh rather than an error.
-        Ok(None) => tiers_response(shared, Vec::new(), true, None, None),
+        Ok(None) => tiers_response(&state, shared, Vec::new(), true, None, None),
         Ok(Some(row)) => {
             let cached = parse_candidates(&row);
             let selected = row.selected_hash.clone();
             let skip = row.skip_reason.clone();
-            tiers_response(shared, cached, false, selected, skip)
+            tiers_response(&state, shared, cached, false, selected, skip)
         }
         Err(err) => server_error("reading the last search", err),
     }
@@ -173,6 +173,7 @@ async fn candidates(
 
 /// Split into the two tiers and answer.
 fn tiers_response(
+    state: &AppState,
     shared: Value,
     candidates: Vec<Candidate>,
     needs_search: bool,
@@ -199,7 +200,7 @@ fn tiers_response(
     if let Some(reason) = skip_reason {
         body.insert("skipReason".into(), json!(reason));
     }
-    Json(Value::Object(body)).into_response()
+    Json(state.links.sealed(Value::Object(body))).into_response()
 }
 
 /// The recorded candidates of a search, or none when the column will not parse.
@@ -266,9 +267,12 @@ async fn confirm(
             .into_response();
     }
 
-    let Some(body) = json_body(&body) else {
+    let Some(mut body) = json_body(&body) else {
         return error(StatusCode::BAD_REQUEST, "Invalid request");
     };
+    if let Err(expired) = state.links.open(&mut body) {
+        return expired.response();
+    }
 
     let item_id = body
         .get("itemId")

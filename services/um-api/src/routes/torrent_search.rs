@@ -3,7 +3,7 @@
 //!
 //! Both ask um-indexer, which owns the adapters and the breaker. Both come back most-seeded first,
 //! as the reference's do: the user is choosing by eye here, so nothing is hard-rejected, only
-//! annotated.
+//! annotated. Neither sends a download link, only a reference to it ([`crate::links`]).
 
 use std::sync::Arc;
 
@@ -115,7 +115,7 @@ async fn torrent_search(
             row
         })
         .collect();
-    Json(json!({ "results": scored })).into_response()
+    Json(state.links.sealed(json!({ "results": scored }))).into_response()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -159,7 +159,8 @@ async fn torznab_search(
         Ok(mut results) => {
             by_seeders(&mut results);
             let count = results.len();
-            Json(json!({ "results": results, "count": count })).into_response()
+            let body = json!({ "results": results, "count": count });
+            Json(state.links.sealed(body)).into_response()
         }
         Err(err) => server_error("searching the indexers", err),
     }

@@ -36,6 +36,8 @@ pub struct AppState {
     /// Background jobs somebody started and is watching. In-process and unpersisted, which is
     /// what the reference's is — see [`crate::routes::jobs`].
     pub jobs: Arc<crate::routes::jobs::JobRegistry>,
+    /// The download links the browser only holds references to.
+    pub links: crate::links::Links,
     /// The subtitle pipeline, for the admin page's manual passes. `None` in a bare state (tests);
     /// `main` always attaches one, because the scan needs no credentials.
     pub subtitles: Option<Arc<um_media::subtitle_jobs::SubtitleService>>,
@@ -75,6 +77,7 @@ impl AppState {
             downloads: None,
             indexer: None,
             jobs: Arc::new(crate::routes::jobs::JobRegistry::new()),
+            links: crate::links::Links::default(),
             subtitles: None,
             opensubtitles: None,
             media_url: None,

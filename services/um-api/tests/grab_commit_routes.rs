@@ -282,3 +282,129 @@ async fn a_fake_4k_warning_reaches_the_page_and_a_confirmed_grab_has_no_skip_rea
     assert!(warning(&recorded).is_some(), "{recorded}");
     assert!(recorded["skipReason"].is_null(), "{recorded}");
 }
+
+/// The links the download client was given.
+async fn added(harness: &Harness) -> String {
+    let asked = harness._client.received_requests().await.expect("requests");
+    asked
+        .iter()
+        .filter(|request| request.url.path() == "/api/v2/torrents/add")
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect()
+}
+
+/// An indexer's link holds its API key. The browser gets a reference, and picking the release with
+/// it still hands the download client the link.
+#[tokio::test]
+async fn an_indexers_key_never_reaches_the_browser() {
+    let mut release = found("A.Show.1999.1080p.BluRay", HASH, 8_000_000_000);
+    release["magnetUrl"] = json!("");
+    release["downloadUrl"] = json!("https://indexer.test/dl?apikey=sekrit");
+    let harness = harness(json!([release]), 200).await;
+    insert_item(&harness.db, "movie", ("movie", "movie", None)).await;
+    insert_request(&harness.db, "movie").await;
+    let get = |uri: &'static str| {
+        let app = harness.app.clone();
+        async move {
+            let (status, body) = send(&app, admin("GET", uri, None)).await;
+            assert_eq!(status, 200, "{uri}: {body}");
+            assert!(!body.to_string().contains("sekrit"), "{uri}: {body}");
+            body
+        }
+    };
+
+    for uri in [
+        "/api/torrent-search?q=x&type=movie",
+        "/api/torznab/search?q=x",
+    ] {
+        let link = get(uri).await["results"][0]["downloadUrl"].clone();
+        assert!(link.as_str().unwrap().starts_with("release:"), "{link}");
+    }
+    let picked =
+        get("/api/grab/candidates?itemId=4&refresh=true").await["tier1"][0]["result"].clone();
+
+    // Picked in the confirmation, by an admin's override, and for a season.
+    let (status, body) = send(
+        &harness.app,
+        admin(
+            "POST",
+            "/api/grab/confirm",
+            Some(json!({ "itemId": 4, "release": picked })),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    for (uri, body) in [
+        (
+            "/api/requests/1/grab",
+            json!({ "magnetUrl": picked["downloadUrl"] }),
+        ),
+        (
+            "/api/grab/season",
+            json!({ "tmdbId": 55, "title": "A Show", "seasonNumber": 2, "override": picked }),
+        ),
+    ] {
+        let (status, answer) = send(&harness.app, admin("POST", uri, Some(body))).await;
+        assert_eq!(status, 200, "{uri}: {answer}");
+    }
+    assert_eq!(added(&harness).await.matches("sekrit").count(), 3);
+
+    // What was recorded holds the link and is shown without it.
+    let recorded: String =
+        sqlx::query_scalar("SELECT candidates FROM grab_results WHERE monitored_item_id = 4")
+            .fetch_one(harness.db.pool())
+            .await
+            .expect("recorded");
+    assert!(recorded.contains("sekrit"));
+    get("/api/requests/1/grab-results").await;
+    get("/api/grab/candidates?itemId=4").await;
+
+    let (status, body) = send(
+        &harness.app,
+        admin(
+            "POST",
+            "/api/requests/1/grab",
+            Some(json!({ "magnetUrl": "release:0123" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, 410, "{body}");
+}
+
+/// A pick made with a request is stored for the approval, link and all, and listed without it.
+#[tokio::test]
+async fn a_picked_release_is_stored_with_its_link_and_listed_without() {
+    let mut release = found("Film.2020.1080p", HASH, 8_000_000_000);
+    release["magnetUrl"] = json!("");
+    release["downloadUrl"] = json!("https://indexer.test/dl?apikey=sekrit");
+    let harness = harness(json!([release]), 200).await;
+    let (_, search) = send(
+        &harness.app,
+        admin("GET", "/api/torrent-search?q=x&type=movie", None),
+    )
+    .await;
+    let (status, created) = send(
+        &harness.app,
+        admin(
+            "POST",
+            "/api/requests",
+            Some(json!({
+                "tmdbId": 9, "mediaType": "movie", "title": "Film", "year": 2020,
+                "pickedTorrent": search["results"][0],
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, 201, "{created}");
+    let stored: String = sqlx::query_scalar("SELECT preferred_release FROM media_requests")
+        .fetch_one(harness.db.pool())
+        .await
+        .expect("stored");
+    assert!(stored.contains("sekrit"), "{stored}");
+
+    let (_, list) = send(&harness.app, admin("GET", "/api/requests", None)).await;
+    assert!(list.to_string().contains("release:"), "{list}");
+    for body in [created, list] {
+        assert!(!body.to_string().contains("sekrit"), "{body}");
+    }
+}

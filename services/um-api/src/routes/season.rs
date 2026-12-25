@@ -155,9 +155,12 @@ async fn season(
         Err(refusal) => return *refusal,
     };
 
-    let Some(body) = json_body(&body) else {
+    let Some(mut body) = json_body(&body) else {
         return error(StatusCode::BAD_REQUEST, "Invalid body");
     };
+    if let Err(expired) = state.links.open(&mut body) {
+        return expired.response();
+    }
 
     let Some(tmdb_id) = body.get("tmdbId").and_then(Value::as_i64) else {
         return error(StatusCode::BAD_REQUEST, "tmdbId and title are required");

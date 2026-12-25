@@ -112,7 +112,7 @@ async fn list(
     };
 
     match rows {
-        Ok(rows) => Json(rows).into_response(),
+        Ok(rows) => Json(state.links.sealed(rows)).into_response(),
         Err(err) => server_error("listing requests", err),
     }
 }
@@ -132,7 +132,7 @@ async fn detail(
     };
 
     match visible_request(&state, &session, id).await {
-        Ok(Ok(request)) => Json(request).into_response(),
+        Ok(Ok(request)) => Json(state.links.sealed(request)).into_response(),
         Ok(Err(refusal)) => refusal,
         Err(err) => server_error("reading a request", err),
     }
@@ -298,9 +298,12 @@ async fn create(
             .into_response();
     }
 
-    let Some(body) = json_body(&body) else {
+    let Some(mut body) = json_body(&body) else {
         return error(StatusCode::BAD_REQUEST, "Invalid request");
     };
+    if let Err(expired) = state.links.open(&mut body) {
+        return expired.response();
+    }
 
     // `!tmdbId || !mediaType || !title` in the reference, so a zero id and an empty title are
     // absent as far as this guard is concerned.
@@ -528,7 +531,7 @@ async fn created(state: &AppState, id: i64, item_id: Option<i64>) -> Response {
     };
 
     let Some(item_id) = item_id else {
-        return (StatusCode::CREATED, Json(row)).into_response();
+        return (StatusCode::CREATED, Json(state.links.sealed(row))).into_response();
     };
 
     let mut body = match serde_json::to_value(&row) {
@@ -536,7 +539,11 @@ async fn created(state: &AppState, id: i64, item_id: Option<i64>) -> Response {
         _ => Map::new(),
     };
     body.insert("itemId".to_string(), json!(item_id));
-    (StatusCode::CREATED, Json(Value::Object(body))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(state.links.sealed(Value::Object(body))),
+    )
+        .into_response()
 }
 
 /// Approve a quick auto-pick request, if it has a slot.
@@ -825,7 +832,10 @@ async fn approve(
     };
     // An unreadable body is an empty one here, not a 400: the reference's `.catch(() => ({}))`,
     // and every field it might carry is optional.
-    let body = json_body(&body).unwrap_or_else(|| json!({}));
+    let mut body = json_body(&body).unwrap_or_else(|| json!({}));
+    if let Err(expired) = state.links.open(&mut body) {
+        return expired.response();
+    }
 
     let request = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
         Ok(Some(request)) => request,
@@ -1106,7 +1116,7 @@ async fn grab_results(
     };
 
     match um_db::queries::grab_results::latest(&state.pool, item.id).await {
-        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Ok(results) => Json(state.links.sealed(json!({ "results": results }))).into_response(),
         Err(err) => server_error("reading the last search", err),
     }
 }
@@ -1228,7 +1238,10 @@ async fn regrab(
     let Some(id) = request_id(&id) else {
         return error(StatusCode::BAD_REQUEST, "Invalid id");
     };
-    let body = json_body(&body).unwrap_or_else(|| json!({}));
+    let mut body = json_body(&body).unwrap_or_else(|| json!({}));
+    if let Err(expired) = state.links.open(&mut body) {
+        return expired.response();
+    }
 
     let request = match um_db::queries::requests_api::request_by_id(&state.pool, id).await {
         Ok(Some(request)) => request,
@@ -1359,7 +1372,7 @@ async fn reread_with(state: &AppState, id: i64, extra: serde_json::Map<String, V
         return server_error("rendering a request", "not an object");
     };
     body.extend(extra);
-    Json(Value::Object(body)).into_response()
+    Json(state.links.sealed(Value::Object(body))).into_response()
 }
 
 /// The scope key an approved request's item is keyed by.
