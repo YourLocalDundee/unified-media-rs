@@ -315,6 +315,15 @@ async fn resolve_one(
         return Ok(false);
     }
 
+    // Season one and season two of a show are not two copies of one thing.
+    let covered: HashSet<Vec<String>> = earliest
+        .values()
+        .map(|row| crate::import::episode_marks(&row.release_title))
+        .collect();
+    if item.r#type != "movie" && covered.len() > 1 {
+        return Ok(false);
+    }
+
     let (picked_hash, picked_title) = user_pick(pool, &item).await?;
     let conditions = um_rank::grabber::parse_conditions(&profile.conditions);
     let tiers = um_grab::context::tier_table(pool).await?;
@@ -363,6 +372,10 @@ async fn resolve_one(
     for loser in candidates.iter().filter(|c| c.info_hash != winner_hash) {
         // Supersede first: the importer then has one unambiguous winner even if the delete fails.
         writes::grab_history::supersede(pool, item_id, &loser.info_hash, now_ms).await?;
+        if queries::grab_history::held_by_another(pool, item_id, &loser.info_hash).await? {
+            info!(item_id, hash = %loser.info_hash, "kept a duplicate another item is waiting for");
+            continue;
+        }
         if let Err(err) = client.delete_torrent_and_files(&loser.info_hash).await {
             warn!(
                 item_id,
