@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# The site calls these by name (MainActivity.Shell).
+-keepclassmembers class dev.minijoe.unified.MainActivity$Shell {
+    @android.webkit.JavascriptInterface <methods>;
+}

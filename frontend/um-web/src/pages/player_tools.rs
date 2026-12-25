@@ -4,7 +4,9 @@
 //! (bookmarks, chapters, snapshot).
 //!
 //! Settings persist under the reference's localStorage keys, so what a viewer set in the old player
-//! carries over. As in the reference, each tab reads its saved settings when it is first shown.
+//! carries over. The player applies them as it starts ([`restore`], [`Sound`]), all but the subtitle
+//! delay: that suits one file, so it waits for the Subtitles tab. What has to go on working with the
+//! panel shut (the sound tools, the A/B loop) is kept by the player, not by the tab.
 //!
 //! The Web Audio graph is built the first time an audio tool needs it — `createMediaElementSource`
 //! can run once per element and routes all sound through the graph from then on — and is torn
@@ -264,6 +266,22 @@ struct AudioPrefs {
     karaoke: Option<bool>,
 }
 
+impl AudioPrefs {
+    /// Whether these settings make the sound any different from the file's own.
+    #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
+    fn changes_sound(&self) -> bool {
+        self.gain.is_some_and(|g| g != 1.0)
+            || self.pan.is_some_and(|p| p != 0.0)
+            || [
+                self.compressor_on,
+                self.normalizer,
+                self.noise_gate,
+                self.karaoke,
+            ]
+            .contains(&Some(true))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Bookmark {
     id: String,
@@ -277,7 +295,7 @@ struct Bookmark {
 
 #[cfg(feature = "hydrate")]
 pub mod audio {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use js_sys::{Function, Reflect};
     use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -297,14 +315,15 @@ pub mod audio {
         pub merger: JsValue,
         pub kl: JsValue,
         pub kr: JsValue,
+        pub karaoke: Cell<bool>,
     }
 
-    /// The `timeupdate` listeners the normalizer and noise gate add, by name.
-    type Watchers = Vec<(&'static str, Closure<dyn FnMut()>)>;
+    /// The `timeupdate` listener that follows the loudness, for the normalizer or the noise gate.
+    type Watcher = (web_sys::HtmlVideoElement, Closure<dyn FnMut()>);
 
     thread_local! {
         static CHAIN: RefCell<Option<Chain>> = const { RefCell::new(None) };
-        static WATCHERS: RefCell<Watchers> = const { RefCell::new(Vec::new()) };
+        static WATCHER: RefCell<Option<Watcher>> = const { RefCell::new(None) };
     }
 
     pub fn set_param(node: &JsValue, param: &str, value: f64) {
@@ -324,7 +343,8 @@ pub mod audio {
     }
 
     /// Build the graph on first use: source → 10-band EQ → compressor → gain → panner →
-    /// speakers (and → analyser). The karaoke nodes are made but not wired.
+    /// speakers. The analyser listens before the gain, so what the normalizer and noise gate measure
+    /// is the film and not their own adjustment. The karaoke nodes are made but not wired.
     pub fn init(video: &web_sys::HtmlVideoElement) -> bool {
         if CHAIN.with(|c| c.borrow().is_some()) {
             return true;
@@ -382,7 +402,7 @@ pub mod audio {
         let analyser = make("createAnalyser", &[]);
         let _ = Reflect::set(&analyser, &"fftSize".into(), &256.into());
         let _ = Reflect::set(&analyser, &"smoothingTimeConstant".into(), &0.8.into());
-        connect(&panner, &analyser, &[]);
+        connect(&compressor, &analyser, &[]);
         let splitter = make("createChannelSplitter", &[2.into()]);
         let merger = make("createChannelMerger", &[2.into()]);
         let kl = make("createGain", &[]);
@@ -402,6 +422,7 @@ pub mod audio {
                 merger,
                 kl,
                 kr,
+                karaoke: Cell::new(false),
             })
         });
         true
@@ -433,45 +454,59 @@ pub mod audio {
         (sum / data.len() as f64).sqrt()
     }
 
-    /// Run `f` on every `timeupdate` of `video` until [`unwatch`] with the same name.
-    pub fn watch(video: &web_sys::HtmlVideoElement, name: &'static str, f: impl FnMut() + 'static) {
-        unwatch(video, name);
+    /// Run `f` on every `timeupdate` of `video`, in place of whatever ran before.
+    pub fn watch(video: &web_sys::HtmlVideoElement, f: impl FnMut() + 'static) {
+        unwatch();
         let cb = Closure::<dyn FnMut()>::new(f);
         let _ = video.add_event_listener_with_callback("timeupdate", cb.as_ref().unchecked_ref());
-        WATCHERS.with(|w| w.borrow_mut().push((name, cb)));
+        WATCHER.with(|w| *w.borrow_mut() = Some((video.clone(), cb)));
     }
 
-    pub fn unwatch(video: &web_sys::HtmlVideoElement, name: &'static str) {
-        WATCHERS.with(|w| {
-            w.borrow_mut().retain(|(n, cb)| {
-                if *n == name {
-                    let _ = video.remove_event_listener_with_callback(
-                        "timeupdate",
-                        cb.as_ref().unchecked_ref(),
-                    );
-                    false
-                } else {
-                    true
-                }
-            })
-        });
+    pub fn unwatch() {
+        if let Some((video, cb)) = WATCHER.with(|w| w.borrow_mut().take()) {
+            let _ = video
+                .remove_event_listener_with_callback("timeupdate", cb.as_ref().unchecked_ref());
+        }
     }
 
-    /// Restore panner → speakers, undoing the karaoke routing if it is in place.
-    pub fn karaoke_off(c: &Chain) {
+    /// Put the vocal remover between the panner and the speakers, or take it out: left minus right,
+    /// on both sides.
+    pub fn karaoke(c: &Chain, on: bool) {
+        if c.karaoke.replace(on) == on {
+            return;
+        }
         let dest = destination(c);
-        disconnect(&c.panner, std::slice::from_ref(&c.splitter));
-        disconnect(&c.splitter, &[c.kl.clone(), 0.into()]);
-        disconnect(&c.splitter, &[c.kr.clone(), 1.into()]);
-        disconnect(&c.kl, &[c.merger.clone(), 0.into(), 0.into()]);
-        disconnect(&c.kr, &[c.merger.clone(), 0.into(), 0.into()]);
-        disconnect(&c.merger, std::slice::from_ref(&dest));
-        connect(&c.panner, &dest, &[]);
+        if !on {
+            disconnect(&c.panner, std::slice::from_ref(&c.splitter));
+            for node in [&c.splitter, &c.kl, &c.kr, &c.merger] {
+                disconnect(node, &[]);
+            }
+            connect(&c.panner, &dest, &[]);
+            return;
+        }
+        disconnect(&c.panner, std::slice::from_ref(&dest));
+        connect(&c.panner, &c.splitter, &[]);
+        for (from, node) in [(0, &c.kl), (1, &c.kr)] {
+            connect(&c.splitter, node, &[from.into()]);
+            for side in [0, 1] {
+                connect(node, &c.merger, &[0.into(), side.into()]);
+            }
+        }
+        connect(&c.merger, &dest, &[]);
+    }
+
+    /// A graph made before the viewer touched the page starts off silent, until told to run.
+    pub fn resume() {
+        with(|c| {
+            if get(&c.ctx, "state").and_then(|s| s.as_string()).as_deref() == Some("suspended") {
+                crate::pages::player::js::quiet(call(&c.ctx, "resume", &[]));
+            }
+        });
     }
 
     /// Tear the graph down with the player.
     pub fn close() {
-        WATCHERS.with(|w| w.borrow_mut().clear());
+        unwatch();
         if let Some(c) = CHAIN.with(|c| c.borrow_mut().take()) {
             for node in [
                 &c.source,
@@ -496,6 +531,7 @@ pub mod audio {
 
 /// Make sure the audio graph exists; false when there is no element or no Web Audio.
 #[allow(unused_variables)]
+#[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
 fn chain(v: V) -> bool {
     #[cfg(feature = "hydrate")]
     if let Some(el) = v.el() {
@@ -504,10 +540,199 @@ fn chain(v: V) -> bool {
     false
 }
 
-fn set_gain(g: f64) {
-    #[cfg(feature = "hydrate")]
-    audio::with(|c| audio::set_param(&c.gain, "gain", g));
-    let _ = g;
+/// The sound tools: what the viewer set, and putting it into effect. The player keeps this, so the
+/// tools work from the start and go on working with the panel shut.
+#[derive(Clone, Copy)]
+pub struct Sound {
+    #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
+    v: V,
+    eq_on: RwSignal<bool>,
+    eq: RwSignal<[f64; 10]>,
+    preset: RwSignal<String>,
+    gain: RwSignal<f64>,
+    compressor: RwSignal<bool>,
+    pan: RwSignal<f64>,
+    normalizer: RwSignal<bool>,
+    gate: RwSignal<bool>,
+    threshold: RwSignal<f64>,
+    karaoke: RwSignal<bool>,
+}
+
+impl Sound {
+    pub fn new(v: V) -> Self {
+        let sound = Self {
+            v,
+            eq_on: RwSignal::new(false),
+            eq: RwSignal::new([0.0; 10]),
+            preset: RwSignal::new("Flat".to_owned()),
+            gain: RwSignal::new(1.0),
+            compressor: RwSignal::new(false),
+            pan: RwSignal::new(0.0),
+            normalizer: RwSignal::new(false),
+            gate: RwSignal::new(false),
+            threshold: RwSignal::new(0.05),
+            karaoke: RwSignal::new(false),
+        };
+        #[cfg(feature = "hydrate")]
+        {
+            let key = window_event_listener(leptos::ev::keydown, |_| audio::resume());
+            let press = window_event_listener(leptos::ev::pointerdown, |_| audio::resume());
+            on_cleanup(move || {
+                key.remove();
+                press.remove();
+            });
+        }
+        sound
+    }
+
+    /// Read the saved settings. They take effect with the first [`Sound::apply`].
+    pub fn load(self) {
+        if let Some(saved) = stored::<Vec<f64>>(EQ_KEY) {
+            if let Ok(bands) = <[f64; 10]>::try_from(saved) {
+                self.eq.set(bands);
+                self.preset.set(preset_name(&bands).to_owned());
+            }
+        }
+        let s = stored::<AudioPrefs>(AUDIO_KEY).unwrap_or_default();
+        self.gain.set(s.gain.unwrap_or(1.0));
+        self.compressor.set(s.compressor_on.unwrap_or(false));
+        self.pan.set(s.pan.unwrap_or(0.0));
+        self.normalizer.set(s.normalizer.unwrap_or(false));
+        self.gate.set(s.noise_gate.unwrap_or(false));
+        self.threshold.set(s.noise_gate_threshold.unwrap_or(0.05));
+        self.karaoke.set(s.karaoke.unwrap_or(false));
+    }
+
+    fn prefs(self) -> AudioPrefs {
+        AudioPrefs {
+            gain: Some(self.gain.get_untracked()),
+            compressor_on: Some(self.compressor.get_untracked()),
+            pan: Some(self.pan.get_untracked()),
+            normalizer: Some(self.normalizer.get_untracked()),
+            noise_gate: Some(self.gate.get_untracked()),
+            noise_gate_threshold: Some(self.threshold.get_untracked()),
+            karaoke: Some(self.karaoke.get_untracked()),
+        }
+    }
+
+    fn changed(self) {
+        store(AUDIO_KEY, &self.prefs());
+        self.apply();
+    }
+
+    /// Make the sound match the settings. The graph is only built for one that changes something.
+    pub fn apply(self) {
+        #[cfg(feature = "hydrate")]
+        {
+            let p = self.prefs();
+            let eq_on = self.eq_on.get_untracked();
+            let needed = eq_on || p.changes_sound();
+            if audio::with(|_| ()).is_none() && !(needed && chain(self.v)) {
+                return;
+            }
+            let bands = if eq_on {
+                self.eq.get_untracked()
+            } else {
+                [0.0; 10]
+            };
+            let gain = p.gain.unwrap_or(1.0);
+            audio::with(|c| {
+                for (f, g) in c.eq.iter().zip(bands) {
+                    audio::set_param(f, "gain", g);
+                }
+                // A ratio of 1 is no compression.
+                let on = p.compressor_on == Some(true);
+                audio::set_param(&c.compressor, "ratio", if on { 12.0 } else { 1.0 });
+                audio::set_param(&c.panner, "pan", p.pan.unwrap_or(0.0));
+                audio::karaoke(c, p.karaoke == Some(true));
+                audio::set_param(&c.gain, "gain", gain);
+            });
+            audio::unwatch();
+            if let Some(el) = self.v.el() {
+                if p.normalizer == Some(true) {
+                    audio::watch(&el, || {
+                        audio::with(|c| {
+                            let rms = audio::rms(c);
+                            if rms > 0.0 {
+                                audio::set_param(&c.gain, "gain", (0.2 / rms).clamp(0.5, 3.0));
+                            }
+                        });
+                    });
+                } else if p.noise_gate == Some(true) {
+                    let limit = p.noise_gate_threshold.unwrap_or(0.05);
+                    audio::watch(&el, move || {
+                        audio::with(|c| {
+                            let open = audio::rms(c) >= limit;
+                            audio::set_param(&c.gain, "gain", if open { gain } else { 0.01 });
+                        });
+                    });
+                }
+            }
+            audio::resume();
+        }
+    }
+}
+
+fn preset_name(bands: &[f64; 10]) -> &'static str {
+    EQ_PRESETS
+        .iter()
+        .find(|(_, values)| values == bands)
+        .map_or("Custom", |(name, _)| name)
+}
+
+/// Two points the player goes round between.
+#[derive(Clone, Copy)]
+pub struct AbLoopState {
+    a: RwSignal<Option<f64>>,
+    b: RwSignal<Option<f64>>,
+    active: RwSignal<bool>,
+}
+
+impl AbLoopState {
+    pub fn new(v: V, current: RwSignal<f64>) -> Self {
+        let (a, b) = (RwSignal::new(None::<f64>), RwSignal::new(None::<f64>));
+        let active = RwSignal::new(false);
+        // The check runs on the player's position, which updates with every `timeupdate`.
+        Effect::new(move |_| {
+            let t = current.get();
+            if !active.get_untracked() {
+                return;
+            }
+            if let (Some(x), Some(y)) = (a.get_untracked(), b.get_untracked()) {
+                if t >= x.max(y) {
+                    v.set_time(x.min(y));
+                }
+            }
+        });
+        Self { a, b, active }
+    }
+}
+
+/// Put the saved speed, picture and subtitle look into effect as the player starts.
+pub fn restore(
+    v: V,
+    rate: RwSignal<f64>,
+    filter: RwSignal<String>,
+    transform: RwSignal<String>,
+    alignment: RwSignal<String>,
+) {
+    if let Some(r) = browser::load(SPEED_KEY)
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|r| RATES.contains(r))
+    {
+        v.set_rate(r);
+        rate.set(r);
+    }
+    if let Some(saved) = stored::<Effects>(EFFECTS_KEY) {
+        filter.set(saved.css());
+    }
+    if let Some(saved) = stored::<Transform>(TRANSFORM_KEY) {
+        transform.set(saved.css());
+        alignment.set(saved.alignment);
+    }
+    if let Some(saved) = stored::<SubStyle>(SUBTITLES_KEY) {
+        inject_cue_style(&saved.css());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -530,10 +755,12 @@ pub struct Targets {
     pub filter: RwSignal<String>,
     pub transform: RwSignal<String>,
     pub alignment: RwSignal<String>,
-    /// The speed the video is really playing at; starting another stream puts it back to normal.
+    /// The speed the video is really playing at.
     pub rate: RwSignal<f64>,
     /// How late (or early) subtitles are shown, in milliseconds.
     pub sub_delay: RwSignal<i64>,
+    pub ab_loop: AbLoopState,
+    pub sound: Sound,
 }
 
 #[component]
@@ -553,7 +780,8 @@ pub fn ToolsPanel(
     let chapters = StoredValue::new(chapters);
     let hr = || view! { <hr class="border-zinc-700" /> };
     view! {
-        <div class="fixed bottom-0 left-0 right-0 z-40 bg-zinc-900 border-t border-zinc-700 flex flex-col" style="max-height: 60vh">
+        // The attribute tells tv.js to keep the remote inside while this is open.
+        <div data-tv-box="" class="fixed bottom-0 left-0 right-0 z-40 bg-zinc-900 border-t border-zinc-700 flex flex-col" style="max-height: 60vh">
             <div class="flex items-center bg-zinc-800 shrink-0">
                 {[(Tab::Playback, "Playback"), (Tab::Video, "Video"), (Tab::Subtitles, "Subtitles"), (Tab::Audio, "Audio"), (Tab::Info, "Info")].into_iter().map(|(t, label)| view! {
                     <button
@@ -568,14 +796,14 @@ pub fn ToolsPanel(
                 {move || match tab.get() {
                     Tab::Playback => view! {
                         <div class="flex flex-col gap-6 p-4">
-                            <Speed v=v rate=targets.rate />{hr()}<AbLoop v=v current=current />{hr()}<FrameStep v=v current=current />{hr()}<Aspect mode=targets.aspect />{hr()}<JumpTo v=v current=current duration=duration />
+                            <Speed v=v rate=targets.rate />{hr()}<AbLoop v=v state=targets.ab_loop />{hr()}<FrameStep v=v current=current />{hr()}<Aspect mode=targets.aspect />{hr()}<JumpTo v=v current=current duration=duration />
                         </div>
                     }.into_any(),
                     Tab::Video => view! {
                         <div class="p-4 flex flex-col gap-4"><VideoEffects filter=targets.filter />{hr()}<TransformTool transform=targets.transform alignment=targets.alignment /></div>
                     }.into_any(),
                     Tab::Subtitles => view! { <div class="p-4"><SubtitleTools v=v delay=targets.sub_delay /></div> }.into_any(),
-                    Tab::Audio => view! { <div class="flex flex-col gap-6 p-4"><Equalizer v=v />{hr()}<AudioTools v=v /></div> }.into_any(),
+                    Tab::Audio => view! { <div class="flex flex-col gap-6 p-4"><Equalizer sound=targets.sound />{hr()}<AudioTools sound=targets.sound /></div> }.into_any(),
                     Tab::Info => view! {
                         <div class="flex flex-col gap-6 p-4">
                             <Bookmarks v=v current=current storage_key=format!("bookmarks-{}", item_id.get_value()) />{hr()}
@@ -589,21 +817,10 @@ pub fn ToolsPanel(
     }
 }
 
+const SPEED_KEY: &str = "unified-player-speed";
+
 #[component]
 fn Speed(v: V, rate: RwSignal<f64>) -> impl IntoView {
-    Effect::new(move |done: Option<()>| {
-        if done.is_none() {
-            if let Some(r) = browser::load("unified-player-speed")
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|r| RATES.contains(r))
-            {
-                v.set_rate(r);
-                rate.set(r);
-            } else {
-                rate.set(v.rate());
-            }
-        }
-    });
     view! {
         <div>
             <p class=LABEL>"Playback Speed"</p>
@@ -613,7 +830,7 @@ fn Speed(v: V, rate: RwSignal<f64>) -> impl IntoView {
                         on:click=move |_| {
                             v.set_rate(r);
                             rate.set(r);
-                            browser::save("unified-player-speed", &r.to_string());
+                            browser::save(SPEED_KEY, &r.to_string());
                         }
                         class=move || format!("rounded px-3 py-1.5 text-sm {}", if rate.get() == r { ON } else { OFF })
                     >{if r == 1.0 { "Normal".to_owned() } else { format!("{r}×") }}</button>
@@ -624,23 +841,8 @@ fn Speed(v: V, rate: RwSignal<f64>) -> impl IntoView {
 }
 
 #[component]
-fn AbLoop(v: V, current: RwSignal<f64>) -> impl IntoView {
-    let a = RwSignal::new(None::<f64>);
-    let b = RwSignal::new(None::<f64>);
-    let active = RwSignal::new(false);
-    // The loop check runs on the player's position, which updates with every `timeupdate`.
-    Effect::new(move |_| {
-        let t = current.get();
-        if !active.get_untracked() {
-            return;
-        }
-        if let (Some(x), Some(y)) = (a.get_untracked(), b.get_untracked()) {
-            let (lo, hi) = (x.min(y), x.max(y));
-            if t >= hi {
-                v.set_time(lo);
-            }
-        }
-    });
+fn AbLoop(v: V, state: AbLoopState) -> impl IntoView {
+    let AbLoopState { a, b, active } = state;
     let usable = move || matches!((a.get(), b.get()), (Some(x), Some(y)) if (x - y).abs() >= 0.1);
     let show = |p: Option<f64>| p.map(short_time).unwrap_or_else(|| "--:--".into());
     let btn = "bg-zinc-700 text-zinc-300 hover:bg-zinc-600 rounded px-3 py-1.5 text-sm";
@@ -682,7 +884,10 @@ fn FrameStep(v: V, current: RwSignal<f64>) -> impl IntoView {
     // Measure the frame rate from presented frames where the browser can say (Chrome, Safari).
     #[cfg(feature = "hydrate")]
     if let Some(el) = v.el() {
-        use std::{cell::RefCell, rc::Rc};
+        use std::{
+            cell::{Cell, RefCell},
+            rc::Rc,
+        };
         use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
         use crate::pages::player::js::{call, get};
@@ -692,6 +897,9 @@ fn FrameStep(v: V, current: RwSignal<f64>) -> impl IntoView {
             type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(JsValue, JsValue)>>>>;
             let slot: FrameCallback = Rc::new(RefCell::new(None));
             let slot2 = slot.clone();
+            // The request to take back if the panel shuts before the rate is known.
+            let asked = Rc::new(Cell::new(None::<JsValue>));
+            let asked2 = asked.clone();
             let v2 = video.clone();
             *slot.borrow_mut() = Some(Closure::new(move |_now: JsValue, md: JsValue| {
                 let media = get(&md, "mediaTime")
@@ -715,22 +923,29 @@ fn FrameStep(v: V, current: RwSignal<f64>) -> impl IntoView {
                     }
                 }
                 if let Some(cb) = slot2.borrow().as_ref() {
-                    call(
+                    asked2.set(call(
                         &v2,
                         "requestVideoFrameCallback",
                         &[cb.as_ref().unchecked_ref::<JsValue>().clone()],
-                    );
+                    ));
                 }
             }));
             if let Some(cb) = slot.borrow().as_ref() {
-                call(
+                asked.set(call(
                     &video,
                     "requestVideoFrameCallback",
                     &[cb.as_ref().unchecked_ref::<JsValue>().clone()],
-                );
+                ));
             }
-            // The callback chain owns itself until it stops asking for frames.
-            std::mem::forget(slot);
+            // The callback holds the video, so it goes with the panel.
+            let held = send_wrapper::SendWrapper::new((video, slot, asked));
+            on_cleanup(move || {
+                let (video, slot, asked) = held.take();
+                if let Some(id) = asked.take() {
+                    call(&video, "cancelVideoFrameCallback", &[id]);
+                }
+                slot.borrow_mut().take();
+            });
         }
     }
     let step = move |dir: f64| {
@@ -1132,67 +1347,22 @@ fn SubtitleTools(v: V, delay: RwSignal<i64>) -> impl IntoView {
 const EQ_KEY: &str = "unified-player-eq";
 
 #[component]
-fn Equalizer(v: V) -> impl IntoView {
-    let enabled = RwSignal::new(false);
-    let preset = RwSignal::new("Flat".to_owned());
-    let gains = RwSignal::new([0.0f64; 10]);
-    Effect::new(move |done: Option<()>| {
-        if done.is_none() {
-            if let Some(saved) = stored::<Vec<f64>>(EQ_KEY).filter(|g| g.len() == 10) {
-                let mut arr = [0.0; 10];
-                arr.copy_from_slice(&saved);
-                gains.set(arr);
-            }
-        }
-    });
-    let push = move |values: [f64; 10]| {
-        #[cfg(feature = "hydrate")]
-        audio::with(|c| {
-            for (f, g) in c.eq.iter().zip(values) {
-                audio::set_param(f, "gain", g);
-            }
-        });
-        let _ = values;
+fn Equalizer(sound: Sound) -> impl IntoView {
+    let (enabled, preset, gains) = (sound.eq_on, sound.preset, sound.eq);
+    let set = move |values: [f64; 10]| {
+        gains.set(values);
+        preset.set(preset_name(&values).to_owned());
+        store(EQ_KEY, &values.to_vec());
+        sound.apply();
     };
     let toggle = move || {
-        if !enabled.get_untracked() {
-            if !chain(v) {
-                return;
-            }
-            #[cfg(feature = "hydrate")]
-            audio::with(|c| {
-                audio::disconnect(&c.source, std::slice::from_ref(&c.compressor));
-                audio::connect(&c.source, &c.eq[0], &[]);
-                audio::connect(&c.eq[c.eq.len() - 1], &c.compressor, &[]);
-            });
-            push(gains.get_untracked());
-            enabled.set(true);
-        } else {
-            #[cfg(feature = "hydrate")]
-            audio::with(|c| {
-                audio::disconnect(&c.source, std::slice::from_ref(&c.eq[0]));
-                audio::disconnect(&c.eq[c.eq.len() - 1], std::slice::from_ref(&c.compressor));
-                audio::connect(&c.source, &c.compressor, &[]);
-            });
-            enabled.set(false);
-        }
-    };
-    let choose = move |name: &'static str, values: [f64; 10]| {
-        preset.set(name.into());
-        gains.set(values);
-        store(EQ_KEY, &values.to_vec());
-        if enabled.get_untracked() {
-            push(values);
-        }
+        enabled.update(|on| *on = !*on);
+        sound.apply();
     };
     let band = move |i: usize, value: f64| {
-        gains.update(|g| g[i] = value);
-        preset.set("Custom".into());
-        store(EQ_KEY, &gains.get_untracked().to_vec());
-        if enabled.get_untracked() {
-            #[cfg(feature = "hydrate")]
-            audio::with(|c| audio::set_param(&c.eq[i], "gain", value));
-        }
+        let mut values = gains.get_untracked();
+        values[i] = value;
+        set(values);
     };
     view! {
         <div class="flex flex-col gap-3 p-3">
@@ -1204,7 +1374,7 @@ fn Equalizer(v: V) -> impl IntoView {
             >{move || if enabled.get() { "EQ On" } else { "Enable EQ" }}</button>
             <div class="flex flex-wrap gap-1">
                 {EQ_PRESETS.into_iter().map(|(name, values)| view! {
-                    <button type="button" on:click=move |_| choose(name, values) class=move || format!("rounded px-2 py-1 text-xs transition-colors {}", if preset.get() == name { ON } else { OFF })>{name}</button>
+                    <button type="button" on:click=move |_| set(values) class=move || format!("rounded px-2 py-1 text-xs transition-colors {}", if preset.get() == name { ON } else { OFF })>{name}</button>
                 }).collect_view()}
             </div>
             <div class="flex flex-col gap-2">
@@ -1223,106 +1393,21 @@ fn Equalizer(v: V) -> impl IntoView {
 const AUDIO_KEY: &str = "unified-player-audio";
 
 #[component]
-fn AudioTools(v: V) -> impl IntoView {
-    let gain = RwSignal::new(1.0f64);
-    let compressor = RwSignal::new(false);
-    let pan = RwSignal::new(0.0f64);
-    let normalizer = RwSignal::new(false);
-    let gate = RwSignal::new(false);
-    let threshold = RwSignal::new(0.05f64);
-    let karaoke = RwSignal::new(false);
-    Effect::new(move |done: Option<()>| {
-        if done.is_none() {
-            if let Some(s) = stored::<AudioPrefs>(AUDIO_KEY) {
-                if let Some(x) = s.gain {
-                    gain.set(x);
-                }
-                if let Some(x) = s.compressor_on {
-                    compressor.set(x);
-                }
-                if let Some(x) = s.pan {
-                    pan.set(x);
-                }
-                if let Some(x) = s.normalizer {
-                    normalizer.set(x);
-                }
-                if let Some(x) = s.noise_gate {
-                    gate.set(x);
-                }
-                if let Some(x) = s.noise_gate_threshold {
-                    threshold.set(x);
-                }
-                if let Some(x) = s.karaoke {
-                    karaoke.set(x);
-                }
-            }
-        }
-    });
-    let save = move |patch: fn(&mut AudioPrefs, f64), value: f64| {
-        let mut s = stored::<AudioPrefs>(AUDIO_KEY).unwrap_or_default();
-        patch(&mut s, value);
-        store(AUDIO_KEY, &s);
+fn AudioTools(sound: Sound) -> impl IntoView {
+    let Sound {
+        gain,
+        compressor,
+        pan,
+        normalizer,
+        gate,
+        threshold,
+        karaoke,
+        ..
+    } = sound;
+    let flip = move |sig: RwSignal<bool>| {
+        sig.update(|on| *on = !*on);
+        sound.changed();
     };
-    let flag = |b: bool| if b { 1.0 } else { 0.0 };
-
-    #[allow(unused_variables)]
-    let start_normalizer = move || {
-        #[cfg(feature = "hydrate")]
-        if chain(v) {
-            if let Some(el) = v.el() {
-                audio::watch(&el, "normalizer", || {
-                    audio::with(|c| {
-                        let rms = audio::rms(c);
-                        if rms > 0.0 {
-                            audio::set_param(&c.gain, "gain", (0.2 / rms).clamp(0.5, 3.0));
-                        }
-                    });
-                });
-            }
-        }
-    };
-    let stop_watch = move |name: &'static str| {
-        #[cfg(feature = "hydrate")]
-        if let Some(el) = v.el() {
-            audio::unwatch(&el, name);
-        }
-        let _ = name;
-        if chain(v) {
-            set_gain(gain.get_untracked());
-        }
-    };
-    #[allow(unused_variables)]
-    let start_gate = move || {
-        #[cfg(feature = "hydrate")]
-        if chain(v) {
-            if let Some(el) = v.el() {
-                audio::watch(&el, "gate", move || {
-                    let (limit, g) = (
-                        threshold.try_get_untracked().unwrap_or(0.05),
-                        gain.try_get_untracked().unwrap_or(1.0),
-                    );
-                    audio::with(|c| {
-                        audio::set_param(
-                            &c.gain,
-                            "gain",
-                            if audio::rms(c) < limit { 0.01 } else { g },
-                        )
-                    });
-                });
-            }
-        }
-    };
-    on_cleanup(move || {
-        #[cfg(feature = "hydrate")]
-        if let Some(el) = v.el() {
-            audio::unwatch(&el, "normalizer");
-            audio::unwatch(&el, "gate");
-        }
-        if karaoke.try_get_untracked().unwrap_or(false) {
-            #[cfg(feature = "hydrate")]
-            audio::with(audio::karaoke_off);
-        }
-    });
 
     let toggle = move |sig: RwSignal<bool>, active_class: &'static str| {
         move || {
@@ -1345,10 +1430,7 @@ fn AudioTools(v: V) -> impl IntoView {
                         on:input=move |ev| {
                             let x: f64 = event_target_value(&ev).parse().unwrap_or(1.0);
                             gain.set(x);
-                            save(|s, x| s.gain = Some(x), x);
-                            if chain(v) && !normalizer.get_untracked() && !gate.get_untracked() {
-                                set_gain(x);
-                            }
+                            sound.changed();
                         }
                         class="flex-1 accent-white"
                     />
@@ -1360,24 +1442,7 @@ fn AudioTools(v: V) -> impl IntoView {
                 <div class="flex items-center gap-3">
                     <button
                         type="button"
-                        on:click=move |_| {
-                            let next = !compressor.get_untracked();
-                            compressor.set(next);
-                            save(|s, x| s.compressor_on = Some(x != 0.0), flag(next));
-                            if !chain(v) {
-                                return;
-                            }
-                            #[cfg(feature = "hydrate")]
-                            audio::with(|c| {
-                                if next {
-                                    for (p, val) in [("threshold", -24.0), ("knee", 30.0), ("ratio", 12.0), ("attack", 0.003), ("release", 0.25)] {
-                                        audio::set_param(&c.compressor, p, val);
-                                    }
-                                } else {
-                                    audio::set_param(&c.compressor, "ratio", 1.0);
-                                }
-                            });
-                        }
+                        on:click=move |_| flip(compressor)
                         class=toggle(compressor, "bg-green-600 text-white hover:bg-green-500")
                     >{label(compressor)}</button>
                     <span class="text-sm text-zinc-400">{move || format!("Compressor: {}", if compressor.get() { "Active" } else { "Off" })}</span>
@@ -1393,11 +1458,7 @@ fn AudioTools(v: V) -> impl IntoView {
                         on:input=move |ev| {
                             let x: f64 = event_target_value(&ev).parse().unwrap_or(0.0);
                             pan.set(x);
-                            save(|s, x| s.pan = Some(x), x);
-                            if chain(v) {
-                                #[cfg(feature = "hydrate")]
-                                audio::with(|c| audio::set_param(&c.panner, "pan", x));
-                            }
+                            sound.changed();
                         }
                         class="flex-1 accent-white"
                     />
@@ -1409,11 +1470,7 @@ fn AudioTools(v: V) -> impl IntoView {
                         type="button"
                         on:click=move |_| {
                             pan.set(0.0);
-                            save(|s, x| s.pan = Some(x), 0.0);
-                            if chain(v) {
-                                #[cfg(feature = "hydrate")]
-                                audio::with(|c| audio::set_param(&c.panner, "pan", 0.0));
-                            }
+                            sound.changed();
                         }
                         class="flex items-center gap-1 text-xs text-zinc-400 hover:text-white transition-colors"
                     >{icons::rotate_ccw("h-3 w-3")}"Center"</button>
@@ -1424,17 +1481,7 @@ fn AudioTools(v: V) -> impl IntoView {
                 <div class="flex items-center gap-3">
                     <button
                         type="button"
-                        on:click=move |_| {
-                            let next = !normalizer.get_untracked();
-                            normalizer.set(next);
-                            save(|s, x| s.normalizer = Some(x != 0.0), flag(next));
-                            if next {
-                                stop_watch("gate");
-                                start_normalizer();
-                            } else {
-                                stop_watch("normalizer");
-                            }
-                        }
+                        on:click=move |_| flip(normalizer)
                         class=toggle(normalizer, "bg-blue-600 text-white hover:bg-blue-500")
                     >{label(normalizer)}</button>
                     <span class="text-xs text-zinc-500">"Auto-adjusts gain to target consistent loudness"</span>
@@ -1448,16 +1495,7 @@ fn AudioTools(v: V) -> impl IntoView {
                 <div class="flex items-center gap-3">
                     <button
                         type="button"
-                        on:click=move |_| {
-                            let next = !gate.get_untracked();
-                            gate.set(next);
-                            save(|s, x| s.noise_gate = Some(x != 0.0), flag(next));
-                            if next {
-                                start_gate();
-                            } else {
-                                stop_watch("gate");
-                            }
-                        }
+                        on:click=move |_| flip(gate)
                         class=toggle(gate, "bg-orange-600 text-white hover:bg-orange-500")
                     >{label(gate)}</button>
                     <span class="text-xs text-zinc-500">"Mute below threshold"</span>
@@ -1470,7 +1508,7 @@ fn AudioTools(v: V) -> impl IntoView {
                         on:input=move |ev| {
                             let x: f64 = event_target_value(&ev).parse().unwrap_or(0.05);
                             threshold.set(x);
-                            save(|s, x| s.noise_gate_threshold = Some(x), x);
+                            sound.changed();
                         }
                         class="flex-1 accent-white"
                     />
@@ -1485,29 +1523,7 @@ fn AudioTools(v: V) -> impl IntoView {
                 <div class="flex items-center gap-3">
                     <button
                         type="button"
-                        on:click=move |_| {
-                            let next = !karaoke.get_untracked();
-                            karaoke.set(next);
-                            save(|s, x| s.karaoke = Some(x != 0.0), flag(next));
-                            if !chain(v) {
-                                return;
-                            }
-                            #[cfg(feature = "hydrate")]
-                            audio::with(|c| {
-                                if next {
-                                    let dest = audio::destination(c);
-                                    audio::disconnect(&c.panner, std::slice::from_ref(&dest));
-                                    audio::connect(&c.panner, &c.splitter, &[]);
-                                    audio::connect(&c.splitter, &c.kl, &[0.into()]);
-                                    audio::connect(&c.splitter, &c.kr, &[1.into()]);
-                                    audio::connect(&c.kl, &c.merger, &[0.into(), 0.into()]);
-                                    audio::connect(&c.kr, &c.merger, &[0.into(), 0.into()]);
-                                    audio::connect(&c.merger, &dest, &[]);
-                                } else {
-                                    audio::karaoke_off(c);
-                                }
-                            });
-                        }
+                        on:click=move |_| flip(karaoke)
                         class=toggle(karaoke, "bg-purple-600 text-white hover:bg-purple-500")
                     >{label(karaoke)}</button>
                     <span class="text-xs text-zinc-500">"Phase-cancels center-panned audio (vocals)"</span>
@@ -1799,6 +1815,21 @@ mod tests {
         assert_eq!(parse_time("1:02:05"), Some(3725.0));
         assert_eq!(parse_time("75"), None);
         assert_eq!(parse_time("a:b"), None);
+    }
+
+    #[test]
+    fn sound_tools_are_only_used_when_one_is_set() {
+        let read = |raw: &str| serde_json::from_str::<AudioPrefs>(raw).unwrap();
+        assert!(!read("{}").changes_sound());
+        assert!(
+            !read(r#"{"gain":1,"pan":0,"karaoke":false,"noiseGateThreshold":0.1}"#).changes_sound()
+        );
+        assert!(read(r#"{"gain":1.5}"#).changes_sound());
+        assert!(read(r#"{"pan":-0.5}"#).changes_sound());
+        assert!(read(r#"{"normalizer":true}"#).changes_sound());
+        assert_eq!(preset_name(&[0.0; 10]), "Flat");
+        assert_eq!(preset_name(&EQ_PRESETS[1].1), "Rock");
+        assert_eq!(preset_name(&[1.0; 10]), "Custom");
     }
 
     #[test]

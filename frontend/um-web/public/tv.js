@@ -68,7 +68,7 @@
 
   // The topmost open pop-up, if any: navigation stays inside it.
   function openDialog() {
-    var all = document.querySelectorAll('[role=dialog],[aria-modal=true],.fixed.inset-0.z-50');
+    var all = document.querySelectorAll('[role=dialog],[aria-modal=true],[data-tv-box],.fixed.inset-0.z-50');
     for (var i = all.length - 1; i >= 0; i--) {
       if (visible(all[i]) && !all[i].querySelector("video")) return all[i];
     }
@@ -226,7 +226,7 @@
         (dlg.contains(document.activeElement) ? document.activeElement : dlg)
           .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       } finally { synthetic = false; }
-      setTimeout(function () { if (openDialog() === dlg) { var c = dlg.querySelector('[aria-label*="lose" i],button'); if (c) c.click(); } }, 150);
+      setTimeout(function () { if (openDialog() === dlg) { var c = dlg.querySelector('[aria-label*="lose" i]') || dlg.querySelector("button"); if (c) c.click(); } }, 150);
       highlight(null);
       return;
     }
@@ -237,7 +237,7 @@
       return;
     }
     if (inPlayer()) {
-      if (current && document.contains(current)) { current.classList.remove("tv-focus"); current.blur(); current = null; return; }
+      if (current && document.contains(current) && visible(current)) { current.classList.remove("tv-focus"); current.blur(); current = null; return; }
       leavePlayer();
       return;
     }
@@ -285,11 +285,17 @@
         case "stop": leavePlayer(); break;
         case "back": back(); break;
         case "ok":
-          if (controlHighlighted) { if (!/^(A|BUTTON)$/.test(current.tagName)) current.click(); else return; }
+          // A focused button answers OK itself; the play button lets go of the focus when pressed.
+          if (controlHighlighted) { if (/^(A|BUTTON|SELECT)$/.test(current.tagName) && active === current) return; current.click(); }
           else playerKey("k");
           break;
         case "left": case "right":
-          if (controlHighlighted) move(action);
+          // A slider in the tools panel moves; its neighbours are above and below it.
+          if (controlHighlighted && current.type === "range" && current.closest("[data-tv-box]")) {
+            if (action === "right") current.stepUp(); else current.stepDown();
+            current.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          else if (controlHighlighted) move(action);
           // Right skips 30 s ahead (the player's Shift+Right), Left goes back 10 s.
           else if (action === "right") playerKey("ArrowRight", true);
           else { wakeControls(); return; } // the player's own 10-second step back

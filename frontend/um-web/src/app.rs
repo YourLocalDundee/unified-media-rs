@@ -51,6 +51,11 @@ pub fn App() -> impl IntoView {
     crate::prefs::provide_prefs();
     // The service worker the reference registered for push and the offline page.
     Effect::new(|_| register_service_worker());
+    #[cfg(feature = "hydrate")]
+    for name in ["fullscreenchange", "webkitfullscreenchange"] {
+        let handle = window_event_listener_untyped(name, |_| pages::player::tell_shell());
+        on_cleanup(move || handle.remove());
+    }
     view! {
         <Stylesheet id="leptos" href="/pkg/um-web.css" />
         <Title text="Unified Media" />

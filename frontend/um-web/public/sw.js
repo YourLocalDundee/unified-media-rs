@@ -193,7 +193,11 @@ self.addEventListener('notificationclick', event => {
       }
       for (const client of clientList) {
         if ('navigate' in client && 'focus' in client) {
-          return client.navigate(targetUrl).then(navigated => (navigated || client).focus())
+          // A tab this worker does not control (a forced reload) refuses: open a new one.
+          return client
+            .navigate(targetUrl)
+            .then(navigated => (navigated || client).focus())
+            .catch(() => self.clients.openWindow(targetUrl))
         }
       }
       if (self.clients.openWindow) return self.clients.openWindow(targetUrl)
