@@ -26,6 +26,7 @@ struct StubClient {
     /// What it lists: hash and content path.
     listed: Vec<(&'static str, String)>,
     fails: bool,
+    listing_fails: bool,
 }
 
 impl StubClient {
@@ -34,6 +35,7 @@ impl StubClient {
             deleted: Mutex::new(Vec::new()),
             listed: Vec::new(),
             fails: false,
+            listing_fails: false,
         }
     }
 
@@ -42,6 +44,7 @@ impl StubClient {
             deleted: Mutex::new(Vec::new()),
             listed: Vec::new(),
             fails: true,
+            listing_fails: false,
         }
     }
 
@@ -53,6 +56,9 @@ impl StubClient {
 #[async_trait]
 impl DownloadClient for StubClient {
     async fn torrents(&self, _filter: &TorrentFilter) -> Result<Vec<Torrent>> {
+        if self.listing_fails {
+            return Err(DownloadError::Login("client unreachable".to_owned()));
+        }
         Ok(self
             .listed
             .iter()
@@ -504,6 +510,37 @@ async fn a_download_client_that_fails_is_reported_and_the_purge_finishes() {
         count(db.pool(), "SELECT COUNT(*) FROM media_items").await,
         0
     );
+}
+
+/// Without the list nothing says what else a torrent holds, so none is deleted.
+#[tokio::test]
+async fn torrents_are_left_alone_when_the_client_cannot_list_them() {
+    let db = TestDb::new().await.expect("db");
+    insert_item(
+        db.pool(),
+        "m1",
+        "movie",
+        "Arrival",
+        Some(329865),
+        None,
+        None,
+    )
+    .await;
+    seed_grab_history(db.pool(), 329865, "movie", &["hash-a"]).await;
+
+    let client = StubClient {
+        listing_fails: true,
+        ..StubClient::new()
+    };
+    let roots = MediaRoots::parse("/media/movies");
+    let summary = purge_media_item(db.pool(), &roots, Some(&client), "m1")
+        .await
+        .expect("purge")
+        .expect("summary");
+
+    assert!(client.deleted().is_empty());
+    assert!(summary.errors[0].starts_with("torrent list:"));
+    assert_eq!(summary.rows_deleted, 1);
 }
 
 /// No client configured at all: say so, rather than pretending there was nothing to delete.
