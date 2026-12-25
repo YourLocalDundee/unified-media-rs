@@ -658,6 +658,28 @@ fn ThemeSection() -> impl IntoView {
             active.set(theme::initial());
         }
     });
+    // Another tab picked, added or removed a theme: show it here too. The picker in the header of
+    // that tab has already saved it.
+    #[cfg(feature = "hydrate")]
+    {
+        let handle =
+            window_event_listener(leptos::ev::storage, move |e| match e.key().as_deref() {
+                Some("unified-theme") => {
+                    if let Some(id) = e.new_value().filter(|id| !id.is_empty()) {
+                        active.set(id);
+                    }
+                }
+                Some("unified-custom-themes") => {
+                    let saved = theme::load_custom();
+                    for t in &saved {
+                        theme::inject(&t.id, &theme::custom_css(&t.id, &t.colors));
+                    }
+                    custom.set(saved);
+                }
+                _ => {}
+            });
+        on_cleanup(move || handle.remove());
+    }
     let select_theme = move |id: String| {
         theme::apply(&id);
         active.set(id);

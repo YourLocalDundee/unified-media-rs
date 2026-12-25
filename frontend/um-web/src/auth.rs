@@ -15,6 +15,9 @@ pub struct AuthUser {
     pub username: String,
     pub display_name: Option<String>,
     pub role: String,
+    /// Signed in with a temporary password. Every gated route refuses until it is replaced.
+    #[serde(default)]
+    pub requires_password_change: bool,
 }
 
 impl AuthUser {
@@ -64,4 +67,21 @@ pub fn use_auth() -> Auth {
 pub async fn logout() {
     let _ = api::write::<serde_json::Value>(api::Method::Post, "/api/auth/logout", None).await;
     crate::browser::reload_to("/");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_temporary_password_is_read_from_the_viewer_and_absent_means_none() {
+        let viewer = |extra: &str| -> AuthUser {
+            serde_json::from_str(&format!(
+                r#"{{"userId":"u1","username":"joe","displayName":null,"role":"user"{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(viewer(r#","requiresPasswordChange":true"#).requires_password_change);
+        assert!(!viewer("").requires_password_change);
+    }
 }

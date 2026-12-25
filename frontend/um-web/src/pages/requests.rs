@@ -166,7 +166,7 @@ fn RequestsPage(all: Resource<Result<Vec<Request>, api::ApiError>>) -> impl Into
                     {move || all.get().map(|result| match result {
                         Err(err) => view! { <crate::ui::ErrorNote message=err.to_string() /> }.into_any(),
                         Ok(rows) => {
-                            let user = auth.current().unwrap_or(AuthUser { user_id: String::new(), username: String::new(), display_name: None, role: String::new() });
+                            let user = auth.current().unwrap_or(AuthUser { user_id: String::new(), username: String::new(), display_name: None, role: String::new(), requires_password_change: false });
                             view! { <RequestsBody rows=rows filter=filter user=user /> }.into_any()
                         }
                     })}

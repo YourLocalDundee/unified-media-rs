@@ -76,7 +76,8 @@ pub fn Offline() -> impl IntoView {
 }
 
 /// A page only admins see: the reference redirected everyone else home; here they get the same
-/// "not found" a guessed URL gets, rendered by the page instead of a redirect.
+/// "not found" a guessed URL gets, rendered by the page instead of a redirect. An account owing a
+/// password change is sent to make it, as on every signed-in page.
 #[component]
 pub fn AdminOnly(children: ChildrenFn) -> impl IntoView {
     let auth = crate::auth::use_auth();
@@ -85,7 +86,9 @@ pub fn AdminOnly(children: ChildrenFn) -> impl IntoView {
         <Suspense fallback=|| view! { <crate::ui::Loading /> }>
             {move || {
                 auth.user.get().map(|user| {
-                    if user.is_some_and(|u| u.is_admin()) {
+                    if user.as_ref().is_some_and(|u| u.requires_password_change) {
+                        view! { <leptos_router::components::Redirect path="/change-password" /> }.into_any()
+                    } else if user.is_some_and(|u| u.is_admin()) {
                         children.with_value(|c| c()).into_any()
                     } else {
                         view! { <NotFound /> }.into_any()
@@ -105,7 +108,9 @@ pub fn SignedIn(children: ChildrenFn) -> impl IntoView {
         <Suspense fallback=|| view! { <crate::ui::Loading /> }>
             {move || {
                 auth.user.get().map(|user| {
-                    if user.is_some() {
+                    if user.as_ref().is_some_and(|u| u.requires_password_change) {
+                        view! { <leptos_router::components::Redirect path="/change-password" /> }.into_any()
+                    } else if user.is_some() {
                         children.with_value(|c| c()).into_any()
                     } else {
                         view! { <leptos_router::components::Redirect path="/" /> }.into_any()

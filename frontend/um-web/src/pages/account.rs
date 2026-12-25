@@ -37,11 +37,11 @@ fn page(
     }
 }
 
-fn eye_input(value: RwSignal<String>, placeholder: &'static str) -> impl IntoView {
+fn eye_input(value: RwSignal<String>, placeholder: &'static str, autofocus: bool) -> impl IntoView {
     let show = RwSignal::new(false);
     view! {
         <div class="relative">
-            <input type=move || if show.get() { "text" } else { "password" } required bind:value=value placeholder=placeholder class=format!("{FIELD} pr-10 text-foreground") />
+            <input type=move || if show.get() { "text" } else { "password" } required autofocus=autofocus bind:value=value placeholder=placeholder class=format!("{FIELD} pr-10 text-foreground") />
             <button type="button" on:click=move |_| show.update(|s| *s = !*s) class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                 {move || if show.get() { icons::eye_off("h-4 w-4").into_any() } else { icons::eye("h-4 w-4").into_any() }}
             </button>
@@ -232,12 +232,12 @@ pub fn ResetPassword() -> impl IntoView {
             <form class="space-y-5" on:submit=move |ev| { ev.prevent_default(); submit(); }>
                 <div>
                     <label class="block text-sm font-medium text-foreground mb-1.5">"New Password"</label>
-                    {eye_input(password, "••••••••")}
+                    {eye_input(password, "••••••••", true)}
                     {move || (!password.get().is_empty()).then(|| rule_list(rules()))}
                 </div>
                 <div>
                     <label class="block text-sm font-medium text-foreground mb-1.5">"Confirm New Password"</label>
-                    {eye_input(confirm, "••••••••")}
+                    {eye_input(confirm, "••••••••", false)}
                     {match_note(password, confirm)}
                 </div>
                 {move || (!error.get().is_empty()).then(|| view! { <div class="rounded-lg bg-red-400/10 px-3 py-2 text-sm text-red-400">{error.get()}</div> })}
@@ -258,7 +258,6 @@ pub fn ResetPassword() -> impl IntoView {
 
 #[component]
 pub fn ChangePassword() -> impl IntoView {
-    let navigate = use_navigate();
     let current = RwSignal::new(String::new());
     let new_pw = RwSignal::new(String::new());
     let confirm = RwSignal::new(String::new());
@@ -294,12 +293,13 @@ pub fn ChangePassword() -> impl IntoView {
         error.set(String::new());
         field_errors.set(Vec::new());
         let body = json!({ "currentPassword": current.get_untracked(), "newPassword": new_pw.get_untracked() });
-        let navigate = navigate.clone();
         leptos::task::spawn_local(async move {
             match api::post::<Value>("/api/auth/change-password", body).await {
                 Ok(_) => {
                     success.set(true);
-                    crate::browser::after(1500, move || navigate("/", Default::default()));
+                    // A full load, so the viewer is fetched again: the one held here still owes
+                    // the change, and every signed-in page would send it back to this one.
+                    crate::browser::after(1500, || crate::browser::reload_to("/"));
                 }
                 Err(e) => {
                     let (msg, list) = reasons(&e, "Failed to change password.");
@@ -311,7 +311,6 @@ pub fn ChangePassword() -> impl IntoView {
         });
     };
     let body = move || {
-        let submit = submit.clone();
         if success.get() {
             return view! {
                 <div class="text-center">
@@ -326,11 +325,11 @@ pub fn ChangePassword() -> impl IntoView {
             <form class="space-y-5" on:submit=move |ev| { ev.prevent_default(); submit(); }>
                 <div>
                     <label class="block text-sm font-medium text-foreground mb-1.5">"Current Password"</label>
-                    {eye_input(current, "")}
+                    {eye_input(current, "", false)}
                 </div>
                 <div>
                     <label class="block text-sm font-medium text-foreground mb-1.5">"New Password"</label>
-                    {eye_input(new_pw, "")}
+                    {eye_input(new_pw, "", false)}
                     {move || (!new_pw.get().is_empty()).then(|| rule_list(rules()))}
                 </div>
                 <div>
