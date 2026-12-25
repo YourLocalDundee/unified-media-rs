@@ -1618,7 +1618,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         let t = v.time();
         if t >= end {
             intro_done.set_value(true);
-        } else if in_intro(t, start, end) {
+        } else if in_intro(t, start, end) && v.duration() > end {
+            // A stream still being converted is only as long as what is ready; until the end of
+            // the opening is, it plays on.
             intro_done.set_value(true);
             seek_to(end);
         }
