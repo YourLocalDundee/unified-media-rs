@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::cache::{FIVE_MINUTES, HOUR};
 use super::{text_or_null, urlencode, Result, TmdbClient};
 
 /// One row of a browse feed, normalized across `/search/movie`, `/search/tv` and the trending
@@ -302,10 +303,13 @@ impl TmdbClient {
     }
 
     async fn search_page(&self, endpoint: &str, query: &str, page: i64) -> Result<ListResponse> {
-        self.get(&format!(
-            "{endpoint}?query={}&page={page}&include_adult=false",
-            urlencode(query)
-        ))
+        self.get_kept(
+            &format!(
+                "{endpoint}?query={}&page={page}&include_adult=false",
+                urlencode(query)
+            ),
+            FIVE_MINUTES,
+        )
         .await
     }
 
@@ -363,7 +367,7 @@ impl TmdbClient {
         if let Some(min) = min_rating.filter(|m| *m > 0) {
             query.push_str(&format!("&vote_average.gte={min}"));
         }
-        let response: ListResponse = self.get(&query).await?;
+        let response: ListResponse = self.get_kept(&query, HOUR).await?;
         Ok(SearchPage {
             results: response
                 .results
@@ -410,10 +414,10 @@ impl TmdbClient {
     /// A trending, popular or top-rated feed.
     pub async fn trending(&self, category: TrendingCategory, page: i64) -> Result<SearchPage> {
         let response: ListResponse = self
-            .get(&format!(
-                "{}?language=en-US&page={page}",
-                category.endpoint()
-            ))
+            .get_kept(
+                &format!("{}?language=en-US&page={page}", category.endpoint()),
+                HOUR,
+            )
             .await?;
 
         let is_tv = category.is_tv();

@@ -10,18 +10,23 @@
 
 pub mod arcs;
 pub mod browse;
+mod cache;
 pub mod detail;
 
 use std::collections::HashMap;
+use std::sync::{Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 use tracing::warn;
 
 pub use arcs::{flatten_arc_groups, select_arc_group, ArcEpisode, SeriesArc};
+use cache::{ResponseCache, DAY};
+
 pub use browse::{CollectionSearchResult, SearchKind, SearchPage, SearchResult, TrendingCategory};
 pub use detail::{EpisodeDetail, MovieDetail, TvDetail};
 
@@ -199,6 +204,8 @@ pub struct TmdbClient {
     token: String,
     base: String,
     timeout: Duration,
+    /// `None` asks TMDB every time.
+    cache: Option<StdMutex<ResponseCache>>,
     /// Arc structure is static per series, so the two-step episode-group resolution runs once per
     /// series per process. Failures are deliberately not cached, so a transient error retries.
     arc_cache: Mutex<HashMap<i64, Vec<SeriesArc>>>,
@@ -211,6 +218,7 @@ impl TmdbClient {
             token: token.into(),
             base: BASE.to_string(),
             timeout: REQUEST_TIMEOUT,
+            cache: Some(StdMutex::new(ResponseCache::new())),
             arc_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -236,7 +244,39 @@ impl TmdbClient {
         self
     }
 
+    /// Ask TMDB every time instead of reusing answers.
+    ///
+    /// For background jobs: they come round to a title hours apart and are looking for what has
+    /// changed. The old app's were not cached either, since Next caches only inside a request.
+    pub fn without_cache(mut self) -> Self {
+        self.cache = None;
+        self
+    }
+
+    /// `GET` a path, reusing an answer from the last day.
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.get_kept(path, DAY).await
+    }
+
+    /// `GET` a path, reusing an answer younger than the time it was kept for.
+    ///
+    /// Only an answer that succeeded and could be read is kept, so a failure is asked again.
+    async fn get_kept<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        keep: Duration,
+    ) -> Result<T> {
+        if let Some(cache) = &self.cache {
+            let cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            // Read by another type than the one it was stored for, it may not decode: ask then.
+            if let Some(answer) = cache
+                .get(path, Instant::now())
+                .and_then(|body| serde_json::from_str(body).ok())
+            {
+                return Ok(answer);
+            }
+        }
+
         let response = self
             .http
             .get(format!("{}{path}", self.base))
@@ -254,7 +294,16 @@ impl TmdbClient {
             });
         }
         let body = response.text().await?;
-        serde_json::from_str(&body).map_err(|e| TmdbError::Decode(e.to_string()))
+        let answer = serde_json::from_str(&body).map_err(|e| TmdbError::Decode(e.to_string()))?;
+        if let Some(cache) = &self.cache {
+            cache.lock().unwrap_or_else(PoisonError::into_inner).insert(
+                path,
+                body,
+                keep,
+                Instant::now(),
+            );
+        }
+        Ok(answer)
     }
 
     /// Best match for a movie title, or `None` when there is none.
@@ -524,5 +573,48 @@ mod tests {
         assert_eq!(urlencode("one piece"), "one%20piece");
         assert_eq!(urlencode("Fate/Zero"), "Fate%2FZero");
         assert_eq!(urlencode("Ne Zha 2"), "Ne%20Zha%202");
+    }
+}
+
+#[cfg(test)]
+mod cache_times {
+    use super::cache::{FIVE_MINUTES, HOUR};
+    use super::*;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn each_call_is_kept_as_long_as_the_old_app_kept_it() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"id":1,"results":[],"total_results":0,"total_pages":1,"page":1}"#,
+            ))
+            .mount(&server)
+            .await;
+        let tmdb =
+            TmdbClient::new("secret-token", reqwest::Client::new()).with_base_url(server.uri());
+        tmdb.search("dune", SearchKind::Movie, 1).await.unwrap();
+        tmdb.trending(TrendingCategory::Trending, 1).await.unwrap();
+        tmdb.discover(false, None, "popularity", "desc", None, None, 1)
+            .await
+            .unwrap();
+        tmdb.movie(1).await.unwrap();
+
+        let cache = tmdb.cache.as_ref().unwrap().lock().unwrap();
+        for (path, kept) in [
+            (
+                "/search/movie?query=dune&page=1&include_adult=false",
+                FIVE_MINUTES,
+            ),
+            ("/trending/all/week?language=en-US&page=1", HOUR),
+            (
+                "/discover/movie?language=en-US&page=1&sort_by=popularity.desc&include_adult=false",
+                HOUR,
+            ),
+            ("/movie/1?language=en-US", DAY),
+        ] {
+            assert_eq!(cache.kept_for(path), Some(kept), "{path}");
+        }
     }
 }

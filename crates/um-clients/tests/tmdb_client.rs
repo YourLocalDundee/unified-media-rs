@@ -275,3 +275,68 @@ async fn a_null_in_one_result_does_not_lose_the_page() {
     let movie = client.search_movie("x", None).await.expect("a match");
     assert_eq!((movie.id, movie.overview.as_str()), (1, ""));
 }
+
+/// How many requests the mock server has had.
+async fn asked(server: &MockServer) -> usize {
+    server.received_requests().await.expect("recorded").len()
+}
+
+#[tokio::test]
+async fn a_second_look_at_a_title_does_not_ask_tmdb_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/movie/603"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"id":603,"title":"The Matrix"}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/movie/604"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":604}"#))
+        .mount(&server)
+        .await;
+
+    let tmdb = client(&server);
+    let first = tmdb.movie(603).await.expect("first");
+    assert_eq!(tmdb.movie(603).await.expect("second"), first);
+    assert_eq!(asked(&server).await, 1);
+    // Another title is another answer.
+    assert_eq!(tmdb.movie(604).await.expect("other").id, 604);
+    assert_eq!(asked(&server).await, 2);
+
+    let tmdb = client(&server).without_cache();
+    tmdb.movie(603).await.expect("first");
+    tmdb.movie(603).await.expect("second");
+    assert_eq!(asked(&server).await, 4);
+}
+
+#[tokio::test]
+async fn a_failure_is_not_remembered() {
+    let server = MockServer::start().await;
+    // An error status, then an answer that cannot be read, then a good one.
+    for reply in [
+        ResponseTemplate::new(500),
+        ResponseTemplate::new(200).set_body_string("<html>"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/movie/603"))
+            .respond_with(reply)
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/movie/603"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":603}"#))
+        .mount(&server)
+        .await;
+
+    let tmdb = client(&server);
+    assert!(matches!(
+        tmdb.movie(603).await,
+        Err(TmdbError::Http { status: 500, .. })
+    ));
+    assert!(matches!(tmdb.movie(603).await, Err(TmdbError::Decode(_))));
+    assert_eq!(tmdb.movie(603).await.expect("recovered").id, 603);
+}

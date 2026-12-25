@@ -64,7 +64,8 @@ impl Config {
             .build()?;
 
         let downloads = ConfiguredClient::from_env(http.clone());
-        let tmdb = env("TMDB_ACCESS_TOKEN").map(|token| TmdbClient::new(token, http.clone()));
+        let tmdb = env("TMDB_ACCESS_TOKEN")
+            .map(|token| TmdbClient::new(token, http.clone()).without_cache());
         // From the settings table, not the environment: it is set from the admin page.
         let trakt = queries::settings::get(pool, "trakt_client_id")
             .await?
