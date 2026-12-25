@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{self, ApiError};
 use crate::icons;
-use crate::ui::{load_failed, LoadError};
+use crate::ui::{load_failed, LoadError, Pager};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,6 +85,15 @@ fn page_or_error(answer: Result<HistoryPage, ApiError>) -> Result<HistoryPage, S
     }
 }
 
+/// An empty list: nothing watched at all, or nothing under the chosen filter.
+fn nothing_here(filter: &str) -> String {
+    match filter {
+        "all" => "No watch history yet. Start watching something!".into(),
+        "completed" => "Nothing finished yet.".into(),
+        other => format!("No {other} in your watch history."),
+    }
+}
+
 #[component]
 pub fn History() -> impl IntoView {
     let page = RwSignal::new(1i64);
@@ -130,7 +139,7 @@ pub fn History() -> impl IntoView {
                         return view! {
                             <div class="flex flex-col items-center py-16 text-muted-foreground gap-3">
                                 {icons::clock("h-10 w-10 opacity-30")}
-                                <p class="text-sm">"No watch history yet. Start watching something!"</p>
+                                <p class="text-sm">{nothing_here(filter.get_untracked())}</p>
                             </div>
                         }
                             .into_any();
@@ -158,7 +167,7 @@ pub fn History() -> impl IntoView {
                                                     <span class="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">{format!("S{s}E{e}")}</span>
                                                 })}
                                                 {if done {
-                                                    icons::check_circle2("h-3.5 w-3.5 text-green-400 flex-shrink-0").into_any()
+                                                    icons::check_circle2("h-3.5 w-3.5 text-green-400 [[data-theme=light]_&]:text-green-700 flex-shrink-0").into_any()
                                                 } else {
                                                     pct.map(|p| view! { <span class="text-xs text-muted-foreground">{format!("{p}%")}</span> }).into_any()
                                                 }}
@@ -179,18 +188,7 @@ pub fn History() -> impl IntoView {
                                 }
                             }).collect_view()}
                         </div>
-                        {(pages > 1).then(|| view! {
-                            <div class="flex justify-center gap-1">
-                                {(1..=pages).map(|p| view! {
-                                    <button
-                                        on:click=move |_| page.set(p)
-                                        class=move || format!("rounded px-3 py-1 text-sm {}", if page.get() == p { "bg-primary text-primary-foreground" } else { "bg-muted hover:bg-muted/80" })
-                                    >
-                                        {p}
-                                    </button>
-                                }).collect_view()}
-                            </div>
-                        })}
+                        <Pager pages=pages page=page />
                     }
                         .into_any()
                 }
@@ -202,6 +200,12 @@ pub fn History() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_filter_is_not_an_empty_history() {
+        assert!(nothing_here("all").contains("yet"));
+        assert_eq!(nothing_here("movies"), "No movies in your watch history.");
+    }
 
     #[test]
     fn a_failed_load_is_not_an_empty_history() {
