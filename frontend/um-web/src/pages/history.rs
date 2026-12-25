@@ -6,7 +6,9 @@ use leptos::prelude::*;
 use leptos_meta::Title;
 use serde::{Deserialize, Serialize};
 
-use crate::{api, icons};
+use crate::api::{self, ApiError};
+use crate::icons;
+use crate::ui::{load_failed, LoadError};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -65,8 +67,22 @@ fn when(ms: i64) -> String {
         if day(&d) == day(&yesterday) {
             return format!("Yesterday, {}", time());
         }
+        let opts = js_sys::Object::new();
+        for (part, style) in [("month", "short"), ("day", "numeric"), ("year", "numeric")] {
+            let _ = js_sys::Reflect::set(&opts, &part.into(), &style.into());
+        }
+        String::from(d.to_locale_date_string("default", &opts))
     }
+    #[cfg(not(feature = "hydrate"))]
     crate::ui::date(ms)
+}
+
+/// The page to draw: signed out there is no history, any other refusal is a failure to say so.
+fn page_or_error(answer: Result<HistoryPage, ApiError>) -> Result<HistoryPage, String> {
+    match answer {
+        Err(e) if e.status == 401 => Ok(HistoryPage::default()),
+        other => other.map_err(|e| load_failed("your watch history", &e)),
+    }
 }
 
 #[component]
@@ -106,7 +122,10 @@ pub fn History() -> impl IntoView {
             {move || match data.get() {
                 None => view! { <div class="flex justify-center py-16">{icons::loader2("h-6 w-6 animate-spin text-muted-foreground")}</div> }.into_any(),
                 Some(result) => {
-                    let d = result.unwrap_or_default();
+                    let d = match page_or_error(result) {
+                        Ok(d) => d,
+                        Err(message) => return view! { <LoadError message=message on_retry=Callback::new(move |_| data.refetch()) /> }.into_any(),
+                    };
                     if d.events.is_empty() {
                         return view! {
                             <div class="flex flex-col items-center py-16 text-muted-foreground gap-3">
@@ -177,5 +196,29 @@ pub fn History() -> impl IntoView {
                 }
             }}
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_load_is_not_an_empty_history() {
+        let refused = |status| {
+            page_or_error(Err(ApiError {
+                status,
+                message: String::new(),
+            }))
+        };
+        assert_eq!(
+            refused(500).err().as_deref(),
+            Some("Could not load your watch history.")
+        );
+        assert_eq!(refused(401).map(|p| p.events.len()), Ok(0));
+        assert_eq!(
+            page_or_error(Ok(HistoryPage::default())).map(|p| p.total),
+            Ok(0)
+        );
     }
 }
