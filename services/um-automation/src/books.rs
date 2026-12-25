@@ -105,6 +105,12 @@ async fn held_hashes(pool: &SqlitePool) -> anyhow::Result<HashSet<String>> {
     Ok(held)
 }
 
+/// Whether a release may be grabbed. One without a hash cannot be found again in the download
+/// client, so it would be taken for missing and grabbed again on every run.
+fn is_usable(hash: &str, blocked: &HashSet<String>, held: &HashSet<String>) -> bool {
+    !hash.is_empty() && !blocked.contains(hash) && !held.contains(hash)
+}
+
 /// The best release for `book` that is neither blocked nor held by another book.
 async fn find_release(
     indexer: &IndexerService,
@@ -116,10 +122,7 @@ async fn find_release(
     let results: Vec<SearchResult> = search(indexer, book, format)
         .await
         .into_iter()
-        .filter(|result| {
-            let hash = release_hash(result);
-            !blocked.contains(&hash) && !held.contains(&hash)
-        })
+        .filter(|result| is_usable(&release_hash(result), blocked, held))
         .collect();
     let releases: Vec<BookRelease<'_>> = results
         .iter()
@@ -360,9 +363,12 @@ async fn import(
 }
 
 /// The client's states for a download getting nothing: no data flowing, or still waiting for the
-/// torrent's metadata from peers that never come.
+/// torrent's metadata from peers that never come. One that stopped on an error gets nothing either.
 fn is_stalled(state: &str) -> bool {
-    matches!(state, "stalledDL" | "metaDL")
+    matches!(
+        state,
+        "stalledDL" | "metaDL" | "forcedMetaDL" | "error" | "missingFiles"
+    )
 }
 
 /// Stalled downloads must not hold up the rest. Each is searched for a live release, and swapped
@@ -469,6 +475,26 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn a_release_that_could_not_be_found_again_is_never_grabbed() {
+        let (blocked, held) = (
+            HashSet::from(["bad".to_owned()]),
+            HashSet::from(["mine".to_owned()]),
+        );
+        assert!(is_usable("aabb", &blocked, &held));
+        for hash in ["", "bad", "mine"] {
+            assert!(!is_usable(hash, &blocked, &held), "{hash:?}");
+        }
+    }
+
+    #[test]
+    fn a_download_that_stopped_on_an_error_is_replaced_like_a_stalled_one() {
+        for state in ["error", "missingFiles", "stalledDL", "metaDL"] {
+            assert!(is_stalled(state), "{state}");
+        }
+        assert!(!is_stalled("downloading") && !is_stalled("uploading"));
     }
 
     #[test]
