@@ -38,6 +38,22 @@ pub(crate) fn normalise(text: &str) -> String {
     out
 }
 
+/// What a title is ordered by: lowercase with accents folded, so "Édith" sits with the Es and not
+/// after Z, where the bare character codes would put it.
+pub fn sort_key(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.to_lowercase().chars() {
+        match c {
+            '\u{300}'..='\u{36f}' => {}
+            _ => match fold(c) {
+                Some(folded) => out.push_str(folded),
+                None => out.push(c),
+            },
+        }
+    }
+    out
+}
+
 /// The plain letter for every accented Latin letter that Unicode splits into a letter and marks,
 /// and for the ligatures and `ø` the reference spells out.
 fn fold(c: char) -> Option<&'static str> {
@@ -254,5 +270,31 @@ mod tests {
         assert_eq!(item_titles("X", Some(r#"["Y","Z"]"#)), ["X", "Y", "Z"]);
         assert_eq!(item_titles("X", Some("not json")), ["X"]);
         assert_eq!(item_titles("X", None), ["X"]);
+    }
+
+    #[test]
+    fn accented_titles_sort_with_their_plain_letters() {
+        let mut titles = [
+            "Zulu",
+            "Élite",
+            "elf",
+            "Ōkami",
+            "E\u{301}dith",
+            "Oslo",
+            "Amélie",
+        ];
+        titles.sort_by_key(|t| sort_key(t));
+        assert_eq!(
+            titles,
+            [
+                "Amélie",
+                "E\u{301}dith",
+                "elf",
+                "Élite",
+                "Ōkami",
+                "Oslo",
+                "Zulu"
+            ]
+        );
     }
 }

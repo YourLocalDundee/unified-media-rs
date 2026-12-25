@@ -105,10 +105,17 @@ pub async fn media_title(pool: &SqlitePool, media_id: &str) -> Result<Option<Str
     Ok(row)
 }
 
-/// How far a user is into one item, in ticks; 0 when they have not started it.
+/// How far a user is into one item, in ticks; 0 when they have not started it, or have finished it.
+///
+/// A finished item keeps the position it was left at, which is its last few minutes, and opening
+/// it there again would show the end. One being watched again is part-way in like any other.
 pub async fn position_ticks(pool: &SqlitePool, user_id: &str, media_id: &str) -> Result<i64> {
     let position: Option<i64> = sqlx::query_scalar(
-        "SELECT position_ticks FROM media_watch_state WHERE user_id = ? AND media_id = ?",
+        "SELECT CASE WHEN w.played = 1 AND w.position_ticks * 20 >= m.runtime_ticks * 19
+                     THEN 0 ELSE w.position_ticks END
+         FROM media_watch_state w
+         LEFT JOIN media_items m ON m.id = w.media_id
+         WHERE w.user_id = ? AND w.media_id = ?",
     )
     .bind(user_id)
     .bind(media_id)
@@ -119,7 +126,7 @@ pub async fn position_ticks(pool: &SqlitePool, user_id: &str, media_id: &str) ->
 
 /// The episode a series' "Watch Now" opens, the reference's `getSeriesResumeEpisode`: the one the
 /// user is part-way through (most recently touched), else the first they have not finished, in
-/// season and episode order. `None` for a series with nothing left, or no episodes.
+/// season and episode order, specials (season 0) last. `None` for a series with nothing left, or no episodes.
 pub async fn series_resume_episode(
     pool: &SqlitePool,
     user_id: Option<&str>,
@@ -148,7 +155,9 @@ pub async fn series_resume_episode(
            ON media_watch_state.media_id = media_items.id AND media_watch_state.user_id = ?
          WHERE media_items.series_id = ? AND media_items.type = 'episode'
            AND COALESCE(media_watch_state.played, 0) = 0
-         ORDER BY media_items.season_number, media_items.episode_number LIMIT 1",
+         ORDER BY COALESCE(media_items.season_number = 0, 0), media_items.season_number,
+                  media_items.episode_number
+         LIMIT 1",
     )
     .bind(user_id)
     .bind(series_id)

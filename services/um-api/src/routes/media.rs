@@ -316,7 +316,10 @@ async fn item_page(
                 .await
                 .ok()
                 .flatten()
-                .or_else(|| episodes.first().map(|e| e.id.clone()));
+                .or_else(|| {
+                    let regular = episodes.iter().find(|e| e.season_number != Some(0));
+                    regular.or(episodes.first()).map(|e| e.id.clone())
+                });
         (episodes, resume)
     } else {
         let playable = item.file_path.is_some().then(|| item.id.clone());
@@ -336,22 +339,37 @@ pub struct ByTmdbQuery {
     ids: Option<String>,
 }
 
-/// `GET /api/media/by-tmdb?ids=1,2,3` — `{ "<tmdbId>": "<library id>" }` for the ones in the
-/// library. Not a reference route: its search and browse pages read this from the database.
-/// At most 200 ids; anything that is not a number is skipped.
+/// `GET /api/media/by-tmdb?ids=movie:603,tv:1399` — `{ "movie:603": "<library id>" }` for the ones
+/// in the library. Not a reference route: its search and browse pages read this from the database.
+/// TMDB numbers movies and shows separately, so an id sent without its type (`603`) matches
+/// either. At most 200 ids; anything that is not one is skipped.
 async fn by_tmdb(State(state): State<Arc<AppState>>, Query(query): Query<ByTmdbQuery>) -> Response {
-    let ids: Vec<i64> = query
-        .ids
-        .unwrap_or_default()
+    let text = query.ids.unwrap_or_default();
+    let asked: Vec<(&str, Option<bool>, i64)> = text
         .split(',')
-        .filter_map(|id| id.trim().parse().ok())
+        .map(str::trim)
+        .filter_map(|asked| {
+            let (tv, id) = match asked.split_once(':') {
+                Some(("movie", id)) => (Some(false), id),
+                Some(("tv", id)) => (Some(true), id),
+                Some(_) => return None,
+                None => (None, asked),
+            };
+            Some((asked, tv, id.parse().ok()?))
+        })
         .take(200)
         .collect();
+    let ids: Vec<i64> = asked.iter().map(|(_, _, id)| *id).collect();
     match um_db::queries::media::ids_by_tmdb(&state.pool, &ids).await {
         Ok(rows) => {
-            let map: serde_json::Map<String, serde_json::Value> = rows
+            let map: serde_json::Map<String, serde_json::Value> = asked
                 .into_iter()
-                .map(|(tmdb, id)| (tmdb.to_string(), serde_json::Value::String(id)))
+                .filter_map(|(asked, tv, id)| {
+                    let (_, row) = rows
+                        .iter()
+                        .find(|(key, _)| key.id == id && tv.is_none_or(|tv| tv == key.tv))?;
+                    Some((asked.to_owned(), serde_json::Value::String(row.clone())))
+                })
                 .collect();
             Json(serde_json::Value::Object(map)).into_response()
         }

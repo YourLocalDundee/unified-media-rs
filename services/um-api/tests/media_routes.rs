@@ -450,3 +450,112 @@ async fn the_library_reads_need_no_session() {
         assert_eq!(status, StatusCode::OK, "{uri} should be public");
     }
 }
+
+#[tokio::test]
+async fn the_library_files_accented_titles_under_their_letter() {
+    let db = TestDb::new().await.expect("test db");
+    for (id, title) in [
+        ("z", "Zodiac"),
+        ("e2", "\u{c9}lite"),
+        ("e1", "Elf"),
+        ("a", "Amour"),
+    ] {
+        insert_item(db.pool(), id, "movie", title, None, None, None, 0).await;
+    }
+    for (sort, expected) in [
+        ("title_asc", ["a", "e1", "e2", "z"]),
+        ("title_desc", ["z", "e2", "e1", "a"]),
+    ] {
+        let response = app(db.pool().clone())
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/media/library?type=movie&sort={sort}"))
+                    .body(Body::empty())
+                    .expect("build request"),
+            )
+            .await
+            .expect("route");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        let body: Value = serde_json::from_slice(&bytes).expect("json");
+        let ids: Vec<_> = body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["id"].as_str().expect("id").to_owned())
+            .collect();
+        assert_eq!(ids, expected, "{sort}");
+    }
+}
+
+/// Specials are season 0, which sorts before the first episode but is not where a show starts.
+#[tokio::test]
+async fn watch_now_opens_the_first_episode_and_not_a_special() {
+    let db = TestDb::new().await.expect("test db");
+    let pool = db.pool();
+    insert_item(pool, "show", "series", "Show", None, None, None, 0).await;
+    for (id, season, episode) in [("special", 0, 1), ("first", 1, 1), ("second", 1, 2)] {
+        insert_item(pool, id, "episode", id, None, None, None, 0).await;
+        sqlx::query(
+            "UPDATE media_items SET series_id = 'show', season_number = ?, episode_number = ?
+             WHERE id = ?",
+        )
+        .bind(season)
+        .bind(episode)
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("place episode");
+    }
+    let next = || um_db::queries::watch::series_resume_episode(pool, Some("u1"), "show");
+    for expected in ["first", "second", "special"] {
+        assert_eq!(next().await.expect("query").as_deref(), Some(expected));
+        um_db::writes::watch::upsert_watch_state(pool, "u1", expected, 0, true, 1)
+            .await
+            .expect("mark played");
+    }
+    // Seen to the end, signed out or in, it starts over at the first episode.
+    let response = app(pool.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/media/items/show/page")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("route");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read body");
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["watchNowId"], "first");
+}
+
+#[tokio::test]
+async fn a_finished_film_opens_at_the_start_and_one_begun_again_where_it_was_left() {
+    let db = TestDb::new().await.expect("test db");
+    let pool = db.pool();
+    insert_item(pool, "film", "movie", "Film", None, None, None, 0).await;
+    sqlx::query("UPDATE media_items SET runtime_ticks = 1000")
+        .execute(pool)
+        .await
+        .expect("set runtime");
+    for (position, played, expected) in [
+        (970, false, 970), // near the end, not yet counted as seen
+        (980, true, 0),
+        (300, false, 300), // watching it again
+        (960, false, 0),
+    ] {
+        um_db::writes::watch::upsert_watch_state(pool, "u1", "film", position, played, 1)
+            .await
+            .expect("record position");
+        assert_eq!(
+            um_db::queries::watch::position_ticks(pool, "u1", "film")
+                .await
+                .expect("query"),
+            expected,
+            "left at {position}"
+        );
+    }
+}

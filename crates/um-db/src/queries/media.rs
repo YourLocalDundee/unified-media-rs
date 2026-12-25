@@ -703,12 +703,12 @@ pub async fn library_page(
     offset: i64,
 ) -> Result<(Vec<MediaItem>, i64)> {
     let order = match sort {
-        "title_desc" => "COALESCE(sort_title, title) COLLATE NOCASE DESC",
-        "year_desc" => "year DESC, COALESCE(sort_title, title) COLLATE NOCASE ASC",
-        "year_asc" => "year ASC, COALESCE(sort_title, title) COLLATE NOCASE ASC",
+        "title_desc" => "COALESCE(sort_title, title) COLLATE TITLE DESC",
+        "year_desc" => "year DESC, COALESCE(sort_title, title) COLLATE TITLE ASC",
+        "year_asc" => "year ASC, COALESCE(sort_title, title) COLLATE TITLE ASC",
         "added_desc" => "added_at DESC",
         "added_asc" => "added_at ASC",
-        _ => "COALESCE(sort_title, title) COLLATE NOCASE ASC",
+        _ => "COALESCE(sort_title, title) COLLATE TITLE ASC",
     };
     let types = match media_type {
         "movie" => "type = 'movie'",
@@ -731,43 +731,83 @@ pub async fn library_page(
     Ok((items, total))
 }
 
-/// Library row ids for TMDB ids, movies and shows only: the reference's `getItemsByTmdbIds`, which
-/// the search and browse pages use to mark what is already in the library.
-pub async fn ids_by_tmdb(pool: &SqlitePool, tmdb_ids: &[i64]) -> Result<Vec<(i64, String)>> {
-    if tmdb_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let marks = vec!["?"; tmdb_ids.len()].join(",");
-    let sql = format!("SELECT tmdb_id, id FROM media_items WHERE tmdb_id IN ({marks}) AND type IN ('movie','series')");
-    let mut query = sqlx::query_as::<_, (i64, String)>(&sql);
-    for id in tmdb_ids {
-        query = query.bind(id);
-    }
-    Ok(query.fetch_all(pool).await?)
+/// A TMDB title. TMDB numbers movies and shows separately, so 1399 alone names one of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TmdbKey {
+    pub tv: bool,
+    pub id: i64,
 }
 
-/// For each TMDB id in the library (movies and shows), whether the user has played it and how far
-/// in they are: `(tmdb_id, played, position_ticks)`. The browse page's watched filter.
-pub async fn watch_by_tmdb(
-    pool: &SqlitePool,
-    user_id: Option<&str>,
-    tmdb_ids: &[i64],
-) -> Result<Vec<(i64, i64, i64)>> {
+/// Library row ids for TMDB ids, movies and shows only: the reference's `getItemsByTmdbIds`, which
+/// the search and browse pages use to mark what is already in the library. A number held by both a
+/// movie and a show answers both rows.
+pub async fn ids_by_tmdb(pool: &SqlitePool, tmdb_ids: &[i64]) -> Result<Vec<(TmdbKey, String)>> {
     if tmdb_ids.is_empty() {
         return Ok(Vec::new());
     }
     let marks = vec!["?"; tmdb_ids.len()].join(",");
     let sql = format!(
-        "SELECT mi.tmdb_id, COALESCE(mws.played, 0), COALESCE(mws.position_ticks, 0)
-         FROM media_items mi
-         LEFT JOIN media_watch_state mws ON mws.media_id = mi.id AND mws.user_id = ?
-         WHERE mi.tmdb_id IN ({marks}) AND mi.type IN ('movie', 'series')"
+        "SELECT type = 'series', tmdb_id, id FROM media_items
+         WHERE tmdb_id IN ({marks}) AND type IN ('movie','series')"
     );
-    let mut query = sqlx::query_as::<_, (i64, i64, i64)>(&sql).bind(user_id);
+    let mut query = sqlx::query_as::<_, (bool, i64, String)>(&sql);
     for id in tmdb_ids {
         query = query.bind(id);
     }
-    Ok(query.fetch_all(pool).await?)
+    let rows = query.fetch_all(pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(tv, id, row)| (TmdbKey { tv, id }, row))
+        .collect())
+}
+
+/// How far one user is through a library title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchMark {
+    pub key: TmdbKey,
+    /// Finished; for a show, every episode in the library.
+    pub played: bool,
+    /// Begun but not finished; for a show, any episode begun or finished.
+    pub started: bool,
+}
+
+/// Watch state for each of these TMDB ids that is in the library. The browse page's watched
+/// filter. A show's is worked out from its episodes, since nothing is recorded against the show.
+pub async fn watch_by_tmdb(
+    pool: &SqlitePool,
+    user_id: Option<&str>,
+    tmdb_ids: &[i64],
+) -> Result<Vec<WatchMark>> {
+    if tmdb_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; tmdb_ids.len()].join(",");
+    let sql = format!(
+        "SELECT mi.type = 'series', mi.tmdb_id,
+                COUNT(*) = COALESCE(SUM(w.played = 1), 0),
+                COALESCE(MAX(w.played = 1 OR w.position_ticks > 0), 0)
+         FROM media_items mi
+         LEFT JOIN media_items e ON e.series_id = mi.id AND e.type = 'episode'
+                                AND mi.type = 'series'
+         LEFT JOIN media_watch_state w
+                ON w.media_id = CASE mi.type WHEN 'movie' THEN mi.id ELSE e.id END
+               AND w.user_id = ?
+         WHERE mi.tmdb_id IN ({marks}) AND mi.type IN ('movie', 'series')
+         GROUP BY mi.id"
+    );
+    let mut query = sqlx::query_as::<_, (bool, i64, bool, bool)>(&sql).bind(user_id);
+    for id in tmdb_ids {
+        query = query.bind(id);
+    }
+    let rows = query.fetch_all(pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(tv, id, played, started)| WatchMark {
+            key: TmdbKey { tv, id },
+            played,
+            started: started && !played,
+        })
+        .collect())
 }
 
 /// A show's arcs-or-seasons override (`show_display_prefs`), when an admin set one.

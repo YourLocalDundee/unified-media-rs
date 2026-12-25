@@ -39,7 +39,7 @@ pub use parser::{
 };
 pub use quality::{score_with_profile, ProfileFormat, ScoreResult, TierTable};
 pub use scope_key::compute_scope_key;
-pub use title::{item_titles, names_title};
+pub use title::{item_titles, names_title, sort_key};
 
 use serde::{Deserialize, Serialize};
 

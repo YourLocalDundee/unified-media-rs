@@ -51,10 +51,16 @@ pub async fn own_requests(auth: Auth) -> Vec<Request> {
     own(all, &user.user_id)
 }
 
+/// How `/api/media/by-tmdb` names a title: TMDB numbers movies and shows separately, so the number
+/// alone can mean one of each.
+fn library_key(r: &TmdbResult) -> String {
+    format!("{}:{}", r.media_type, r.tmdb_id)
+}
+
 /// Mark results with their library row and the viewer's request, as the reference's pages did
 /// before rendering them. Anonymous viewers have no requests; that is not an error.
 pub async fn annotate(results: Vec<TmdbResult>, auth: Auth) -> Vec<DiscoverItem> {
-    let ids: Vec<String> = results.iter().map(|r| r.tmdb_id.to_string()).collect();
+    let ids: Vec<String> = results.iter().map(library_key).collect();
     let library: HashMap<String, String> = if ids.is_empty() {
         HashMap::new()
     } else {
@@ -77,7 +83,7 @@ pub async fn annotate(results: Vec<TmdbResult>, auth: Auth) -> Vec<DiscoverItem>
                 .get(&format!("{}-{}", result.media_type, result.tmdb_id))
                 .cloned();
             DiscoverItem {
-                library_id: library.get(&result.tmdb_id.to_string()).cloned(),
+                library_id: library.get(&library_key(&result)).cloned(),
                 request_status: req.as_ref().map(|r| r.0.clone()),
                 request_type: req.and_then(|r| r.1),
                 result,

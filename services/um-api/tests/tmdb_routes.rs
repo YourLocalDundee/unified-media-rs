@@ -618,3 +618,226 @@ async fn genres_are_listed_or_tmdb_is_said_to_have_failed() {
     let (status, body) = get(app(None), "/api/tmdb/genres/tv").await;
     assert_eq!((status, body), (StatusCode::OK, json!([])));
 }
+
+/// A TMDB list of `n` rows, numbered from `first`, answered twenty to a page.
+struct Numbered {
+    first: usize,
+    n: usize,
+}
+
+impl wiremock::Respond for Numbered {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let page: usize = request
+            .url
+            .query_pairs()
+            .find(|(name, _)| name == "page")
+            .and_then(|(_, page)| page.parse().ok())
+            .unwrap_or(1);
+        let rows: Vec<Value> = ((page - 1) * 20..(page * 20).min(self.n))
+            .map(|i| {
+                let id = self.first + i;
+                json!({ "id": id, "title": format!("t{id}"), "name": format!("t{id}") })
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({
+            "results": rows, "total_results": self.n, "total_pages": self.n.div_ceil(20),
+            "page": page,
+        }))
+    }
+}
+
+/// Every title is on exactly one page, whatever the page size, and the pager ends at the last.
+#[tokio::test]
+async fn paging_through_browse_shows_every_title_once() {
+    let db = TestDb::new().await.expect("test db");
+    let tmdb = MockServer::start().await;
+    for (at, first, n) in [
+        ("/search/movie", 1000, 47),
+        ("/search/tv", 2000, 5),
+        ("/discover/movie", 1000, 47),
+        ("/discover/tv", 2000, 33),
+        ("/trending/all/week", 1000, 60),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(Numbered { first, n })
+            .mount(&tmdb)
+            .await;
+    }
+    let app = app(db.pool().clone(), Some(&tmdb.uri()));
+    for (query, total) in [
+        ("q=dune", 52),
+        ("q=dune&type=movie", 47),
+        ("q=dune&type=tv", 5),
+        ("sort=rating", 80),
+        ("type=movie", 47),
+        ("", 60),
+    ] {
+        for count in [10, 15, 20, 25, 50, 75, 100] {
+            let mut seen = Vec::new();
+            let mut page = 1;
+            loop {
+                let uri = format!("/api/tmdb/browse?{query}&count={count}&page={page}");
+                let (status, body) = get(app.clone(), &uri).await;
+                assert_eq!(status, StatusCode::OK, "{uri}");
+                assert_eq!(body["totalResults"], total, "{uri}");
+                let results = body["results"].as_array().expect("results").clone();
+                let last = body["totalPages"].as_i64().expect("totalPages");
+                if page < last {
+                    assert_eq!(results.len(), count, "{uri}");
+                }
+                seen.extend(results.iter().map(|r| r["tmdbId"].as_i64().expect("id")));
+                if page >= last {
+                    break;
+                }
+                page += 1;
+            }
+            seen.sort_unstable();
+            let shown = seen.len();
+            seen.dedup();
+            assert_eq!((shown, seen.len()), (total, total), "{query} count={count}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_search_sorted_by_title_files_accents_under_their_letter() {
+    let db = TestDb::new().await.expect("test db");
+    let tmdb = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search/movie"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(list_page(json!([
+            { "id": 1, "title": "Zodiac" }, { "id": 2, "title": "\u{c9}lite" },
+            { "id": 3, "title": "Elf" }, { "id": 4, "title": "Amour" },
+        ]))))
+        .mount(&tmdb)
+        .await;
+    let (_, body) = get(
+        app(db.pool().clone(), Some(&tmdb.uri())),
+        "/api/tmdb/browse?q=x&type=movie&sort=title",
+    )
+    .await;
+    let ids: Vec<_> = body["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|r| r["tmdbId"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(ids, [4, 3, 2, 1]);
+}
+
+/// A film and a show numbered 7, and a show 8 with one of its two episodes seen.
+#[tokio::test]
+async fn a_film_and_a_show_with_the_same_number_are_told_apart() {
+    let db = TestDb::new().await.expect("test db");
+    let pool = db.pool();
+    common::insert_user(pool, "u1", "joe", 0).await;
+    common::insert_session(pool, "s1", "u1").await;
+    for (id, kind, tmdb_id, series) in [
+        ("film7", "movie", Some(7), None),
+        ("show7", "series", Some(7), None),
+        ("e71", "episode", None, Some("show7")),
+        ("show8", "series", Some(8), None),
+        ("e81", "episode", None, Some("show8")),
+        ("e82", "episode", None, Some("show8")),
+        ("show9", "series", Some(9), None),
+    ] {
+        sqlx::query(
+            "INSERT INTO media_items (id, type, title, tmdb_id, series_id, added_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 0, 0)",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(id)
+        .bind(tmdb_id)
+        .bind(series)
+        .execute(pool)
+        .await
+        .expect("insert item");
+    }
+    for seen in ["e71", "e81"] {
+        sqlx::query(
+            "INSERT INTO media_watch_state (user_id, media_id, played, updated_at)
+             VALUES ('u1', ?, 1, 0)",
+        )
+        .bind(seen)
+        .execute(pool)
+        .await
+        .expect("insert watch state");
+    }
+
+    let tmdb = MockServer::start().await;
+    for at in ["/discover/movie", "/discover/tv"] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(Numbered { first: 7, n: 3 })
+            .mount(&tmdb)
+            .await;
+    }
+    for at in ["/movie/7", "/tv/7", "/movie/8"] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "id": 7, "title": "t", "name": "t" })),
+            )
+            .mount(&tmdb)
+            .await;
+    }
+    let app = app(pool.clone(), Some(&tmdb.uri()));
+
+    let watched = |state: &str| {
+        let (app, uri) = (
+            app.clone(),
+            format!("/api/tmdb/browse?sort=rating&watched={state}"),
+        );
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("cookie", "unified-session=s1")
+                        .body(Body::empty())
+                        .expect("build request"),
+                )
+                .await
+                .expect("route");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("read body");
+            let body: Value = serde_json::from_slice(&bytes).expect("json");
+            body["results"]
+                .as_array()
+                .expect("results")
+                .iter()
+                .map(|r| format!("{}{}", r["mediaType"].as_str().expect("type"), r["tmdbId"]))
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(watched("watched").await, ["tv7"]);
+    assert_eq!(watched("in-progress").await, ["tv8"]);
+    assert_eq!(
+        watched("unwatched").await,
+        ["movie7", "movie8", "movie9", "tv9"]
+    );
+
+    let (_, body) = get(
+        app.clone(),
+        "/api/media/by-tmdb?ids=movie:7,tv:7,movie:8,tv:8,9,person:7,x",
+    )
+    .await;
+    assert_eq!(
+        body,
+        json!({ "movie:7": "film7", "tv:7": "show7", "tv:8": "show8", "9": "show9" })
+    );
+
+    for (uri, library_id) in [
+        ("/api/tmdb/movie/7/page", json!("film7")),
+        ("/api/tmdb/tv/7/page", json!("show7")),
+        ("/api/tmdb/movie/8/page", Value::Null),
+    ] {
+        let (status, body) = get(app.clone(), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        assert_eq!(body["libraryId"], library_id, "{uri}");
+    }
+}

@@ -13,6 +13,11 @@ pub const DB_PATH_ENV: &str = "DB_PATH";
 /// Same fallback the old app applies when `DB_PATH` is unset.
 pub const DEFAULT_DB_PATH: &str = "./unified.db";
 
+/// Orders titles by `um_rank::sort_key`. SQLite's own `NOCASE` knows only ASCII and puts every
+/// accented letter after Z. Registered on each connection, so usable in run-time queries only:
+/// the checked ones are prepared by a connection that has never heard of it.
+pub const TITLE_COLLATION: &str = "TITLE";
+
 /// How um-db opens the database.
 ///
 /// The pragma defaults mirror `app/src/lib/db/index.ts` exactly, because the services share
@@ -117,6 +122,9 @@ impl DbConfig {
             // Durable under WAL: a crash can lose the last transaction, never corrupt the file.
             .synchronous(SqliteSynchronous::Normal)
             .busy_timeout(self.busy_timeout)
+            .collation(TITLE_COLLATION, |a, b| {
+                um_rank::sort_key(a).cmp(&um_rank::sort_key(b))
+            })
             .pragma("cache_size", format!("-{}", self.cache_size_kib))
             .pragma("mmap_size", self.mmap_size_bytes.to_string());
 

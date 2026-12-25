@@ -3985,6 +3985,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tower",
  "tracing",
@@ -4126,6 +4127,7 @@ dependencies = [
  "tokio",
  "tracing",
  "um-models",
+ "um-rank",
 ]
 
 [[package]]
