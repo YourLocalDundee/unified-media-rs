@@ -173,6 +173,11 @@ mod tests {
                 include_str!("pages/admin_quality.rs"),
                 false,
             ),
+            (
+                "admin_users.rs",
+                include_str!("pages/admin_users.rs"),
+                false,
+            ),
         ] {
             let dialogs = text.matches("role=\"dialog\"").count();
             assert!(dialogs > 0, "{file} has no dialog");

@@ -12,6 +12,7 @@ use leptos_router::hooks::use_params_map;
 use serde_json::{json, Value};
 
 use crate::api::{self, Method};
+use crate::dialog::focus_trap;
 use crate::grab::{n, s};
 use crate::icons;
 use crate::pages::admin::AdminLayout;
@@ -28,9 +29,9 @@ fn joined(ms: Option<i64>) -> String {
 fn temp_password_dialog(temp: RwSignal<Option<String>>) -> impl IntoView {
     move || {
         temp.get().map(|pw| view! {
-        <div class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" on:keydown=move |ev| if ev.key() == "Escape" { temp.set(None) }>
-            <div role="dialog" aria-modal="true" class="rounded-xl border border-border bg-card p-6 max-w-sm w-full">
-                <h2 class="text-lg font-semibold mb-2">"Temporary Password"</h2>
+        <div class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+            <div use:focus_trap=Callback::new(move |()| temp.set(None)) role="dialog" aria-modal="true" aria-labelledby="temp-password-title" class="rounded-xl border border-border bg-card p-6 max-w-sm w-full">
+                <h2 id="temp-password-title" class="text-lg font-semibold mb-2">"Temporary Password"</h2>
                 <p class="text-sm text-muted-foreground mb-3">"Share this with the user. It will only be shown once."</p>
                 <code class="block rounded-lg bg-muted px-4 py-2 text-sm font-mono break-all">{pw}</code>
                 <button on:click=move |_| temp.set(None) class="mt-4 w-full rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">"Done"</button>
