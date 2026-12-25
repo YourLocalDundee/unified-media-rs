@@ -8,7 +8,7 @@
 use serde::Deserialize;
 
 use super::js::{encode_uri_component, to_utc_string};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 
 const YTS_API: &str = "https://movies-api.accel.li/api/v2/list_movies.json";
 
@@ -24,7 +24,7 @@ struct Response {
 
 #[derive(Debug, Deserialize)]
 struct Data {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     movies: Option<Vec<Movie>>,
 }
 
@@ -36,7 +36,7 @@ struct Movie {
     year: i64,
     #[serde(default)]
     imdb_code: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     torrents: Option<Vec<Torrent>>,
 }
 
@@ -69,6 +69,10 @@ impl NativeAdapter for Yts {
 
     fn indexer_name(&self) -> &'static str {
         "YTS"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

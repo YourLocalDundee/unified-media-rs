@@ -38,6 +38,62 @@ pub async fn increment_daily_grab_count(pool: &SqlitePool, id: i64) -> Result<()
     Ok(())
 }
 
+/// Count one search against an indexer's daily allowance, rolling the counters over first when
+/// the stored date is not today. `false`, with nothing counted, when the allowance is used up.
+///
+/// One statement rather than a check and then an increment, so two searches at the same moment
+/// cannot both take the last one.
+pub async fn take_daily_query(pool: &SqlitePool, id: i64, now_ms: i64) -> Result<bool> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE indexers SET
+            daily_query_count =
+                CASE WHEN daily_stats_date = date(?1 / 1000, 'unixepoch')
+                    THEN daily_query_count ELSE 0 END + 1,
+            daily_grab_count =
+                CASE WHEN daily_stats_date = date(?1 / 1000, 'unixepoch')
+                    THEN daily_grab_count ELSE 0 END,
+            daily_stats_date = date(?1 / 1000, 'unixepoch')
+        WHERE id = ?2
+          AND (rate_limit_queries_per_day = 0
+               OR daily_query_count < rate_limit_queries_per_day
+               OR daily_stats_date <> date(?1 / 1000, 'unixepoch'))
+        "#,
+        now_ms,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Record how a search against an indexer went: the failure count, how long it is left alone for,
+/// and the status and time the admin list shows.
+pub async fn record_search_health(
+    pool: &SqlitePool,
+    id: i64,
+    consecutive_failures: i64,
+    disabled_until: Option<i64>,
+    status: &str,
+    now_ms: i64,
+) -> Result<()> {
+    sqlx::query!(
+        r#"
+        UPDATE indexers
+        SET consecutive_failures = ?, disabled_until = ?, health_status = ?, last_health_check = ?
+        WHERE id = ?
+        "#,
+        consecutive_failures,
+        disabled_until,
+        status,
+        now_ms,
+        id
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Add a hand-entered Torznab indexer. Every other column takes its schema default. Returns the
 /// new id.
 pub async fn create(

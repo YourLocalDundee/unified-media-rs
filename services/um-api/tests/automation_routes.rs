@@ -78,7 +78,7 @@ async fn adding_an_item_validates_and_defaults() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["title"], "Show");
     assert_eq!(body["status"], "wanted");
-    assert_eq!(body["quality_profile_id"], json!(1));
+    assert_eq!(body["quality_profile_id"], json!(2), "the 1080p profile");
     assert_eq!(body["scope_type"], "full");
 
     let (status, again) = send(

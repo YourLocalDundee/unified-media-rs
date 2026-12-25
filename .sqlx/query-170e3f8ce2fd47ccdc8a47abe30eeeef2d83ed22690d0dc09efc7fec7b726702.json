@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO monitored_items\n            (type, title, tmdb_id, year, quality_profile_id, root_path, monitored, status,\n             scope_type, scope_key, scope_seasons, scope_episodes, scope_label, monitor_future,\n             language, audio_mode, created_at, updated_at)\n        VALUES (?, ?, ?, ?, ?, '', 1, 'wanted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ON CONFLICT(tmdb_id, type, scope_key) DO NOTHING\n        RETURNING id AS \"id!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "170e3f8ce2fd47ccdc8a47abe30eeeef2d83ed22690d0dc09efc7fec7b726702"
+}

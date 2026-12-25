@@ -88,7 +88,13 @@ struct Candidate {
     selected: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     gates: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Rows written before this was renamed still read under the old key.
+    #[serde(
+        default,
+        rename = "upscaleWarning",
+        alias = "upscale_warning",
+        skip_serializing_if = "Option::is_none"
+    )]
     upscale_warning: Option<String>,
 }
 
@@ -409,7 +415,8 @@ async fn record_confirmation(
         &results,
         &scored,
         Some(release),
-        searched.decision.skip_reason,
+        // Something was taken, so there is no reason nothing was.
+        None,
         now_ms(),
     )
     .await

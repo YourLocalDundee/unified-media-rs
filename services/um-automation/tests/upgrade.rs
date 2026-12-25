@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use um_automation::client::{TorrentLister, TorrentPurger};
-use um_automation::upgrade::complete;
+use um_automation::upgrade::{complete, replacement_outstanding};
 use um_clients::download::{DetailedTorrent, DownloadError};
 use um_db::testing::TestDb;
 
@@ -20,6 +20,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 #[derive(Default)]
 struct FakeClient {
     purged: Mutex<Vec<String>>,
+    /// Removed from the client with the files left on disk.
+    removed_only: Mutex<Vec<String>>,
     delete_fails: bool,
 }
 
@@ -47,6 +49,14 @@ impl TorrentPurger for FakeClient {
             });
         }
         self.purged.lock().expect("purged").push(hash.to_string());
+        Ok(())
+    }
+
+    async fn delete_torrent_only(&self, hash: &str) -> um_clients::download::Result<()> {
+        self.removed_only
+            .lock()
+            .expect("removed_only")
+            .push(hash.to_string());
         Ok(())
     }
 }
@@ -242,8 +252,10 @@ async fn an_import_that_reused_the_filename_still_drops_the_old_torrent() {
         "the only file is the new one; deleting it would delete the upgrade"
     );
     assert_eq!(library_ids(&db).await, ["lib-only"]);
-    // The old torrent is still seeding a file that has been overwritten under it, so it goes.
-    assert_eq!(client.purged(), ["oldhash"]);
+    // The old torrent is still seeding a file that has been overwritten under it, so it goes, but
+    // its data is now the replacement's.
+    assert_eq!(*client.removed_only.lock().expect("removed"), ["oldhash"]);
+    assert!(client.purged().is_empty());
     assert_eq!(upgrade_status(&db, upgrade_id).await.0, "completed");
 }
 
@@ -870,4 +882,75 @@ async fn a_proper_replaces_an_at_cutoff_copy_that_is_still_inside_its_window() {
     );
     assert_eq!(client.added(), ["magnet:?xt=urn:btih:prop33"]);
     assert_eq!(item_status(&db, item_id).await, "grabbed");
+}
+
+/// The replacement is on disk but the library has not matched it to this title yet, so the only
+/// path it knows is the old one. Nothing has been confirmed, so nothing may go.
+#[tokio::test]
+async fn an_upgrade_waits_while_the_library_still_shows_only_the_old_copy() {
+    let db = TestDb::new().await.expect("db");
+    let dir = tempfile::tempdir().expect("dir");
+    let path = write_file(&dir, "arrival-1080p.mkv");
+    // Opened after the old file was written: the file on disk is the old one.
+    let opened = wall_clock_ms() + DAY_MS;
+
+    let item_id = seed_item(&db, "imported", 329865).await;
+    seed_library(&db, "lib-old", 329865, &path).await;
+    let upgrade_id = seed_pending(&db, item_id, 329865, Some("oldhash"), &[&path], opened).await;
+
+    let client = FakeClient::default();
+    let completed = complete(db.pool(), &client, opened + 60_000)
+        .await
+        .expect("complete");
+    assert_eq!(completed, 0);
+    assert!(
+        client.purged().is_empty(),
+        "the old torrent holds the only copy"
+    );
+    assert!(client.removed_only.lock().expect("removed").is_empty());
+    assert_eq!(upgrade_status(&db, upgrade_id).await.0, "pending");
+    assert!(replacement_outstanding(db.pool(), item_id)
+        .await
+        .expect("outstanding"));
+
+    // A week on it is given up, with the old copy kept.
+    let completed = complete(db.pool(), &client, opened + 8 * DAY_MS)
+        .await
+        .expect("complete");
+    assert_eq!(completed, 0);
+    assert!(client.purged().is_empty());
+    assert!(PathBuf::from(&path).exists());
+    assert_eq!(library_ids(&db).await, ["lib-old"]);
+    assert_eq!(upgrade_status(&db, upgrade_id).await.0, "failed");
+}
+
+#[tokio::test]
+async fn a_replacement_the_library_knows_is_no_longer_outstanding() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_item(&db, "grabbed", 329865).await;
+    seed_library(&db, "lib-old", 329865, "/media/movies/old.mkv").await;
+    seed_pending(
+        &db,
+        item_id,
+        329865,
+        None,
+        &["/media/movies/old.mkv"],
+        NOW_MS,
+    )
+    .await;
+    assert!(replacement_outstanding(db.pool(), item_id)
+        .await
+        .expect("outstanding"));
+
+    seed_library(&db, "lib-new", 329865, "/media/movies/new.mkv").await;
+    assert!(!replacement_outstanding(db.pool(), item_id)
+        .await
+        .expect("outstanding"));
+}
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as i64
 }

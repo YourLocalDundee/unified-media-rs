@@ -5,8 +5,8 @@
 
 use serde::Deserialize;
 
-use super::js::{encode_uri_component, to_utc_string};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::js::{encode_uri_component, rows_from, to_utc_string};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::normalize_info_hash;
 
 const FEED_URL: &str = "https://feed.animetosho.org/json";
@@ -48,13 +48,17 @@ impl NativeAdapter for AnimeTosho {
         "AnimeTosho"
     }
 
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
+    }
+
     fn url(&self, params: &SearchParams) -> Option<String> {
         let q = params.q.as_ref()?;
         Some(format!("{FEED_URL}?q={}", encode_uri_component(q)))
     }
 
     fn parse(&self, body: &str) -> Vec<SearchResult> {
-        let Ok(rows) = serde_json::from_str::<Vec<Row>>(body) else {
+        let Ok(rows) = serde_json::from_str(body).map(rows_from::<Row>) else {
             return Vec::new();
         };
 

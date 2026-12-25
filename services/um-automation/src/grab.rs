@@ -24,7 +24,7 @@ use tracing::{info, warn};
 use um_clients::indexer::IndexerService;
 use um_db::{queries, writes, SqlitePool};
 
-use um_grab::{commit, record_results, search_candidates_for_item, shared_inputs};
+use um_grab::{commit, general_search_and_score, record_results, shared_inputs};
 use um_jobs::sanitize;
 
 /// A claim is held across a search and a client add — seconds. Anything older than this belongs to
@@ -33,7 +33,7 @@ const STALE_CLAIM_MS: i64 = 15 * 60 * 1000;
 
 /// How many wanted items one tick will look at. The old app has no limit; this bounds a single tick so a
 /// backlog of hundreds cannot outrun the five-minute interval and stack ticks against the
-/// indexers.
+/// indexers. The least recently tried go first, so a longer backlog is worked through in turn.
 const MAX_ITEMS_PER_TICK: i64 = 200;
 
 /// What happened to one item.
@@ -142,10 +142,10 @@ pub async fn grab_item(
         return Ok(Outcome::NotFound);
     }
 
-    // Whichever search shape this item's scope calls for: a season pack, a named arc, or the
-    // general scope-derived query. The confirmation modal runs exactly this, so what a user is
-    // shown there is what this loop would act on.
-    let searched = search_candidates_for_item(
+    // Always the general search, whatever the item's scope, as the reference's `grabItem` does. The
+    // pack searches are for the confirmation modal: they have no episode filter, year pin, delay
+    // gate or daily cap, and nobody is looking at what this picks.
+    let searched = general_search_and_score(
         pool,
         indexer,
         item,
@@ -181,6 +181,31 @@ pub async fn grab_item(
         "grabbed"
     );
     Ok(Outcome::Grabbed)
+}
+
+/// An admin's "grab now" for one item, whatever its status, in the words the admin routes answer
+/// with: `grabbed`, `not_found` or `error`. A failure is logged and answered, not raised.
+pub async fn grab_now(
+    pool: &SqlitePool,
+    indexer: &IndexerService,
+    client: &dyn um_clients::download::DownloadClient,
+    item: &um_models::MonitoredItem,
+    now_ms: i64,
+) -> &'static str {
+    let outcome = async {
+        let shared = shared_inputs(pool).await?;
+        grab_item(pool, indexer, client, item, &shared, true, now_ms).await
+    }
+    .await;
+    match outcome {
+        Ok(Outcome::Grabbed) => "grabbed",
+        Ok(Outcome::NotFound) => "not_found",
+        Ok(Outcome::Failed) => "error",
+        Err(err) => {
+            warn!(item_id = item.id, error = %err, "forced grab failed");
+            "error"
+        }
+    }
 }
 
 #[cfg(test)]

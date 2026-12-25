@@ -4,6 +4,10 @@ use um_models::MonitoredItem;
 use crate::error::Result;
 
 /// Items the grab cron should look at: monitored and still wanting a release.
+///
+/// Least recently touched first. A grab attempt that finds nothing releases its claim and stamps
+/// `updated_at`, so with more wanted items than `limit` the next call returns the ones this one
+/// left out. Ordering by `created_at` would return the same oldest items every time.
 pub async fn wanted(pool: &SqlitePool, limit: i64) -> Result<Vec<MonitoredItem>> {
     let rows = sqlx::query_as!(
         MonitoredItem,
@@ -34,7 +38,7 @@ pub async fn wanted(pool: &SqlitePool, limit: i64) -> Result<Vec<MonitoredItem>>
             alternative_titles
         FROM monitored_items
         WHERE status = 'wanted' AND monitored = 1
-        ORDER BY created_at
+        ORDER BY updated_at, id
         LIMIT ?
         "#,
         limit

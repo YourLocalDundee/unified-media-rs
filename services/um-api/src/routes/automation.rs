@@ -25,8 +25,8 @@ use crate::routes::params::js_parse_int;
 use crate::routes::{admin_refusal, error, server_error};
 use crate::state::AppState;
 
-/// The reference's default quality profile for a hand-added item: the 1080p one, not "Any".
-const DEFAULT_QUALITY_PROFILE_ID: i64 = 1;
+/// The profile a new import list gets when the caller names none: "Any", as in the reference's route.
+const DEFAULT_LIST_PROFILE_ID: i64 = 1;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -168,7 +168,7 @@ async fn create_item(
         tvdb_id: number(&body, "tvdb_id"),
         year: number(&body, "year"),
         quality_profile_id: number(&body, "quality_profile_id")
-            .unwrap_or(DEFAULT_QUALITY_PROFILE_ID),
+            .unwrap_or(um_db::writes::monitored_items::DEFAULT_QUALITY_PROFILE_ID),
         root_path: body.get("root_path").and_then(Value::as_str).unwrap_or(""),
         scope_type,
         scope_key: &scope_key,
@@ -301,21 +301,7 @@ async fn force_grab(
         return unconfigured("The download client");
     };
     let client = downloads.as_ref() as &dyn um_clients::download::DownloadClient;
-    let outcome = async {
-        let shared = um_grab::search::shared_inputs(&state.pool).await?;
-        um_automation::grab::grab_item(&state.pool, indexer, client, &item, &shared, true, now_ms())
-            .await
-    }
-    .await;
-    let result = match outcome {
-        Ok(um_automation::grab::Outcome::Grabbed) => "grabbed",
-        Ok(um_automation::grab::Outcome::NotFound) => "not_found",
-        Ok(um_automation::grab::Outcome::Failed) => "error",
-        Err(err) => {
-            tracing::warn!(item_id = id, error = %err, "forced grab failed");
-            "error"
-        }
-    };
+    let result = um_automation::grab::grab_now(&state.pool, indexer, client, &item, now_ms()).await;
     Json(json!({ "result": result })).into_response()
 }
 
@@ -571,7 +557,7 @@ async fn create_list(
     } else {
         "movie"
     };
-    let profile = number(&body, "qualityProfileId").unwrap_or(DEFAULT_QUALITY_PROFILE_ID);
+    let profile = number(&body, "qualityProfileId").unwrap_or(DEFAULT_LIST_PROFILE_ID);
     let (Some(list_type), false, false) = (list_type, name.is_empty(), url.is_empty()) else {
         return error(
             StatusCode::BAD_REQUEST,
@@ -701,11 +687,8 @@ async fn sync_list(
     };
     let http = reqwest::Client::new();
     // The Trakt client id is a setting, changed from the admin page, so it is read per sync.
-    let trakt = match um_db::queries::settings::get(&state.pool, "trakt_client_id").await {
-        Ok(id) => id
-            .map(|id| id.trim().to_owned())
-            .filter(|id| !id.is_empty())
-            .map(|id| um_clients::trakt::TraktClient::new(id, http.clone())),
+    let trakt = match um_automation::config::trakt_client(&state.pool, &http).await {
+        Ok(trakt) => trakt,
         Err(err) => return server_error("reading the Trakt client id", err),
     };
     let sources = um_automation::import_lists::Sources {

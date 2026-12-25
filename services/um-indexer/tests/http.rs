@@ -57,7 +57,8 @@ impl Harness {
 
         let state = Arc::new(AppState {
             pool: db.pool().clone(),
-            fanout: FanOut::new(ClientRegistry::new(reqwest::Client::new())),
+            fanout: FanOut::new(ClientRegistry::new(reqwest::Client::new()))
+                .with_database(db.pool().clone()),
             metrics: metrics_handle(),
         });
 
@@ -463,4 +464,73 @@ async fn a_comparison_needs_a_query_and_two_real_indexers() {
             .is_empty(),
         "a refused comparison must not reach either tracker"
     );
+}
+
+// ── What a search writes to the indexer's row ──────────────────────────────────────────────────
+
+/// (daily_query_count, daily_grab_count, consecutive_failures, health_status)
+async fn row(harness: &Harness) -> (i64, i64, i64, String) {
+    sqlx::query_as(
+        "SELECT daily_query_count, daily_grab_count, consecutive_failures, health_status
+         FROM indexers WHERE name = 'Mock Tracker'",
+    )
+    .fetch_one(harness._db.pool())
+    .await
+    .expect("row")
+}
+
+async fn asked(harness: &Harness) -> usize {
+    harness
+        .tracker
+        .received_requests()
+        .await
+        .expect("requests")
+        .len()
+}
+
+/// Going over a private tracker's daily limit costs the account.
+#[tokio::test]
+async fn an_indexer_is_not_asked_past_its_daily_query_limit() {
+    let harness = Harness::start(ResponseTemplate::new(200).set_body_string(FEED)).await;
+    sqlx::query(
+        "UPDATE indexers SET rate_limit_queries_per_day = 2, daily_query_count = 2,
+                             daily_grab_count = 7, daily_stats_date = '2020-01-01'",
+    )
+    .execute(harness._db.pool())
+    .await
+    .expect("limit");
+
+    // The stored counts are from another day, so both start again from nothing.
+    for _ in 0..3 {
+        let res = harness.get("/search?q=some.release").await;
+        assert_eq!(res.status(), 200);
+    }
+    assert_eq!(asked(&harness).await, 2);
+    let (queries, grabs, failures, _) = row(&harness).await;
+    assert_eq!((queries, grabs, failures), (2, 0, 0));
+}
+
+#[tokio::test]
+async fn a_search_records_whether_the_indexer_answered() {
+    let harness = Harness::start(ResponseTemplate::new(503)).await;
+    for _ in 0..3 {
+        harness.get("/search?q=anything").await;
+    }
+    let (queries, _, failures, status) = row(&harness).await;
+    assert_eq!((queries, failures, status.as_str()), (3, 3, "error"));
+    let until: Option<i64> = sqlx::query_scalar("SELECT disabled_until FROM indexers")
+        .fetch_one(harness._db.pool())
+        .await
+        .expect("row");
+    assert!(until.is_some(), "a restart inherits the backoff");
+
+    // Left alone now, and not counted for it.
+    harness.get("/search?q=anything").await;
+    assert_eq!(asked(&harness).await, 3);
+    assert_eq!(row(&harness).await.0, 3);
+
+    let healthy = Harness::start(ResponseTemplate::new(200).set_body_string(FEED)).await;
+    healthy.get("/search?q=some.release").await;
+    let (queries, _, failures, status) = row(&healthy).await;
+    assert_eq!((queries, failures, status.as_str()), (1, 0, "ok"));
 }

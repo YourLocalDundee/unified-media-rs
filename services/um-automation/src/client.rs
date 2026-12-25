@@ -46,6 +46,9 @@ pub trait TorrentMover: TorrentLister {
 #[async_trait]
 pub trait TorrentPurger: TorrentLister {
     async fn delete_torrent_and_files(&self, hash: &str) -> Result<()>;
+    /// Remove one and leave its data: for a torrent whose file has been overwritten by its
+    /// replacement, where the data under its name is now the replacement's.
+    async fn delete_torrent_only(&self, hash: &str) -> Result<()>;
 }
 
 #[async_trait]
@@ -68,6 +71,10 @@ impl<T: TorrentDetail + ?Sized> TorrentPurger for T {
     async fn delete_torrent_and_files(&self, hash: &str) -> Result<()> {
         let hashes = [hash.to_string()];
         self.delete_torrents(&hashes, true).await
+    }
+    async fn delete_torrent_only(&self, hash: &str) -> Result<()> {
+        let hashes = [hash.to_string()];
+        self.delete_torrents(&hashes, false).await
     }
 }
 

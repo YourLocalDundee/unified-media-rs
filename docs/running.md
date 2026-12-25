@@ -46,6 +46,8 @@ startup with "attempt to write a readonly database".
 Serves `/search` and `/indexers/status`. It talks to trackers directly, so it needs no tunnel
 network.
 
+* **It writes to `indexers`**: each search counts against the row's daily query limit and records
+  whether the indexer answered. Everything else it only reads.
 * **FlareSolverr answers to `gluetun:8191`, not `flaresolverr:8191`** — it runs inside gluetun's
   network namespace. This silently cost two adapters on the first corpus capture.
 * **Two adapters are broken at source, not by the port.** `solidtorrents` 5xxs intermittently, and
@@ -92,7 +94,8 @@ two additive jobs and nothing that grabs, places or deletes.
   it.** As in the old app, import, the reaper, the duplicate guard, availability, request progress,
   the server-status check and the whole `/downloads` page still talk to qBittorrent's API at
   `UMT_URL`. Without a UMT there, a grabbed download is not imported.
-* **This one writes**, unlike um-indexer: uid 1001 has to own the database directory, the library
+* **This one writes** (um-indexer does too, but only to `indexers`: the daily query count and the
+  outcome of each search): uid 1001 has to own the database directory, the library
   tree and the completed-downloads tree.
 * **`MEDIA_ROOTS` and `DOWNLOADS_COMPLETE` must be spelled exactly as the download client and the
   scanner see them.** Nothing checks that the three agree, and a mismatch does not error — files

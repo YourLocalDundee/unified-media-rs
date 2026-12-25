@@ -49,7 +49,7 @@ struct RecordedCandidate<'a> {
     selected: bool,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     gates: &'a [um_rank::GateReason],
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "upscaleWarning", skip_serializing_if = "Option::is_none")]
     upscale_warning: Option<&'a str>,
 }
 
@@ -65,8 +65,9 @@ pub fn skip_reason_str(reason: SkipReason) -> &'static str {
 
 /// The scope-derived search and the full decision chain.
 ///
-/// The path every movie takes and every TV item whose scope is not a single season or a named arc
-/// — see [`crate::packs::search_shape`].
+/// What the grab job runs for every item, and what the confirmation modal runs for every movie and
+/// every TV item whose scope is not a single season or a named arc — see
+/// [`crate::packs::search_shape`].
 #[allow(clippy::too_many_arguments)]
 pub async fn general_search_and_score(
     pool: &SqlitePool,
@@ -119,11 +120,7 @@ pub async fn general_search_and_score(
     // The primary title is whatever TMDB calls it, which for a foreign-language film is often not
     // what the trackers name it.
     if results.is_empty() {
-        results = keep_named(
-            search_alternatives(indexer, item, &cats).await,
-            &item.title,
-            item.alternative_titles.as_deref(),
-        );
+        results = search_alternatives(indexer, item, &cats).await;
     }
 
     let profile = ProfileContext::load(pool, item.quality_profile_id).await?;
@@ -198,7 +195,9 @@ pub fn keep_named(
     kept
 }
 
-/// Try the item's stored AKA titles, stopping at the first that finds anything.
+/// Try the item's stored AKA titles, stopping at the first that finds a release naming the item.
+///
+/// An answer full of other titles is no answer, so the filter runs on each one before moving on.
 async fn search_alternatives(
     indexer: &IndexerService,
     item: &um_models::MonitoredItem,
@@ -222,11 +221,13 @@ async fn search_alternatives(
             })
             .await;
         match found {
-            Ok(results) if !results.is_empty() => {
-                info!(item_id = item.id, alternative = %sanitize(title), "found under an alternative title");
-                return results;
+            Ok(results) => {
+                let results = keep_named(results, &item.title, Some(raw));
+                if !results.is_empty() {
+                    info!(item_id = item.id, alternative = %sanitize(title), "found under an alternative title");
+                    return results;
+                }
             }
-            Ok(_) => {}
             // One alternative failing is not worth abandoning the rest.
             Err(err) => warn!(item_id = item.id, error = %err, "alternative title search failed"),
         }
@@ -314,7 +315,7 @@ pub async fn commit(
     };
     client
         .add_torrent(&AddTorrentPayload {
-            urls: Some(url),
+            urls: Some(url.clone()),
             category: Some(item.r#type.clone()),
             ..AddTorrentPayload::default()
         })
@@ -328,7 +329,8 @@ pub async fn commit(
     // leave the importer and the reaper unable to find the torrent they are waiting on.
     let info_hash = um_clients::indexer::infohash::resolve_info_hash(
         Some(&release.info_hash),
-        &release.magnet_url,
+        // The same URL the client was given: some indexers put the magnet in the download field.
+        &url,
         &release.guid,
     );
     writes::grab_history::record(

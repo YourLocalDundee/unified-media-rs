@@ -9,7 +9,7 @@
 use serde::Deserialize;
 
 use super::js::date_string_to_utc_string;
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::normalize_info_hash;
 
 const API_URL: &str = "https://api.knaben.org/v1";
@@ -39,7 +39,7 @@ pub(super) fn contains_word(haystack: &str, word: &str) -> bool {
 
 #[derive(Debug, Deserialize)]
 struct Response {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     hits: Option<Vec<Hit>>,
 }
 
@@ -76,6 +76,10 @@ impl NativeAdapter for Knaben {
 
     fn indexer_name(&self) -> &'static str {
         "Knaben"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

@@ -18,7 +18,7 @@ use axum::{routing::get, Json, Router};
 use tracing_subscriber::EnvFilter;
 use um_automation::config::{Config, DEFAULT_ADDR};
 use um_automation::notify::Configured;
-use um_automation::scan::Deferred;
+use um_automation::scan::{Library, SETTLE};
 use um_automation::{
     auto_delete, availability, dedupe, grab, import, import_lists, reap, upgrade, Importer, Job,
     JobHistory, Schedule, Scheduler,
@@ -75,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
 
-    let config = Config::load(&pool).await.context("reading the config")?;
+    let config = Config::load().context("reading the config")?;
     let mut scheduler = Scheduler::with_history(JobHistory::persisted(pool.clone()));
     register(&mut scheduler, &pool, config);
 
@@ -105,14 +105,12 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         indexer,
         downloads,
         tmdb,
-        trakt,
         ..
     } = config;
 
     let downloads = downloads.map(Arc::new);
     let indexer = Arc::new(indexer);
     let tmdb = tmdb.map(Arc::new);
-    let trakt = trakt.map(Arc::new);
     let roots = Arc::new(roots);
     let downloads_complete = Arc::new(downloads_complete);
 
@@ -166,13 +164,19 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
                         tracing::warn!(error = %err, "duplicate guard failed; continuing");
                     }
                     let sink = Configured::new(pool.clone(), http);
+                    let scanner = Library {
+                        pool: pool.clone(),
+                        roots: um_library::scanner::roots_from_env(),
+                        duration: Arc::new(um_library::scanner::Ffprobe::from_env()),
+                        settle: SETTLE,
+                    };
                     let imported = import::run(
                         &pool,
                         &Importer {
                             roots: &roots,
                             downloads_complete: &downloads,
                             client: client.as_ref(),
-                            scanner: &Deferred,
+                            scanner: &scanner,
                             sink: &sink,
                         },
                         now_ms(),
@@ -264,29 +268,22 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
     // on the hour so the two do not contend.
     match &tmdb {
         Some(tmdb_client) => {
-            let (pool_, tmdb_, trakt_, http_) = (
-                pool.clone(),
-                Arc::clone(tmdb_client),
-                trakt.clone(),
-                http.clone(),
-            );
+            let (pool_, tmdb_, http_) = (pool.clone(), Arc::clone(tmdb_client), http.clone());
             scheduler.register(Job::new(
                 "import-lists",
                 Schedule::every_hours_at(6, 20),
                 move || {
-                    let (pool, tmdb, trakt, http) = (
-                        pool_.clone(),
-                        Arc::clone(&tmdb_),
-                        trakt_.clone(),
-                        http_.clone(),
-                    );
+                    let (pool, tmdb, http) = (pool_.clone(), Arc::clone(&tmdb_), http_.clone());
                     async move {
+                        // Read per sync: it is set from the admin page, and a value captured at
+                        // startup would need a restart to take effect.
+                        let trakt = um_automation::config::trakt_client(&pool, &http).await?;
                         import_lists::sync_all(
                             &pool,
                             &import_lists::Sources {
                                 http: &http,
                                 tmdb: &tmdb,
-                                trakt: trakt.as_deref(),
+                                trakt: trakt.as_ref(),
                             },
                             now_ms(),
                         )
@@ -311,6 +308,18 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
             "TMDB_ACCESS_TOKEN is not set; the import-lists and collections jobs are not registered"
         ),
     }
+
+    // Hourly: drop old sign-in attempts, audit entries, sessions and sign-ups. Needs nothing but the
+    // database, so it is always registered.
+    let pool_ = pool.clone();
+    scheduler.register(Job::new(
+        "maintenance",
+        Schedule::every_hours_at(1, 0),
+        move || {
+            let pool = pool_.clone();
+            async move { Ok(um_db::writes::auth::prune_auth_tables(&pool, now_ms()).await?) }
+        },
+    ));
 
     // Hourly: take back the slots quick requests have finished with.
     if roots.is_empty() {

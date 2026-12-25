@@ -10,7 +10,7 @@ use super::html::parse_size_binary;
 use super::js::encode_uri_component;
 use super::knaben::contains_word;
 use super::rss::items;
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::{js_parse_int_or_zero, normalize_info_hash};
 
 /// Adult material is out of scope for this catalogue, and these feeds mix it into ordinary results
@@ -95,6 +95,10 @@ impl NativeAdapter for AnimeRss {
 
     fn indexer_name(&self) -> &'static str {
         self.indexer_name
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Rss
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

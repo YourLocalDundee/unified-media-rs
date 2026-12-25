@@ -6,7 +6,7 @@
 use serde::Deserialize;
 
 use super::js::{encode_uri_component, to_utc_string};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 
 const SEARCH_URL: &str = "https://torrents-csv.com/service/search";
 
@@ -14,7 +14,7 @@ const TRACKERS: &str = "tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&
 
 #[derive(Debug, Deserialize)]
 struct Response {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     torrents: Option<Vec<Row>>,
 }
 
@@ -43,6 +43,10 @@ impl NativeAdapter for TorrentsCsv {
 
     fn indexer_name(&self) -> &'static str {
         "TorrentsCSV"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

@@ -189,13 +189,19 @@ async fn an_arc_grab_carries_its_label_and_episodes() {
 
     assert_eq!(status, 200);
     let item_id = body["itemId"].as_i64().expect("itemId");
-    let row = sqlx::query("SELECT scope_type, scope_episodes FROM monitored_items WHERE id = ?")
-        .bind(item_id)
-        .fetch_one(db.pool())
-        .await
-        .expect("item");
+    let row = sqlx::query(
+        "SELECT scope_type, scope_episodes, scope_label FROM monitored_items WHERE id = ?",
+    )
+    .bind(item_id)
+    .fetch_one(db.pool())
+    .await
+    .expect("item");
     assert_eq!(row.get::<String, _>("scope_type"), "episodes");
     assert!(row.get::<String, _>("scope_episodes").contains("422"));
+    assert_eq!(
+        row.get::<Option<String>, _>("scope_label").as_deref(),
+        Some("Impel Down")
+    );
 }
 
 #[tokio::test]

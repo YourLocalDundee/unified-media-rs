@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 
 const SEARCH_URL: &str = "https://bangumi.moe/api/v2/torrent/search";
 
@@ -49,7 +49,7 @@ fn parse_size(raw: &str) -> u64 {
 
 #[derive(Debug, Deserialize)]
 struct Response {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     torrents: Option<Vec<Torrent>>,
 }
 
@@ -82,6 +82,10 @@ impl NativeAdapter for BangumiMoe {
 
     fn indexer_name(&self) -> &'static str {
         "Bangumi Moe"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

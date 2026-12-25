@@ -6,14 +6,14 @@
 use serde::Deserialize;
 
 use super::js::{encode_uri_component, to_utc_string};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::js_parse_int_or_zero;
 
 const EZTV_API: &str = "https://eztv.re/api/get-torrents";
 
 #[derive(Debug, Deserialize)]
 struct Response {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::js::rows")]
     torrents: Option<Vec<Torrent>>,
 }
 
@@ -51,6 +51,10 @@ impl NativeAdapter for Eztv {
 
     fn indexer_name(&self) -> &'static str {
         "EZTV"
+    }
+
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
     }
 
     fn url(&self, params: &SearchParams) -> Option<String> {

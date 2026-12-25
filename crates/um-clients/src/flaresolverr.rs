@@ -6,10 +6,8 @@
 //! rather than merely run slower. So every call is serialised through one lock, independently of
 //! the search fan-out's concurrency limit.
 //!
-//! No client in this crate calls it yet. On the old app FlareSolverr is only reached from the
-//! native adapters for `dmhy` and `uindex` (the only two of eight Cloudflare-gated candidates that
-//! ever solved), and those adapters are not ported — see `um-clients::indexer::registry`. The
-//! Torznab client never uses it.
+//! The callers are the native adapters for the Cloudflare-gated sites, and any other adapter whose
+//! site answers with a challenge. The Torznab client never uses it.
 
 use std::time::Duration;
 
@@ -59,12 +57,14 @@ struct Solution {
     user_agent: String,
 }
 
+/// One solve at a time, process-wide: a static, because every search builds its own client.
+/// `tokio::sync::Mutex` is FIFO, so queued callers keep their arrival order like the old app promise
+/// chain did.
+static SOLVING: Mutex<()> = Mutex::const_new(());
+
 pub struct FlareSolverrClient {
     base_url: String,
     http: reqwest::Client,
-    /// One solve at a time, process-wide. `tokio::sync::Mutex` is FIFO, so queued callers keep
-    /// their arrival order like the old app promise chain did.
-    lock: Mutex<()>,
 }
 
 impl FlareSolverrClient {
@@ -72,7 +72,6 @@ impl FlareSolverrClient {
         Self {
             base_url: base_url.into(),
             http,
-            lock: Mutex::new(()),
         }
     }
 
@@ -90,33 +89,39 @@ impl FlareSolverrClient {
     /// `timeout` becomes FlareSolverr's own `maxTimeout`; the HTTP request is given that plus a
     /// margin, so the solver's timeout is the one that fires rather than a race against ours.
     pub async fn solve(&self, url: &str, timeout: Duration) -> Result<SolvedPage> {
-        let _guard = self.lock.lock().await;
+        let solving = SOLVING.lock().await;
 
         let body = serde_json::json!({
             "cmd": "request.get",
             "url": url,
             "maxTimeout": timeout.as_millis() as u64,
         });
-
-        let res = self
+        let request = self
             .http
             .post(format!("{}/v1", self.base_url.trim_end_matches('/')))
             .json(&body)
-            .timeout(timeout + Duration::from_secs(10))
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    IndexerError::Timeout {
-                        label: "FlareSolverr".to_string(),
-                        timeout_ms: timeout.as_millis() as u64,
-                    }
-                } else {
-                    IndexerError::Transport(e)
+            .timeout(timeout + Duration::from_secs(10));
+        // Spawned with the lock, so a caller that gives up does not let the next solve start while
+        // the container is still working on this one.
+        let sent = tokio::spawn(async move {
+            let _solving = solving;
+            let res = request.send().await?;
+            let status = res.status();
+            Ok::<_, reqwest::Error>((status, res.bytes().await?))
+        })
+        .await
+        .map_err(|e| IndexerError::FlareSolverr(format!("the request did not finish: {e}")))?;
+        let (status, body) = sent.map_err(|e| {
+            if e.is_timeout() {
+                IndexerError::Timeout {
+                    label: "FlareSolverr".to_string(),
+                    timeout_ms: timeout.as_millis() as u64,
                 }
-            })?;
+            } else {
+                IndexerError::Transport(e)
+            }
+        })?;
 
-        let status = res.status();
         if !status.is_success() {
             return Err(IndexerError::FlareSolverr(format!(
                 "returned HTTP {}",
@@ -124,9 +129,7 @@ impl FlareSolverrClient {
             )));
         }
 
-        let parsed: SolveResponse = res
-            .json()
-            .await
+        let parsed: SolveResponse = serde_json::from_slice(&body)
             .map_err(|e| IndexerError::FlareSolverr(format!("unreadable response: {e}")))?;
 
         if parsed.status != "ok" {
@@ -267,6 +270,44 @@ mod tests {
         assert!(
             elapsed >= Duration::from_millis(360),
             "solves overlapped: 4 x 120ms finished in {elapsed:?}"
+        );
+    }
+
+    /// Every search builds its own client, so the lock cannot belong to one of them. And a caller
+    /// that gives up leaves the container busy, so the next solve still waits.
+    #[tokio::test]
+    async fn separate_clients_share_the_one_solver_even_after_a_caller_gives_up() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(300))
+                    .set_body_json(serde_json::json!({
+                        "status": "ok",
+                        "solution": {"status": 200, "response": "ok", "cookies": [], "userAgent": "ua"},
+                    })),
+            )
+            .mount(&server)
+            .await;
+        let client = || FlareSolverrClient::new(server.uri(), reqwest::Client::new());
+
+        let (abandoned, second) = (client(), client());
+        let given_up = tokio::time::timeout(
+            Duration::from_millis(50),
+            abandoned.solve("https://example.test/a", Duration::from_secs(5)),
+        )
+        .await;
+        assert!(given_up.is_err());
+
+        let started = std::time::Instant::now();
+        second
+            .solve("https://example.test/b", Duration::from_secs(5))
+            .await
+            .expect("solve");
+        assert!(
+            started.elapsed() >= Duration::from_millis(450),
+            "started while the first was still being solved: {:?}",
+            started.elapsed()
         );
     }
 }

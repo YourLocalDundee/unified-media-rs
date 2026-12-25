@@ -5,8 +5,8 @@
 
 use serde::Deserialize;
 
-use super::js::{encode_uri_component, to_utc_string};
-use super::{NativeAdapter, SearchParams, SearchResult};
+use super::js::{encode_uri_component, rows_from, to_utc_string};
+use super::{BodyFormat, NativeAdapter, SearchParams, SearchResult};
 use crate::indexer::infohash::js_parse_int_or_zero;
 
 const APIBAY_URL: &str = "https://apibay.org/q.php";
@@ -68,13 +68,17 @@ impl NativeAdapter for ThePirateBay {
         "The Pirate Bay"
     }
 
+    fn format(&self) -> BodyFormat {
+        BodyFormat::Json
+    }
+
     fn url(&self, params: &SearchParams) -> Option<String> {
         let q = params.q.as_ref()?;
         Some(format!("{APIBAY_URL}?q={}&cat=", encode_uri_component(q)))
     }
 
     fn parse(&self, body: &str) -> Vec<SearchResult> {
-        let Ok(rows) = serde_json::from_str::<Vec<Row>>(body) else {
+        let Ok(rows) = serde_json::from_str(body).map(rows_from::<Row>) else {
             return Vec::new();
         };
         rows.into_iter()

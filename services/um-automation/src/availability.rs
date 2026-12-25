@@ -117,6 +117,10 @@ pub async fn check_availability(
         if !queries::media::is_owned(pool, tmdb_id, library_type).await? {
             continue;
         }
+        // What the library has may be the copy an upgrade is still replacing.
+        if crate::upgrade::replacement_outstanding(pool, item.id).await? {
+            continue;
+        }
 
         let request_type = if item.r#type == "movie" {
             "movie"

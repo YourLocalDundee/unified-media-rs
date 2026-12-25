@@ -36,7 +36,7 @@ frontend/
 **Done**
 
 - **`um-indexer`** covers the same 24 indexers as the TypeScript version, with one generic Torznab client plus twenty native adapters, per-indexer timeouts, circuit breaking and Prometheus metrics. Results are ranked by quality rather than seeder count, and `um-rank` passes all 56,408 captured cases.
-- **`um-automation`** runs all eight background jobs (grab, import, upgrade scan, reaper, availability, import lists, collections and auto-delete). Registration depends on the environment, so a partial configuration runs what it can instead of failing every tick.
+- **`um-automation`** runs the background jobs (grab, import, upgrade scan, reaper, availability, import lists, collections, auto-delete and the hourly clean-up of old sign-in rows). Registration depends on the environment, so a partial configuration runs what it can instead of failing every tick.
 - **`um-media`** picks the transcode tier, runs ffmpeg with kill-on-drop sessions, serves HLS with path traversal designed out rather than blocked, and handles subtitles, including embedded extraction to WebVTT, OpenSubtitles, and the scan, download and recheck passes.
 
 **Mostly done**

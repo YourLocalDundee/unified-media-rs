@@ -68,6 +68,9 @@ pub struct NewItem<'a> {
     pub scope_seasons: Option<&'a str>,
     /// JSON text, or `None` for a scope that names no episodes.
     pub scope_episodes: Option<&'a str>,
+    /// A story arc's name, for an episode scope that is one. It is what makes the confirmation
+    /// search look for the arc's packs rather than its first episode.
+    pub scope_label: Option<&'a str>,
     /// Keep watching for new episodes after the first grab.
     pub monitor_future: bool,
     /// ISO 639-1 code, or `any` for no constraint. A hard filter on the grab path.
@@ -91,6 +94,7 @@ impl Default for NewItem<'_> {
             scope_key: "movie",
             scope_seasons: None,
             scope_episodes: None,
+            scope_label: None,
             monitor_future: false,
             language: "any",
             audio_mode: "any",
@@ -133,9 +137,9 @@ pub async fn create(pool: &SqlitePool, item: &NewItem<'_>, now: i64) -> Result<C
         r#"
         INSERT INTO monitored_items
             (type, title, tmdb_id, year, quality_profile_id, root_path, monitored, status,
-             scope_type, scope_key, scope_seasons, scope_episodes, monitor_future,
+             scope_type, scope_key, scope_seasons, scope_episodes, scope_label, monitor_future,
              language, audio_mode, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, '', 1, 'wanted', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, '', 1, 'wanted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(tmdb_id, type, scope_key) DO NOTHING
         RETURNING id AS "id!: i64"
         "#,
@@ -148,6 +152,7 @@ pub async fn create(pool: &SqlitePool, item: &NewItem<'_>, now: i64) -> Result<C
         item.scope_key,
         item.scope_seasons,
         item.scope_episodes,
+        item.scope_label,
         item.monitor_future,
         item.language,
         item.audio_mode,

@@ -817,3 +817,109 @@ async fn a_hashless_release_has_its_hash_recovered_from_the_magnet() {
         "0123456789abcdef0123456789abcdef01234567"
     );
 }
+
+/// The job never uses the season-pack search: with nobody looking at the pick, a pack takes the
+/// general path, whose filters hold back what the daily cap or the delay profile would.
+#[tokio::test]
+async fn a_season_item_is_searched_with_the_daily_cap_applied() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_titled(&db, "tv", "The Bear", 2022, 136315).await;
+    sqlx::query(
+        "UPDATE monitored_items SET scope_type = 'seasons', scope_key = 's:2', scope_seasons = '[2]'
+         WHERE id = ?",
+    )
+    .bind(item_id)
+    .execute(db.pool())
+    .await
+    .expect("scope");
+    seed_indexer(&db, "nyaa", 5, 5).await;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(envelope(&[result_json(
+                "The.Bear.S02.1080p.WEB-DL",
+                "dd4444",
+                60,
+                "nyaa",
+            )])),
+        )
+        .mount(&server)
+        .await;
+
+    let client = FakeClient::default();
+    run(db.pool(), &service(&server), &client, NOW_MS)
+        .await
+        .expect("grab");
+    assert!(
+        client.added().is_empty(),
+        "the indexer's grabs for today are used up"
+    );
+    assert_eq!(item_status(&db, item_id).await, "wanted");
+}
+
+#[tokio::test]
+async fn an_alternative_whose_results_are_other_titles_does_not_end_the_search() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_titled(&db, "movie", "Sen to Chihiro", 2001, 129).await;
+    sqlx::query("UPDATE monitored_items SET alternative_titles = ? WHERE id = ?")
+        .bind(r#"["Le Voyage", "Spirited Away"]"#)
+        .bind(item_id)
+        .execute(db.pool())
+        .await
+        .expect("alt titles");
+
+    let server = MockServer::start().await;
+    indexer_answering(&server, "Sen to Chihiro", &[]).await;
+    indexer_answering(
+        &server,
+        "Le Voyage",
+        &[result_json(
+            "Another.Film.2001.1080p.BluRay",
+            "ee5555",
+            90,
+            "nyaa",
+        )],
+    )
+    .await;
+    indexer_answering(
+        &server,
+        "Spirited Away",
+        &[result_json(
+            "Spirited.Away.2001.1080p.BluRay",
+            "cc3333",
+            90,
+            "nyaa",
+        )],
+    )
+    .await;
+
+    let client = FakeClient::default();
+    run(db.pool(), &service(&server), &client, NOW_MS)
+        .await
+        .expect("grab");
+    let added = client.added();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].urls.as_deref(), Some("magnet:?xt=urn:btih:cc3333"));
+}
+
+/// Two hundred items a tick, so a longer backlog only empties if each tick starts where the last
+/// one stopped.
+#[tokio::test]
+async fn the_items_tried_longest_ago_go_first() {
+    let db = TestDb::new().await.expect("db");
+    let first = seed_titled(&db, "movie", "Arrival", 2016, 1).await;
+    let second = seed_titled(&db, "movie", "Dune", 2021, 2).await;
+    sqlx::query("UPDATE monitored_items SET updated_at = ? WHERE id = ?")
+        .bind(NOW_MS)
+        .bind(first)
+        .execute(db.pool())
+        .await
+        .expect("touch");
+
+    let next = um_db::queries::monitored_items::wanted(db.pool(), 1)
+        .await
+        .expect("wanted");
+    assert_eq!(next[0].id, second);
+}
