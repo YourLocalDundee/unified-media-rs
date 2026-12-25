@@ -892,8 +892,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let alignment = RwSignal::new("center center".to_owned());
     let rate = RwSignal::new(1.0f64);
     let sub_delay = RwSignal::new(0i64);
-    // Counts streams after the first. hls.js empties every subtitle track as it lets go of a
-    // stream, so each new stream gets its own `<track>` elements, which load their text again.
+    // Counts the times the subtitle tracks were emptied. hls.js does that to every track when it
+    // takes hold of the video and again when it lets go, the first stream included, so each time
+    // the player gets new `<track>` elements, which load their text again.
     let track_set = RwSignal::new(0u32);
     let aspect = RwSignal::new(detect_aspect(data.native_width, data.native_height).to_owned());
     let quality = RwSignal::new(qualities.first().cloned());
@@ -1024,10 +1025,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         let hw = prefs.playback.get_untracked().hw_accel;
         #[cfg(feature = "hydrate")]
         hls::destroy();
-        if gen > Some(1) {
-            track_set.update(|n| *n += 1);
-        }
         if !is_hls {
+            if gen > Some(1) {
+                track_set.update(|n| *n += 1);
+            }
             v.set_src(&url);
             loading.set(false);
             v.play(move || {
@@ -1101,6 +1102,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                             hls::with(|h| {
                                 js::call(h, "recoverMediaError", &[]);
                             });
+                            track_set.update(|n| *n += 1);
                             return;
                         } else {
                             format!(
@@ -1115,6 +1117,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                         error.set(Some(msg));
                     };
                     hls::start(&ctor, &src, &el, on_parsed, on_error);
+                    track_set.update(|n| *n += 1);
                 }
                 _ if v.can_play_native_hls() => {
                     v.set_src(&src);
