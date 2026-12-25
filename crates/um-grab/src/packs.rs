@@ -40,7 +40,7 @@ use um_rank::{
     arc_pack_dedupe_key, arc_pack_queries, auto_pick_score, detect_suspicious_upscale,
     evaluate_gates, filter_arc_packs, filter_season_packs, find_best_release,
     grabber::parse_conditions, grabber::GateOpts, grabber::ProfileScoring, parse_release_name,
-    season_pack_query, Candidate, MediaType, TierTable,
+    season_pack_query, Candidate, EpisodeNumber, MediaType, TierTable,
 };
 
 use crate::context::{gate_config, ProfileContext};
@@ -56,7 +56,7 @@ const TV_CATS: &str = "5000";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchShape {
     /// Arc pack, for the arc's `(season, episode)` pairs.
-    ArcPack(Vec<(i64, i64)>),
+    ArcPack(Vec<EpisodeNumber>),
     /// One season's pack.
     SeasonPack(i64),
     /// The scope-derived query and the general decision chain.
@@ -112,7 +112,7 @@ pub fn search_shape(
 /// The `(season, episode)` pairs in a `scope_episodes` column.
 ///
 /// `[{ "s": 13, "e": 422 }, …]` — a malformed entry is skipped rather than failing the parse.
-fn parse_scope_episodes(raw: &str) -> Vec<(i64, i64)> {
+fn parse_scope_episodes(raw: &str) -> Vec<EpisodeNumber> {
     um_rank::grabber::named_episodes(Some(raw))
         .into_iter()
         .filter(|(_, episode)| *episode > 0)
@@ -194,7 +194,7 @@ async fn search_once(indexer: &IndexerService, query: &str, cats: &str) -> Vec<S
     }
 }
 
-fn numbers_of(episodes: &[(i64, i64)]) -> Vec<i64> {
+fn numbers_of(episodes: &[EpisodeNumber]) -> Vec<i64> {
     episodes.iter().map(|(_, episode)| *episode).collect()
 }
 
@@ -346,13 +346,13 @@ pub async fn find_covering_packs(
     pool: &SqlitePool,
     indexer: &IndexerService,
     title: &str,
-    episodes: &[(i64, i64)],
+    episodes: &[EpisodeNumber],
     absolute: &[i64],
     quality_profile_id: i64,
     language: &str,
     audio_mode: &str,
     tiers: &TierTable,
-) -> anyhow::Result<(Vec<um_rank::ChosenPack<SearchResult>>, Vec<(i64, i64)>)> {
+) -> anyhow::Result<(Vec<um_rank::ChosenPack<SearchResult>>, Vec<EpisodeNumber>)> {
     let mut wanted: Vec<i64> = numbers_of(episodes);
     wanted.retain(|n| *n > 0);
     wanted.sort_unstable();

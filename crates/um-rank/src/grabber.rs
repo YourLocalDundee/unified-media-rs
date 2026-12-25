@@ -149,7 +149,7 @@ pub fn scope_covers(
 }
 
 /// The `(season, episode)` pairs a `scope_episodes` column names, none when it names nothing.
-pub fn named_episodes(scope_episodes: Option<&str>) -> Vec<(i64, i64)> {
+pub fn named_episodes(scope_episodes: Option<&str>) -> Vec<EpisodeNumber> {
     non_empty(scope_episodes)
         .and_then(parse_episodes)
         .unwrap_or_default()
@@ -630,7 +630,7 @@ fn season_names(title: &str) -> Vec<(usize, usize, i64, i64)> {
 
 /// Whether a release names seasons and none of them is one of these episodes'. Numbers above 99
 /// run through the whole show, so what season a release puts them in says nothing.
-fn is_another_season(title: &str, episodes: &[(i64, i64)]) -> bool {
+fn is_another_season(title: &str, episodes: &[EpisodeNumber]) -> bool {
     let named = season_names(title);
     !named.is_empty()
         && !episodes.iter().any(|&(season, episode)| {
@@ -663,11 +663,14 @@ pub struct PackCandidate<'a, T> {
     pub release: T,
 }
 
+/// An episode as `(season, episode)`.
+pub type EpisodeNumber = (i64, i64);
+
 /// A pack that was chosen, and the requested `(season, episode)` pairs it covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenPack<T> {
     pub release: T,
-    pub covers: Vec<(i64, i64)>,
+    pub covers: Vec<EpisodeNumber>,
 }
 
 /// Pick a minimal set of healthy packs covering as many requested episodes as possible — widest
@@ -681,11 +684,11 @@ pub struct ChosenPack<T> {
 /// Returns the chosen packs and the union of the episodes they cover, sorted ascending; the caller
 /// fans out per-episode singles only for the rest.
 pub fn select_covering_packs<T>(
-    requested: &[(i64, i64)],
+    requested: &[EpisodeNumber],
     absolute: &[i64],
     candidates: Vec<PackCandidate<'_, T>>,
-) -> (Vec<ChosenPack<T>>, Vec<(i64, i64)>) {
-    let mut requested: Vec<(i64, i64)> = requested
+) -> (Vec<ChosenPack<T>>, Vec<EpisodeNumber>) {
+    let mut requested: Vec<EpisodeNumber> = requested
         .iter()
         .copied()
         .filter(|(_, episode)| *episode > 0)
@@ -696,7 +699,7 @@ pub fn select_covering_packs<T>(
         return (Vec::new(), Vec::new());
     }
 
-    let mut packs: Vec<(T, Vec<(i64, i64)>, i64)> = Vec::new();
+    let mut packs: Vec<(T, Vec<EpisodeNumber>, i64)> = Vec::new();
     for candidate in candidates {
         if candidate.seeders == 0 {
             continue; // never auto-grab a dead pack
@@ -710,7 +713,7 @@ pub fn select_covering_packs<T>(
             rest.replace_range(start..end, " ");
         }
         let in_season = numeric_range(&rest);
-        let covers: Vec<(i64, i64)> = requested
+        let covers: Vec<EpisodeNumber> = requested
             .iter()
             .copied()
             .filter(|&(season, episode)| {
@@ -737,7 +740,7 @@ pub fn select_covering_packs<T>(
     // sort, matching the old app.
     packs.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(b.2.cmp(&a.2)));
 
-    let mut covered: Vec<(i64, i64)> = Vec::new();
+    let mut covered: Vec<EpisodeNumber> = Vec::new();
     let mut chosen: Vec<ChosenPack<T>> = Vec::new();
     for (release, covers, _) in packs {
         if covers.iter().all(|n| covered.contains(n)) {
@@ -860,7 +863,7 @@ pub fn arc_pack_dedupe_key<'a>(info_hash: &'a str, title: &'a str) -> &'a str {
 /// that one decides which packs cover which episodes.
 ///
 /// Either way, a release that names only other seasons is not the arc's.
-pub fn filter_arc_packs(titles: &[&str], episodes: &[(i64, i64)]) -> Vec<usize> {
+pub fn filter_arc_packs(titles: &[&str], episodes: &[EpisodeNumber]) -> Vec<usize> {
     let mut nums: Vec<i64> = episodes.iter().map(|e| e.1).filter(|n| *n > 0).collect();
     nums.sort_unstable();
     nums.dedup();
