@@ -286,6 +286,34 @@ pub async fn first_title_like(pool: &SqlitePool, pattern: &str) -> Result<Option
     Ok(row)
 }
 
+/// A film or show by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleRow {
+    pub id: String,
+    pub title: String,
+    pub year: Option<i64>,
+    pub series: bool,
+}
+
+/// Every film and show, for matching a name against in code.
+pub async fn titles(pool: &SqlitePool) -> Result<Vec<TitleRow>> {
+    let rows: Vec<(String, String, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT id, title, year, type = 'series' FROM media_items
+         WHERE type IN ('movie', 'series') ORDER BY added_at",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, title, year, series)| TitleRow {
+            id,
+            title,
+            year,
+            series,
+        })
+        .collect())
+}
+
 /// One series on the subtitle-numbering admin panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NumberingRow {

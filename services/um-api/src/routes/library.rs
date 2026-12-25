@@ -260,10 +260,78 @@ async fn match_torrent(
 
     match um_db::queries::library::first_title_like(&state.pool, &contains_pattern(&cleaned)).await
     {
-        Ok(Some(found)) => Json(found).into_response(),
-        Ok(None) => Json(Value::Null).into_response(),
-        Err(err) => server_error("matching a release name", err),
+        Ok(Some(found)) => return Json(found).into_response(),
+        Ok(None) => {}
+        Err(err) => return server_error("matching a release name", err),
     }
+
+    // Most release names carry a year or an episode number, which no title in the library does.
+    let titles = match um_db::queries::library::titles(&state.pool).await {
+        Ok(titles) => titles,
+        Err(err) => return server_error("matching a release name", err),
+    };
+    let named = NamedTitle::parse(&cleaned);
+    match titles.into_iter().find(|title| named.is(title)) {
+        Some(found) => Json(json!({ "id": found.id, "title": found.title })).into_response(),
+        None => Json(Value::Null).into_response(),
+    }
+}
+
+/// A season, episode or whole-season marker in a cleaned release name.
+static EPISODE_MARK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i) (?:s\d{1,2}(?: ?e\d{1,3})*|season \d{1,2}|\d{1,2}x\d{2,3})(?: |$)")
+        .expect("episode pattern")
+});
+
+static YEAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r" ((?:19|20)\d{2})\b").expect("year pattern"));
+
+/// The title a cleaned release name starts with, and the year after it.
+struct NamedTitle {
+    whole: String,
+    /// The title up to the last year in the name, and that year.
+    dated: Option<(String, i64)>,
+}
+
+impl NamedTitle {
+    fn parse(cleaned: &str) -> Self {
+        let head = match EPISODE_MARK.find(cleaned) {
+            Some(mark) => &cleaned[..mark.start()],
+            None => cleaned,
+        };
+        let dated = YEAR.captures_iter(head).last().and_then(|found| {
+            let title = &head[..found.get(0)?.start()];
+            Some((squashed(title), found[1].parse().ok()?))
+        });
+        Self {
+            whole: squashed(head),
+            dated,
+        }
+    }
+
+    /// Whether a library title is the one named: the same letters and digits, and for a film the
+    /// same year give or take one, since a remake shares its title.
+    fn is(&self, title: &um_db::queries::library::TitleRow) -> bool {
+        let name = squashed(&title.title);
+        if name.is_empty() {
+            return false;
+        }
+        if name == self.whole {
+            return true;
+        }
+        self.dated.as_ref().is_some_and(|(named, year)| {
+            let same_film = |of: i64| (of - year).abs() <= 1;
+            name == *named && (title.series || title.year.is_none_or(same_film))
+        })
+    }
+}
+
+/// Only the letters and digits of a title, accents folded, with `&` read as "and".
+fn squashed(title: &str) -> String {
+    um_rank::sort_key(&title.replace('&', "and"))
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
 }
 
 /// `PATCH /api/media/display-mode/{tmdbId}` — pin a show to Arcs or Seasons on the discover page.

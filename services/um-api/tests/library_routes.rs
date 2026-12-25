@@ -463,6 +463,49 @@ async fn a_release_name_finds_the_title_it_names() {
     assert_eq!(matched(&app, "the matrix").await["id"], "m1");
 }
 
+/// Real release names: a year or an episode number after the title.
+#[tokio::test]
+async fn a_year_or_an_episode_number_does_not_hide_the_title() {
+    let db = TestDb::new().await.expect("db");
+    let app = app_with(db.pool()).await;
+    for (id, kind, title, year) in [
+        ("r-m1", "movie", "The Matrix", 1999),
+        ("r-m2", "movie", "Blade Runner 2049", 2017),
+        ("r-m3", "movie", "It", 2017),
+        ("r-m4", "movie", "Dune", 1984),
+        ("r-m5", "movie", "Dune", 2021),
+        ("r-s1", "series", "Marvel's Agents of S.H.I.E.L.D.", 2013),
+        ("r-s2", "series", "Pok\u{e9}mon", 1997),
+    ] {
+        sqlx::query(
+            "INSERT INTO media_items (id, type, title, year, added_at, updated_at)
+             VALUES (?, ?, ?, ?, 0, 0)",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(title)
+        .bind(year)
+        .execute(db.pool())
+        .await
+        .expect("insert item");
+    }
+    for (name, id) in [
+        ("The.Matrix.1999.1080p.BluRay.x264-GRP", "r-m1"),
+        ("Blade.Runner.2049.2017.2160p.UHD", "r-m2"),
+        ("It.2017.1080p.WEB-DL", "r-m3"),
+        ("Dune.1984.1080p.BluRay", "r-m4"),
+        ("Dune (2021) [2160p]", "r-m5"),
+        ("Marvels.Agents.of.S.H.I.E.L.D.S02E05.720p.HDTV", "r-s1"),
+        ("Pokemon.S01.1080p.WEB-DL", "r-s2"),
+    ] {
+        assert_eq!(matched(&app, name).await["id"], id, "{name}");
+    }
+    // A remake that is not in the library is not the one that is.
+    for name in ["The.Matrix.2031.1080p", "Itchy.S01E01.720p", "2017.1080p"] {
+        assert_eq!(matched(&app, name).await, Value::Null, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn every_kind_of_miss_is_null() {
     let db = TestDb::new().await.expect("db");
