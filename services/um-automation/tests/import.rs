@@ -722,3 +722,120 @@ async fn an_item_with_no_tmdb_id_is_still_placed() {
     );
     assert_eq!(item_status(&db, item_id).await, "imported");
 }
+
+#[tokio::test]
+async fn a_departed_upgrade_is_placed_rather_than_taken_for_the_copy_it_replaces() {
+    let db = TestDb::new().await.expect("db");
+    let tree = Tree::new();
+    let release = "Arrival.2016.2160p.BluRay.x265-GROUP";
+    tree.download_dir(release, "arrival-2160p.mkv");
+    let item_id = seed_item(&db, "movie", "Arrival", Some(2016), Some(329865)).await;
+    seed_grab(&db, item_id, "newhash", release).await;
+    seed_library(&db, "lib-old", 329865, "movie").await;
+    sqlx::query(
+        "INSERT INTO pending_upgrades
+             (item_id, tmdb_id, media_type, old_info_hash, old_file_paths, old_score,
+              new_info_hash, new_release, status, created_at)
+         SELECT ?, 329865, 'movie', 'oldhash', json_array(file_path), 0, 'newhash', 'x', 'pending', ?
+         FROM media_items WHERE id = 'lib-old'",
+    )
+    .bind(item_id)
+    .bind(NOW_MS - HOUR_MS)
+    .execute(db.pool())
+    .await
+    .expect("upgrade");
+
+    let (roots, client) = (tree.roots(), FakeClient::default());
+    let (scanner, sink) = (Recorded::default(), Collected::default());
+    run(
+        db.pool(),
+        &importer(&tree, &roots, &client, &scanner, &sink),
+        NOW_MS,
+    )
+    .await
+    .expect("import");
+    assert!(tree
+        .movies
+        .join("Arrival (2016)/arrival-2160p.mkv")
+        .exists());
+}
+
+/// A file where the title's directory should go makes the placement fail.
+#[tokio::test]
+async fn an_item_that_cannot_be_placed_does_not_stop_the_ones_behind_it() {
+    let db = TestDb::new().await.expect("db");
+    let tree = Tree::new();
+    tree.download_dir("Arrival.2016.1080p.BluRay.x264-GROUP", "arrival.mkv");
+    tree.download_dir("Dune.2021.1080p.BluRay.x264-GROUP", "dune.mkv");
+    std::fs::write(tree.movies.join("Arrival (2016)"), b"in the way").expect("write");
+
+    let stuck = seed_item(&db, "movie", "Arrival", Some(2016), Some(329865)).await;
+    seed_grab(&db, stuck, "aa", "Arrival.2016.1080p.BluRay.x264-GROUP").await;
+    let behind = seed_item(&db, "movie", "Dune", Some(2021), Some(438631)).await;
+    seed_grab(&db, behind, "bb", "Dune.2021.1080p.BluRay.x264-GROUP").await;
+
+    let (roots, client) = (tree.roots(), FakeClient::default());
+    let (scanner, sink) = (Recorded::default(), Collected::default());
+    let imported = run(
+        db.pool(),
+        &importer(&tree, &roots, &client, &scanner, &sink),
+        NOW_MS,
+    )
+    .await
+    .expect("one item's trouble is not the tick's");
+    assert_eq!(imported, 1);
+    assert_eq!(item_status(&db, stuck).await, "grabbed");
+    assert_eq!(item_status(&db, behind).await, "imported");
+}
+
+struct OneHour;
+
+#[async_trait]
+impl um_library::scanner::Duration for OneHour {
+    async fn seconds(&self, _path: &std::path::Path) -> Option<f64> {
+        Some(3600.0)
+    }
+}
+
+#[tokio::test]
+async fn what_was_placed_is_in_the_library_straight_away() {
+    let db = TestDb::new().await.expect("db");
+    let tree = Tree::new();
+    let release = "Arrival.2016.1080p.BluRay.x264-GROUP";
+    tree.download_dir(release, "Arrival.2016.1080p.mkv");
+    let item_id = seed_item(&db, "movie", "Arrival", Some(2016), Some(329865)).await;
+    seed_grab(&db, item_id, "aabbcc", release).await;
+
+    let (roots, client, sink) = (tree.roots(), FakeClient::default(), Collected::default());
+    let scanner = um_automation::scan::Library {
+        pool: db.pool().clone(),
+        roots: vec![tree.movies.clone(), tree.tv.clone()],
+        duration: std::sync::Arc::new(OneHour),
+        settle: std::time::Duration::ZERO,
+    };
+    run(
+        db.pool(),
+        &Importer {
+            roots: &roots,
+            downloads_complete: &tree.downloads,
+            client: &client,
+            scanner: &scanner,
+            sink: &sink,
+        },
+        NOW_MS,
+    )
+    .await
+    .expect("import");
+
+    let paths: Vec<String> = sqlx::query_scalar("SELECT file_path FROM media_items")
+        .fetch_all(db.pool())
+        .await
+        .expect("rows");
+    assert_eq!(
+        paths,
+        [tree
+            .movies
+            .join("Arrival (2016)/Arrival.2016.1080p.mkv")
+            .to_string_lossy()]
+    );
+}

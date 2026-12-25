@@ -1,4 +1,4 @@
-//! What the service reads from its environment and from the database at startup.
+//! What the service reads from its environment at startup, and from the database as it runs.
 //!
 //! Two sources, deliberately different in kind. The *environment* holds what a deployment decides —
 //! where the database is, which download client to talk to, where the library is mounted. The
@@ -51,13 +51,11 @@ pub struct Config {
     pub downloads: Option<ConfiguredClient>,
     /// `None` without a TMDB token.
     pub tmdb: Option<TmdbClient>,
-    /// `None` until a Trakt client id is in the settings table.
-    pub trakt: Option<TraktClient>,
 }
 
 impl Config {
-    /// Read the environment, and the settings that decide whether a client can be built at all.
-    pub async fn load(pool: &SqlitePool) -> anyhow::Result<Self> {
+    /// Read the environment.
+    pub fn load() -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent(concat!("um-automation/", env!("CARGO_PKG_VERSION")))
             .pool_idle_timeout(Duration::from_secs(30))
@@ -65,12 +63,6 @@ impl Config {
 
         let downloads = ConfiguredClient::from_env(http.clone());
         let tmdb = env("TMDB_ACCESS_TOKEN").map(|token| TmdbClient::new(token, http.clone()));
-        // From the settings table, not the environment: it is set from the admin page.
-        let trakt = queries::settings::get(pool, "trakt_client_id")
-            .await?
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())
-            .map(|id| TraktClient::new(id, http.clone()));
 
         let indexer = IndexerService::new(
             env("UM_INDEXER_URL").unwrap_or_else(|| DEFAULT_INDEXER_URL.to_string()),
@@ -87,9 +79,20 @@ impl Config {
             indexer,
             downloads,
             tmdb,
-            trakt,
         })
     }
+}
+
+/// The Trakt client for one sync, or `None` while no client id is in the settings table.
+pub async fn trakt_client(
+    pool: &SqlitePool,
+    http: &reqwest::Client,
+) -> um_db::Result<Option<TraktClient>> {
+    Ok(queries::settings::get(pool, "trakt_client_id")
+        .await?
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .map(|id| TraktClient::new(id, http.clone())))
 }
 
 /// Build a notifier from the current channel settings.

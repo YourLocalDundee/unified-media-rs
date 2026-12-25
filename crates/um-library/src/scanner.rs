@@ -282,18 +282,31 @@ pub async fn scan_all(
 ) -> sqlx::Result<u64> {
     let mut found = 0;
     for root in roots {
-        let root_dir = root.clone();
-        let files = tokio::task::spawn_blocking(move || {
-            let mut files = Vec::new();
-            walk(&root_dir, &mut files);
-            files
-        })
-        .await
-        .unwrap_or_default();
-        for file in files.iter().filter(|f| is_media_file(f)) {
-            found += 1;
-            scan_file(pool, roots, duration, file).await?;
-        }
+        found += scan_dir(pool, roots, duration, root).await?;
+    }
+    Ok(found)
+}
+
+/// Walk one directory under the roots and add whatever has no row yet: the importer's look at what
+/// it has just placed. Returns how many media files were found, as [`scan_all`] does.
+pub async fn scan_dir(
+    pool: &SqlitePool,
+    roots: &[PathBuf],
+    duration: &dyn Duration,
+    dir: &Path,
+) -> sqlx::Result<u64> {
+    let dir = dir.to_path_buf();
+    let files = tokio::task::spawn_blocking(move || {
+        let mut files = Vec::new();
+        walk(&dir, &mut files);
+        files
+    })
+    .await
+    .unwrap_or_default();
+    let mut found = 0;
+    for file in files.iter().filter(|f| is_media_file(f)) {
+        found += 1;
+        scan_file(pool, roots, duration, file).await?;
     }
     Ok(found)
 }

@@ -391,3 +391,17 @@ async fn a_disabled_list_is_not_synced() {
     );
     assert_eq!(list_row(&db, list.id).await.0, None, "never visited");
 }
+
+/// The admin page sets the id while the service runs, so it is read for each sync.
+#[tokio::test]
+async fn a_trakt_id_saved_after_startup_is_used() {
+    let db = TestDb::new().await.expect("db");
+    let http = reqwest::Client::new();
+    let read = || um_automation::config::trakt_client(db.pool(), &http);
+    assert!(read().await.expect("read").is_none());
+    sqlx::query("INSERT INTO app_settings (key, value) VALUES ('trakt_client_id', ' id ')")
+        .execute(db.pool())
+        .await
+        .expect("setting");
+    assert!(read().await.expect("read").is_some());
+}

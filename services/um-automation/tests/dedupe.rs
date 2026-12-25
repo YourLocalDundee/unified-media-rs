@@ -20,6 +20,8 @@ const HOUR_MS: i64 = 3_600_000;
 struct FakeClient {
     torrents: Vec<DetailedTorrent>,
     purged: Mutex<Vec<String>>,
+    /// Removed from the client with the files left on disk.
+    removed_only: Mutex<Vec<String>>,
     listing_fails: bool,
     delete_fails: bool,
 }
@@ -58,6 +60,14 @@ impl TorrentPurger for FakeClient {
             });
         }
         self.purged.lock().expect("purged").push(hash.to_string());
+        Ok(())
+    }
+
+    async fn delete_torrent_only(&self, hash: &str) -> um_clients::download::Result<()> {
+        self.removed_only
+            .lock()
+            .expect("removed_only")
+            .push(hash.to_string());
         Ok(())
     }
 }

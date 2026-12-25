@@ -249,10 +249,31 @@ pub async fn complete(
             .collect();
 
         if new_paths.is_empty() {
-            // The replacement landed on the same filename and overwrote in place, so there is
-            // nothing to clean up — but the old torrent is still seeding a file that no longer
-            // exists under it, so it still goes.
-            delete_old_torrent(client, row.old_info_hash.as_deref()).await;
+            // Either the replacement overwrote the old file under the same name, or the library
+            // has not matched the new file to this title yet: a scan adds the row, and the nightly
+            // enrichment gives it its TMDB id. Only the first is finished. The reference took both
+            // for the first and deleted the old torrent with its files.
+            if !old_paths
+                .iter()
+                .any(|path| written_since(path, row.created_at))
+            {
+                if now_ms - row.created_at > PENDING_UPGRADE_TTL_MS {
+                    writes::pending_upgrades::finish(pool, row.id, "failed", now_ms).await?;
+                    warn!(
+                        upgrade_id = row.id,
+                        item_id = row.item_id,
+                        "no replacement ever appeared in the library; keeping the old copy"
+                    );
+                }
+                continue;
+            }
+            // The old torrent is seeding a file that is now the replacement's, so it goes and the
+            // file stays.
+            if let Some(hash) = row.old_info_hash.as_deref().filter(|hash| !hash.is_empty()) {
+                if let Err(err) = client.delete_torrent_only(hash).await {
+                    warn!(hash = %hash, error = %err, "could not remove the superseded torrent");
+                }
+            }
             writes::pending_upgrades::finish(pool, row.id, "completed", now_ms).await?;
             completed += 1;
             continue;
@@ -283,6 +304,40 @@ pub async fn complete(
     }
 
     Ok(completed)
+}
+
+/// Whether this item is waiting for an upgrade that is not in the library yet.
+///
+/// The copy an upgrade replaces is still in the library while the replacement downloads, so "the
+/// library has this title" says nothing about the replacement. Whoever imports an item on that
+/// evidence asks this first, or the completion pass is told of an import that never happened.
+pub async fn replacement_outstanding(pool: &SqlitePool, item_id: i64) -> anyhow::Result<bool> {
+    if !queries::pending_upgrades::is_in_flight(pool, item_id).await? {
+        return Ok(false);
+    }
+    for row in queries::pending_upgrades::pending(pool).await? {
+        if row.item_id != item_id {
+            continue;
+        }
+        let old_paths: Vec<String> = serde_json::from_str(&row.old_file_paths).unwrap_or_default();
+        // With no old paths on record there is nothing to tell the two copies apart by.
+        let landed = !old_paths.is_empty()
+            && queries::media::movie_file_paths(pool, row.tmdb_id)
+                .await?
+                .iter()
+                .any(|path| !old_paths.contains(path));
+        return Ok(!landed);
+    }
+    Ok(false)
+}
+
+/// Whether the file at a path was written after a moment, in unix milliseconds.
+fn written_since(path: &str, since_ms: i64) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|at| at.as_millis() as i64 > since_ms)
 }
 
 /// Best-effort, with files: the old release is being replaced, so its data goes with it. A client

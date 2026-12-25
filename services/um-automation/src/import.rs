@@ -207,9 +207,14 @@ pub async fn run(pool: &SqlitePool, importer: &Importer<'_>, now_ms: i64) -> any
                 }
             }
             // Routes 2 and 3: the torrent has departed, or was never matched to a hash.
-            _ => match place_without_client(pool, importer, &item).await? {
-                Placement::Done => true,
-                Placement::NotYet => {
+            _ => match place_without_client(pool, importer, &item).await {
+                Ok(Placement::Done) => true,
+                // One item's disk trouble must not hold up the ones behind it.
+                Err(err) => {
+                    warn!(item_id = item.id, error = %err, "could not place the finished download");
+                    continue;
+                }
+                Ok(Placement::NotYet) => {
                     info!(
                         item_id = item.id,
                         "not with the download client and not in the library yet"
@@ -271,8 +276,8 @@ async fn place_with_client(
         .client
         .move_torrent(hash, &target.to_string_lossy())
         .await?;
-    // The client reports the move before its filesystem work is finished, so the scan is asked for
-    // rather than assumed: a directory the scanner finds empty is picked up by the watcher instead.
+    // The client reports the move before its filesystem work is finished, so the scanner waits a
+    // moment first; what it still cannot see is picked up by the library-scan job.
     importer.scanner.scan(&target).await;
     info!(item_id = item.id, target = %target.display(), "moved into the library");
     Ok(true)
@@ -291,7 +296,10 @@ async fn place_without_client(
             // A show is in the library once any of its episodes is.
             MediaKind::Tv => "episode",
         };
-        if queries::media::is_owned(pool, tmdb_id, library_type).await? {
+        // Unless that is the copy an upgrade is still replacing.
+        if queries::media::is_owned(pool, tmdb_id, library_type).await?
+            && !crate::upgrade::replacement_outstanding(pool, item.id).await?
+        {
             info!(item_id = item.id, tmdb_id, "already in the library");
             return Ok(Placement::Done);
         }

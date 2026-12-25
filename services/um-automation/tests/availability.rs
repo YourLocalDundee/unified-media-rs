@@ -429,3 +429,29 @@ async fn every_requester_of_a_title_is_told() {
     );
     assert_eq!(request_row(&db, "bob").await.2, None);
 }
+
+/// An upgrade puts an owned film back to `grabbed`. The copy in the library is the one being
+/// replaced, so it is no evidence that the replacement arrived.
+#[tokio::test]
+async fn the_copy_an_upgrade_replaces_does_not_confirm_the_upgrade() {
+    let db = TestDb::new().await.expect("db");
+    let item_id = seed_item(&db, "movie", Some(42), "newhash").await;
+    seed_library(&db, "lib-old", 42, "movie").await;
+    sqlx::query(
+        "INSERT INTO pending_upgrades
+             (item_id, tmdb_id, media_type, old_info_hash, old_file_paths, old_score,
+              new_info_hash, new_release, status, created_at)
+         VALUES (?, 42, 'movie', 'oldhash', '[\"/srv/media/some-movie.mkv\"]', 0,
+                 'newhash', 'Some.Movie.2160p', 'pending', ?)",
+    )
+    .bind(item_id)
+    .bind(NOW_MS - HOUR_MS)
+    .execute(db.pool())
+    .await
+    .expect("upgrade");
+
+    check_availability(db.pool(), &FakeClient::unreachable(), &Discard, NOW_MS)
+        .await
+        .expect("sweep");
+    assert_eq!(item_row(&db, item_id).await.0, "grabbed");
+}
