@@ -618,3 +618,57 @@ async fn hashless_releases_do_not_collide_with_each_other() {
     assert!(matches!(first, GrabRecord::Recorded(_)));
     assert!(matches!(second, GrabRecord::Recorded(_)));
 }
+
+#[tokio::test]
+async fn auth_rows_are_dropped_only_once_past_their_keep_time() {
+    const HOUR: i64 = 60 * 60 * 1000;
+    const DAY: i64 = 24 * HOUR;
+    let db = TestDb::new().await.unwrap();
+
+    // One row of each just past its keep time and one just inside it.
+    for (label, slack) in [("old", -HOUR), ("kept", HOUR)] {
+        for (statement, at) in [
+            (
+                "INSERT INTO login_attempts (ip_address, username, success, created_at)
+                 VALUES ('192.0.2.1', ?, 0, ?)",
+                NOW - DAY + slack,
+            ),
+            (
+                "INSERT INTO audit_log (event_type, username, created_at) VALUES ('login', ?, ?)",
+                NOW - 90 * DAY + slack,
+            ),
+            (
+                "INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen)
+                 VALUES (?1, 'u1', 0, ?2, 0)",
+                NOW - 7 * DAY + slack,
+            ),
+            (
+                "INSERT INTO pending_registrations
+                     (id, email, username, password_hash, code, expires_at, created_at)
+                 VALUES (?1, 'a@example.com', 'a', 'h', 'c', ?2, 0)",
+                NOW - DAY + slack,
+            ),
+        ] {
+            sqlx::query(statement)
+                .bind(label)
+                .bind(at)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+    }
+
+    let pruned = crate::writes::auth::prune_auth_tables(db.pool(), NOW)
+        .await
+        .unwrap();
+    assert_eq!(pruned, 4);
+
+    let left: Vec<String> = sqlx::query_scalar(
+        "SELECT username FROM login_attempts UNION ALL SELECT username FROM audit_log
+         UNION ALL SELECT id FROM sessions UNION ALL SELECT id FROM pending_registrations",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(left, ["kept"; 4]);
+}

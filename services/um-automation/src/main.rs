@@ -309,6 +309,18 @@ fn register(scheduler: &mut Scheduler, pool: &um_db::SqlitePool, config: Config)
         ),
     }
 
+    // Hourly: drop old sign-in attempts, audit entries, sessions and sign-ups. Needs nothing but the
+    // database, so it is always registered.
+    let pool_ = pool.clone();
+    scheduler.register(Job::new(
+        "maintenance",
+        Schedule::every_hours_at(1, 0),
+        move || {
+            let pool = pool_.clone();
+            async move { Ok(um_db::writes::auth::prune_auth_tables(&pool, now_ms()).await?) }
+        },
+    ));
+
     // Hourly: take back the slots quick requests have finished with.
     if roots.is_empty() {
         tracing::warn!("MEDIA_ROOTS is not set; the auto-delete job is not registered");
