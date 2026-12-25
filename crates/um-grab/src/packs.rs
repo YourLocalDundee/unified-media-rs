@@ -20,14 +20,16 @@
 //! and carries the same JavaScript-regex parity constraints. This module is the dispatch and the
 //! I/O around it.
 //!
-//! ### The pack paths gate less, and that is the reference's shape
+//! ### What the pack paths leave out
 //!
-//! `score_pack_pool` runs the hard gates and scores, and that is all. No scope filter — the pool
-//! was already narrowed by title. No blocklist, no delay gate, no per-indexer daily cap: the
-//! reference's `scorePackPool` takes none of those inputs. So a pack candidate can be offered that
-//! the general path would have held back, and the caller's own gate check is what decides whether
-//! it may be committed. Reproduced rather than tightened — the confirmation flow reads
-//! `gates` per candidate and asks for an explicit override, which is where that decision belongs.
+//! `score_pack_pool` runs the hard gates (the blocklist among them), scores, and picks from what
+//! passed. There is no scope filter, because the pool was already narrowed by title, and no delay
+//! gate or per-indexer daily cap. Gated packs stay in the list with their reasons, and the
+//! confirmation flow asks for an explicit override before it takes one.
+//!
+//! This is the search behind the confirmation modal. The grab job uses
+//! [`crate::search::general_search_and_score`] for every item, as the reference's `grabItem` does:
+//! nobody looks at what the job picks, so it needs the year pin, the delay gate and the daily cap.
 
 use crate::search::keep_named;
 use serde_json::Value;
@@ -37,8 +39,8 @@ use um_jobs::sanitize;
 use um_rank::{
     arc_pack_dedupe_key, arc_pack_queries, auto_pick_score, detect_suspicious_upscale,
     evaluate_gates, filter_arc_packs, filter_season_packs, find_best_release,
-    grabber::parse_conditions, grabber::ProfileScoring, parse_release_name, season_pack_query,
-    Candidate, MediaType, TierTable,
+    grabber::parse_conditions, grabber::GateOpts, grabber::ProfileScoring, parse_release_name,
+    season_pack_query, Candidate, MediaType, TierTable,
 };
 
 use crate::context::{gate_config, ProfileContext};
@@ -124,9 +126,7 @@ fn parse_episode_numbers(raw: &str) -> Vec<i64> {
 
 /// Search for an item and score what comes back, by whichever shape its scope calls for.
 ///
-/// The read-only half of a grab: nothing is claimed, recorded or committed here. Both the grab job
-/// and the confirmation routes call this, which is the point — the ranking a user is shown in the
-/// modal is the ranking the job would act on.
+/// The read-only half of a confirmed grab: nothing is claimed, recorded or committed here.
 #[allow(clippy::too_many_arguments)]
 pub async fn search_candidates_for_item(
     pool: &SqlitePool,
@@ -154,7 +154,7 @@ pub async fn search_candidates_for_item(
             );
             let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
             let kept = filter_arc_packs(&titles, &episodes);
-            let decision = score_pack_pool(pool, item, &results, &kept, tiers).await?;
+            let decision = score_pack_pool(pool, item, &results, &kept, tiers, blocked).await?;
             Ok(SearchedCandidates { results, decision })
         }
         SearchShape::SeasonPack(season) => {
@@ -166,7 +166,7 @@ pub async fn search_candidates_for_item(
             );
             let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
             let kept = filter_season_packs(&titles, season);
-            let decision = score_pack_pool(pool, item, &results, &kept, tiers).await?;
+            let decision = score_pack_pool(pool, item, &results, &kept, tiers, blocked).await?;
             Ok(SearchedCandidates { results, decision })
         }
         SearchShape::General => {
@@ -221,18 +221,19 @@ async fn arc_pack_search(
     union
 }
 
-/// Score an already-narrowed pack pool: hard gates and rank, nothing else.
+/// Score an already-narrowed pack pool and pick from the packs that pass the hard gates.
 ///
 /// `kept` indexes into `results`; everything outside it was filtered out by title and is not
 /// reported, matching the reference, which scores only the narrowed pool.
 ///
-/// See the module note for why the blocklist, the delay gate and the indexer cap are absent.
+/// See the module note for why the delay gate and the indexer cap are absent.
 async fn score_pack_pool(
     pool: &SqlitePool,
     item: &um_models::MonitoredItem,
     results: &[SearchResult],
     kept: &[usize],
     tiers: &TierTable,
+    blocked: &std::collections::HashSet<String>,
 ) -> anyhow::Result<Decision> {
     if kept.is_empty() {
         return Ok(Decision {
@@ -264,9 +265,6 @@ async fn score_pack_pool(
         })
         .collect();
 
-    // No blocklist here: `scorePackPool` takes none, so a blocked hash is still offered and the
-    // caller's gate check is what stops it being committed.
-    let empty = std::collections::HashSet::new();
     let mut scored: Vec<ScoredCandidate> = candidates
         .iter()
         .zip(kept.iter().copied())
@@ -278,12 +276,12 @@ async fn score_pack_pool(
                     candidate,
                     &conditions,
                     scoring,
-                    &profile.language,
-                    &profile.audio_mode,
+                    &item.language,
+                    &item.audio_mode,
                     Some(MediaType::Tv),
                 ),
                 selected: false,
-                gates: evaluate_gates(candidate, gates, &empty),
+                gates: evaluate_gates(candidate, gates, blocked),
                 upscale_warning: detect_suspicious_upscale(
                     meta.resolution.as_deref(),
                     MediaType::Tv,
@@ -300,9 +298,13 @@ async fn score_pack_pool(
         &candidates,
         &conditions,
         scoring,
-        &profile.language,
-        None,
-        &profile.audio_mode,
+        &item.language,
+        Some(GateOpts {
+            media_type: MediaType::Tv,
+            config: gates,
+            blocked,
+        }),
+        &item.audio_mode,
         Some(MediaType::Tv),
     );
     let best = best_local.map(|local| kept[local]);
@@ -332,8 +334,8 @@ async fn score_pack_pool(
 ///
 /// * **Hard gates are applied first.** A covering pack is committed without anyone confirming it,
 ///   so a sample, an oversized release, a dead one or a blocklisted hash must never be chosen.
-///   That is the opposite of `score_pack_pool`, which keeps gated candidates so the
-///   confirmation modal can offer them behind an override.
+///   `score_pack_pool` keeps gated candidates in its list so the confirmation modal can offer
+///   them behind an override; nothing offers these.
 /// * **The pool is not narrowed by title.** `select_covering_packs` reads the range out of each
 ///   title itself, so pre-filtering would only hide packs from it.
 ///
@@ -369,7 +371,6 @@ pub async fn find_covering_packs(
         formats: &profile.formats,
         tiers,
     };
-    // The blocklist is consulted here, unlike the preview path: nothing confirms these.
     let blocked = crate::context::blocklist(pool).await?;
 
     let candidates: Vec<um_rank::PackCandidate<'_, SearchResult>> = results

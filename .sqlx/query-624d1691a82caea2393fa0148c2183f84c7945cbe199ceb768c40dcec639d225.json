@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT\n            id                    AS \"id!: i64\",\n            tmdb_id,\n            tvdb_id,\n            type                  AS \"type!: String\",\n            title,\n            year,\n            quality_profile_id,\n            root_path,\n            monitored,\n            status,\n            created_at,\n            updated_at,\n            download_completed_at,\n            scope_type,\n            scope_seasons,\n            scope_episodes,\n            monitor_future,\n            language,\n            scope_label,\n            scope_key,\n            audio_mode,\n            last_upgrade_scan_at,\n            alternative_titles\n        FROM monitored_items\n        WHERE status = 'wanted' AND monitored = 1\n        ORDER BY created_at\n        LIMIT ?\n        ",
+  "query": "\n        SELECT\n            id                    AS \"id!: i64\",\n            tmdb_id,\n            tvdb_id,\n            type                  AS \"type!: String\",\n            title,\n            year,\n            quality_profile_id,\n            root_path,\n            monitored,\n            status,\n            created_at,\n            updated_at,\n            download_completed_at,\n            scope_type,\n            scope_seasons,\n            scope_episodes,\n            monitor_future,\n            language,\n            scope_label,\n            scope_key,\n            audio_mode,\n            last_upgrade_scan_at,\n            alternative_titles\n        FROM monitored_items\n        WHERE status = 'wanted' AND monitored = 1\n        ORDER BY updated_at, id\n        LIMIT ?\n        ",
   "describe": {
     "columns": [
       {
@@ -148,5 +148,5 @@
       true
     ]
   },
-  "hash": "ad5a29229bac1f92d76ce141e3ded26031a11b462b39db8e43d4680cf83ef10a"
+  "hash": "624d1691a82caea2393fa0148c2183f84c7945cbe199ceb768c40dcec639d225"
 }

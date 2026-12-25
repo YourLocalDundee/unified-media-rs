@@ -45,6 +45,7 @@ use um_auth::extract::{MaybeSession, RequireAdmin, RequireUser};
 use um_auth::middleware::now_ms;
 use um_auth::session::SessionData;
 use um_clients::download::AddTorrentPayload;
+use um_clients::indexer::infohash::resolve_info_hash;
 use um_clients::tmdb::MediaKind;
 use um_db::queries::requests_api::RequestRecord;
 use um_db::writes::monitored_items::NewItem;
@@ -614,6 +615,7 @@ async fn try_auto_approve(
             scope_key: &scope_key,
             scope_seasons: request.scope_seasons.as_deref(),
             scope_episodes: request.scope_episodes.as_deref(),
+            scope_label: None,
             monitor_future: request.monitor_future.unwrap_or(0) != 0,
             language: &request.language,
             audio_mode: &request.audio_mode,
@@ -869,6 +871,7 @@ async fn approve_pending(
             scope_key: &scope_key,
             scope_seasons: request.scope_seasons.as_deref(),
             scope_episodes: request.scope_episodes.as_deref(),
+            scope_label: None,
             monitor_future: request.monitor_future.unwrap_or(0) != 0,
             language: &request.language,
             audio_mode: &request.audio_mode,
@@ -1000,13 +1003,13 @@ async fn place_preferred(
         .ok_or_else(|| anyhow::anyhow!("no download client is configured"))?;
     client
         .add_torrent(&AddTorrentPayload {
-            urls: Some(url),
+            urls: Some(url.clone()),
             category: Some(media_type.to_string()),
             ..AddTorrentPayload::default()
         })
         .await?;
 
-    let info_hash = field("infoHash");
+    let info_hash = resolve_info_hash(Some(&field("infoHash")), &url, "");
     let release_title = field("releaseTitle");
     let indexer_name = field("indexerName");
     um_db::writes::grab_history::record(
@@ -1309,7 +1312,7 @@ async fn place_override(
         item.id,
         &text("indexerName", "manual"),
         &text("title", "manual override"),
-        &text("infoHash", ""),
+        &resolve_info_hash(Some(&text("infoHash", "")), url, ""),
         now,
     )
     .await
@@ -1334,55 +1337,15 @@ async fn re_search(state: &AppState, item: &um_models::MonitoredItem) -> Respons
         return error(StatusCode::SERVICE_UNAVAILABLE, "No indexer is configured");
     };
 
-    let now = now_ms();
-    let shared = match um_grab::shared_inputs(&state.pool).await {
-        Ok(shared) => shared,
-        Err(err) => return server_error("loading the grab inputs", err),
-    };
-    let searched = match um_grab::search_candidates_for_item(
-        &state.pool,
-        indexer,
-        item,
-        &shared.tiers,
-        &shared.blocked,
-        &shared.capped,
-        now,
-    )
-    .await
-    {
-        Ok(searched) => searched,
-        Err(err) => return server_error("searching for a release", err),
-    };
-
-    let winner = searched.decision.best.map(|index| &searched.results[index]);
-    if let Err(err) = um_grab::record_results(
-        &state.pool,
-        item.id,
-        &searched.results,
-        &searched.decision.scored,
-        winner,
-        searched.decision.skip_reason,
-        now,
-    )
-    .await
-    {
-        return server_error("recording a re-search", err);
-    }
-
-    let Some(release) = winner else {
-        return Json(json!({ "status": "not_found" })).into_response();
-    };
-
-    let Some(client) = state.downloads.as_ref() else {
+    let Some(downloads) = state.downloads.as_ref() else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "No download client is configured",
         );
     };
-    if let Err(err) = um_grab::commit(&state.pool, client.as_ref(), item, release, now).await {
-        return server_error("grabbing a release", err);
-    }
-    Json(json!({ "status": "grabbed" })).into_response()
+    let client = downloads.as_ref() as &dyn um_clients::download::DownloadClient;
+    let status = um_automation::grab::grab_now(&state.pool, indexer, client, item, now_ms()).await;
+    Json(json!({ "status": status })).into_response()
 }
 
 /// The request as it now stands, with whatever the handler wants to say alongside it.

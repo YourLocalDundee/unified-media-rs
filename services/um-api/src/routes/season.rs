@@ -45,6 +45,7 @@ use serde_json::{json, Value};
 use um_auth::extract::{MaybeSession, RequireAdmin};
 use um_auth::middleware::now_ms;
 use um_clients::download::AddTorrentPayload;
+use um_clients::indexer::infohash::resolve_info_hash;
 use um_db::writes::monitored_items::NewItem;
 use um_db::writes::requests_api::NewRequest;
 
@@ -225,12 +226,14 @@ struct GrabContext {
 }
 
 /// Create the item for a scope, with the scope columns filled in.
+#[allow(clippy::too_many_arguments)]
 async fn create_item(
     state: &AppState,
     context: &GrabContext,
     scope_type: &str,
     scope_seasons: Option<&str>,
     scope_episodes: Option<&str>,
+    scope_label: Option<&str>,
     now: i64,
 ) -> Result<i64, um_db::error::DbError> {
     let seasons_value: Option<Value> = scope_seasons.and_then(|raw| serde_json::from_str(raw).ok());
@@ -255,6 +258,7 @@ async fn create_item(
             scope_key: &scope_key,
             scope_seasons,
             scope_episodes,
+            scope_label,
             monitor_future: false,
             language: &context.language,
             audio_mode: &context.audio_mode,
@@ -311,6 +315,7 @@ async fn override_grab(
         scope.scope_type(),
         scope.seasons_json().as_deref(),
         scope.episodes_json().as_deref(),
+        scope.label(),
         now,
     )
     .await
@@ -330,7 +335,7 @@ async fn override_grab(
         item_id,
         indexer,
         release_title,
-        text("infoHash"),
+        &resolve_info_hash(Some(text("infoHash")), url, ""),
         now,
     )
     .await
@@ -360,6 +365,7 @@ async fn auto_grab(state: &AppState, context: &GrabContext, scope: &Scope) -> Re
         scope.scope_type(),
         scope.seasons_json().as_deref(),
         scope.episodes_json().as_deref(),
+        scope.label(),
         now,
     )
     .await
@@ -439,6 +445,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
         } else {
             pack.release.magnet_url.clone()
         };
+        let info_hash = resolve_info_hash(Some(&pack.release.info_hash), &url, "");
         let covered_eps: Vec<Episode> = episodes
             .iter()
             .copied()
@@ -463,6 +470,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
             "episodes",
             None,
             Some(&episodes_json(&covered_eps)),
+            scope.label(),
             now,
         )
         .await
@@ -478,7 +486,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
             item_id,
             &pack.release.indexer_name,
             &pack.release.title,
-            &pack.release.info_hash,
+            &info_hash,
             now,
         )
         .await;
@@ -502,6 +510,7 @@ async fn fan_out(state: &AppState, context: &GrabContext, scope: &Scope) -> Resp
             "episodes",
             None,
             Some(&episodes_json(std::slice::from_ref(gap))),
+            scope.label(),
             now,
         )
         .await
