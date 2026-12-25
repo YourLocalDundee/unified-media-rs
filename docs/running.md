@@ -183,6 +183,18 @@ Worth knowing when comparing behaviour, because these are choices rather than dr
   process and never kills it, so one started for a player that closed a second later keeps encoding
   to the end of the file. The cost of the change is a half-built segment cache where the runaway
   left a complete one.
+* **A transcode nobody is watching gives up its slot when another viewer needs it.** That is one
+  whose viewer has asked for no segment for two and a half minutes: gone, or paused with a full
+  buffer. While no one else is waiting it runs on. A viewer who comes back plays what was already
+  made while the film is transcoded again.
+* **Mail is never sent unencrypted**, except to a mail server on this machine (`localhost`,
+  `127.0.0.1`, `::1`). `SMTP_PORT` 465 is TLS from the start; on any other port the server has to
+  offer STARTTLS, and when it does not, nothing is sent and um-api logs `could not send mail` with
+  the reason.
+* **An indexer's download link stays in um-api**, because it can hold the account's API key. The
+  browser gets `release:` and a number in its place, which um-api turns back into the link when the
+  release is picked. They last a day and not past a restart; an older one answers 410 and the
+  search has to be made again.
 * **A request for an audio track the file does not have redirects** to the canonical `aN` URL. The
   TypeScript served a manifest transcoded under a different index than its own segment requests
   used, which meant a playlist followed by a permanent 503 on every segment in it.
