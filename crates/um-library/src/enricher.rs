@@ -207,9 +207,17 @@ async fn fill(
 
 /// Stills, titles and overviews for episodes of matched series, filling only what is missing.
 pub async fn enrich_episode_stills(pool: &SqlitePool, tmdb: &TmdbClient) -> sqlx::Result<Enriched> {
-    let series: Vec<MatchedSeries> = sqlx::query_as(
-        "SELECT id, tmdb_id, tmdb_episode_group FROM media_items WHERE type = 'series' AND tmdb_id IS NOT NULL",
+    // The live database has the group column and the migrations do not.
+    let has_group: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('media_items') WHERE name = 'tmdb_episode_group')",
     )
+    .fetch_one(pool)
+    .await?;
+    let series: Vec<MatchedSeries> = sqlx::query_as(if has_group {
+        "SELECT id, tmdb_id, tmdb_episode_group FROM media_items WHERE type = 'series' AND tmdb_id IS NOT NULL"
+    } else {
+        "SELECT id, tmdb_id, NULL AS tmdb_episode_group FROM media_items WHERE type = 'series' AND tmdb_id IS NOT NULL"
+    })
     .fetch_all(pool)
     .await?;
     let mut counts = Enriched::default();
