@@ -143,7 +143,7 @@ impl Harness {
             r#"for out; do :; done
 case "$out" in
   *.vtt|*.vtt.part)
-    printf 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nAn embedded line.\n' > "$out"
+    printf '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,An embedded line.\n' > "$out"
     ;;
   *)
     dir=$(dirname "$out")
@@ -406,7 +406,10 @@ async fn an_embedded_text_subtitle_is_extracted_and_served_as_webvtt() {
     assert_eq!(res.status(), 200);
     assert_eq!(res.headers()["content-type"], "text/vtt; charset=utf-8");
     assert_eq!(res.headers()["cache-control"], "public, max-age=3600");
-    assert!(res.text().await.unwrap().starts_with("WEBVTT"));
+    assert_eq!(
+        res.text().await.unwrap(),
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nAn embedded line.\n"
+    );
 }
 
 #[tokio::test]
