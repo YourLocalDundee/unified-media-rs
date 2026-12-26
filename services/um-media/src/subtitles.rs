@@ -28,65 +28,18 @@ use crate::segments::MediaId;
 /// is probably running at the same time.
 const MAX_CONCURRENT_EXTRACTIONS: usize = 2;
 
+/// Part of a cached track's name, so one written by an older [`crate::cues`] is not served. Raise
+/// it when the cues change, with the one in the player's subtitle addresses.
+const CUES_VERSION: u32 = 2;
+
 // ---------------------------------------------------------------------------
 // SRT to WebVTT
 // ---------------------------------------------------------------------------
 
-/// Convert SubRip to WebVTT.
-///
-/// The two formats differ in exactly two ways for the content this sees: WebVTT needs a `WEBVTT`
-/// header line, and it separates milliseconds with a `.` where SubRip uses a `,`. Cue text is
-/// passed through untouched, which is right for plain SubRip and is why SSA/ASS override tags
-/// survive as literal text rather than being interpreted — the same thing the old app does.
-///
-/// Line endings are normalised first, because a file written on Windows otherwise keeps its `\r`
-/// inside the cue and some players render it.
+/// Convert SubRip to WebVTT ([`crate::cues`]). A file no cue can be read from gives a track with
+/// no lines: a player given one with no header shows an error, and given an empty one shows nothing.
 pub fn srt_to_vtt(srt: &str) -> String {
-    let normalised = srt.trim().replace("\r\n", "\n").replace('\r', "\n");
-    let body = rewrite_timestamps(&normalised);
-    format!("WEBVTT\n\n{body}\n")
-}
-
-/// Replace the millisecond comma in `HH:MM:SS,mmm` with a dot.
-///
-/// Written out rather than done with a regex because the pattern is fixed-width, so the scan costs
-/// the same either way and this needs no dependency. It works on bytes and copies through `str`
-/// slices, which is safe for any input: a multi-byte character's bytes are all `>= 0x80`, so none
-/// of them can be the ASCII comma or digits matched here, and every slice boundary lands where a
-/// match was found.
-///
-/// Digits are ASCII on purpose. The JavaScript this came from used `\d` with no unicode flag, so
-/// it only ever matched `[0-9]`, and a timestamp is ASCII regardless.
-fn rewrite_timestamps(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied_to = 0;
-
-    for i in 8..bytes.len().saturating_sub(3) {
-        if bytes[i] == b','
-            && is_hms(&bytes[i - 8..i])
-            && bytes[i + 1..i + 4].iter().all(u8::is_ascii_digit)
-        {
-            out.push_str(&text[copied_to..i]);
-            out.push('.');
-            copied_to = i + 1;
-        }
-    }
-    out.push_str(&text[copied_to..]);
-    out
-}
-
-/// Whether these eight bytes are `HH:MM:SS`.
-fn is_hms(window: &[u8]) -> bool {
-    window.len() == 8
-        && window[0].is_ascii_digit()
-        && window[1].is_ascii_digit()
-        && window[2] == b':'
-        && window[3].is_ascii_digit()
-        && window[4].is_ascii_digit()
-        && window[5] == b':'
-        && window[6].is_ascii_digit()
-        && window[7].is_ascii_digit()
+    crate::cues::srt_to_vtt(srt).unwrap_or_else(|| "WEBVTT\n".to_owned())
 }
 
 /// The text of a subtitle file, whatever encoding it is in.
@@ -176,7 +129,7 @@ impl SubtitleExtractor {
     pub fn cached_path(&self, media_id: &MediaId, absolute_index: i64) -> PathBuf {
         self.cache_root
             .join(media_id.as_str())
-            .join(format!("{absolute_index}.vtt"))
+            .join(format!("{absolute_index}.{CUES_VERSION}.vtt"))
     }
 
     /// Extract one embedded text subtitle stream and return its WebVTT.
@@ -266,7 +219,8 @@ impl SubtitleExtractor {
             .arg("-i")
             .arg(file_path)
             .args(["-map", &format!("0:{absolute_index}")])
-            .args(["-c:s", "webvtt", "-f", "webvtt"])
+            // Not WebVTT: ffmpeg's drops where each line goes, and [`crate::cues`] needs it.
+            .args(["-c:s", "ass", "-f", "ass"])
             .arg(&part)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -286,24 +240,22 @@ impl SubtitleExtractor {
             });
         }
 
-        if let Err(source) = tokio::fs::rename(&part, out).await {
+        // Exit zero with nothing written happens on a stream that holds no cues.
+        let kept = async {
+            let script = tokio::fs::read(&part).await?;
+            let vtt = crate::cues::ass_to_vtt(&decode(&script));
+            tokio::fs::write(&part, &vtt).await?;
+            tokio::fs::rename(&part, out).await?;
+            Ok(vtt)
+        }
+        .await;
+        if kept.is_err() {
             let _ = tokio::fs::remove_file(&part).await;
-            return Err(ExtractError::Read {
-                path: out.to_path_buf(),
-                source,
-            });
         }
-        match tokio::fs::read_to_string(out).await {
-            Ok(vtt) => Ok(vtt),
-            Err(source) => {
-                // Exit zero with nothing written happens on a stream that holds no cues.
-                let _ = tokio::fs::remove_file(out).await;
-                Err(ExtractError::Read {
-                    path: out.to_path_buf(),
-                    source,
-                })
-            }
-        }
+        kept.map_err(|source| ExtractError::Read {
+            path: out.to_path_buf(),
+            source,
+        })
     }
 }
 
@@ -380,17 +332,15 @@ mod tests {
     fn an_empty_file_still_produces_a_valid_header() {
         // A player given a track with no header shows an error; given an empty one it shows
         // nothing, which is the better of the two.
-        assert_eq!(srt_to_vtt(""), "WEBVTT\n\n\n");
+        assert_eq!(srt_to_vtt(""), "WEBVTT\n");
     }
 
     #[test]
     fn a_timestamp_at_the_very_end_is_not_read_past() {
-        // The scan looks three bytes ahead, so a truncated file is where an index would run off.
         for truncated in ["00:00:01,", "00:00:01,0", "00:00:01,00", "00:00:01,000"] {
-            let _ = srt_to_vtt(truncated);
+            assert_eq!(srt_to_vtt(truncated), "WEBVTT\n");
+            let _ = srt_to_vtt(&format!("{truncated} --> {truncated}"));
         }
-        assert_eq!(srt_to_vtt("00:00:01,000"), "WEBVTT\n\n00:00:01.000\n");
-        assert_eq!(srt_to_vtt("00:00:01,00"), "WEBVTT\n\n00:00:01,00\n");
     }
 
     // -----------------------------------------------------------------------
@@ -440,7 +390,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bin = fake_ffmpeg(
             tmp.path(),
-            r#"printf 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi.\n' > "$out""#,
+            r#"printf '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi.\n' > "$out""#,
         );
         let ex = SubtitleExtractor::new(bin, tmp.path());
 
@@ -448,8 +398,9 @@ mod tests {
             .extract(&media_id(), Path::new("/m/f.mkv"), 3)
             .await
             .unwrap();
-        assert!(vtt.starts_with("WEBVTT"));
-        assert!(ex.cached_path(&media_id(), 3).exists());
+        assert_eq!(vtt, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi.\n");
+        let kept = std::fs::read_to_string(ex.cached_path(&media_id(), 3)).unwrap();
+        assert_eq!(kept, vtt);
     }
 
     #[tokio::test]
@@ -486,7 +437,10 @@ mod tests {
     #[tokio::test]
     async fn different_tracks_of_the_same_file_do_not_collide() {
         let tmp = tempfile::tempdir().unwrap();
-        let bin = fake_ffmpeg(tmp.path(), r#"printf 'WEBVTT\n%s\n' "$out" > "$out""#);
+        let bin = fake_ffmpeg(
+            tmp.path(),
+            r#"printf '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,%s\n' "$out" > "$out""#,
+        );
         let ex = SubtitleExtractor::new(bin, tmp.path());
 
         let three = ex
@@ -552,13 +506,29 @@ exit 1"#,
         assert!(matches!(err, ExtractError::Read { .. }), "got {err:?}");
     }
 
+    #[tokio::test]
+    async fn a_track_kept_by_an_older_version_is_not_served() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = fake_ffmpeg(tmp.path(), r#"printf '[Events]\n' > "$out""#);
+        let ex = SubtitleExtractor::new(bin, tmp.path());
+        let dir = tmp.path().join(".subs").join(media_id().as_str());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("3.vtt"), "WEBVTT\n\nstacked").unwrap();
+
+        let vtt = ex
+            .extract(&media_id(), Path::new("/m/f.mkv"), 3)
+            .await
+            .unwrap();
+        assert_eq!(vtt, "WEBVTT\n");
+    }
+
     #[test]
     fn the_subtitle_cache_is_a_dot_directory_so_eviction_skips_it() {
         let ex = SubtitleExtractor::new("ffmpeg", Path::new("/tmp/transcode"));
         let path = ex.cached_path(&media_id(), 7);
         assert_eq!(
             path,
-            Path::new("/tmp/transcode/.subs/002aa79ac574af98c87650d03cc22047/7.vtt")
+            Path::new("/tmp/transcode/.subs/002aa79ac574af98c87650d03cc22047/7.2.vtt")
         );
         // Extracted WebVTT is kilobytes next to gigabytes of segments, and regenerating it costs
         // one short ffmpeg run, so evicting it would be churn for nothing.

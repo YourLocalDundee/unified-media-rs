@@ -278,6 +278,10 @@ fn stream_for(d: &Playback, quality: Option<&Quality>, rel: i64) -> (String, boo
     }
 }
 
+/// Part of every subtitle address, so a browser asks again rather than use a copy kept from before
+/// the cues changed. Raise it with um-media's `CUES_VERSION`.
+const CUES_VERSION: u32 = 2;
+
 // Language matching: the same table and rules as um-media's `codecs` (the web crate shares no
 // crate with it), plus the reference player's preference for a default-flagged full track.
 const ISO_639_TO_1: [(&str, &str); 31] = [
@@ -1549,7 +1553,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         .subtitle_streams
         .iter()
         .map(|s| Track {
-            src: format!("/api/media/subtitles/embedded/{}/{}", data.item_id, s.index),
+            src: format!(
+                "/api/media/subtitles/embedded/{}/{}?v={CUES_VERSION}",
+                data.item_id, s.index
+            ),
             label: if !s.title.is_empty() {
                 s.title.clone()
             } else if !s.language.is_empty() {
@@ -1567,7 +1574,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         .iter()
         .flatten()
         .map(|s| Track {
-            src: format!("/api/media/subtitles/{}/{}", data.item_id, s.index),
+            src: format!(
+                "/api/media/subtitles/{}/{}?v={CUES_VERSION}",
+                data.item_id, s.index
+            ),
             label: s.label.clone(),
             lang: s.language.clone(),
             extractable: true,
@@ -1581,7 +1591,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         let mut all = base_tracks.get_value();
         extra.with(|x| {
             all.extend(x.iter().map(|(want, label, lang, at)| Track {
-                src: format!("/api/media/subtitles/want/{want}?v={at}"),
+                src: format!("/api/media/subtitles/want/{want}?v={at}-{CUES_VERSION}"),
                 label: label.clone(),
                 lang: lang.clone(),
                 extractable: true,
