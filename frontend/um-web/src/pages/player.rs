@@ -280,7 +280,7 @@ fn stream_for(d: &Playback, quality: Option<&Quality>, rel: i64) -> (String, boo
 
 /// Part of every subtitle address, so a browser asks again rather than use a copy kept from before
 /// the cues changed. Raise it with um-media's `CUES_VERSION`.
-const CUES_VERSION: u32 = 3;
+const CUES_VERSION: u32 = 4;
 
 // Language matching: the same table and rules as um-media's `codecs` (the web crate shares no
 // crate with it), plus the reference player's preference for a default-flagged full track.
@@ -2087,9 +2087,9 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let cue_style = move || {
         let p = prefs.playback.get();
         let size = match p.subtitle_size.as_str() {
-            "small" => "0.85em",
-            "large" => "1.35em",
-            _ => "1.05em",
+            "small" => "0.92em",
+            "large" => "1.47em",
+            _ => "1.14em",
         };
         let bg = match p.subtitle_bg.as_str() {
             "none" => "rgba(0,0,0,0)",
@@ -2101,7 +2101,12 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         } else {
             "#ffffff"
         };
-        format!("::cue {{ font-size: {size}; color: {colour}; background-color: {bg}; }}")
+        // The text is drawn a little smaller towards the middle, which keeps it off the edges: a TV
+        // may cut those off. The sizes above make up for it.
+        format!(
+            "::cue {{ font-size: {size}; color: {colour}; background-color: {bg}; }} \
+             video::-webkit-media-text-track-container {{ transform: scale(0.92); }}"
+        )
     };
     let video_style = move || {
         let mut s = String::new();

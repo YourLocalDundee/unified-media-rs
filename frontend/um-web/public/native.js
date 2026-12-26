@@ -20,7 +20,7 @@
     "html.native-on .native-box{visibility:visible;background:transparent !important}" +
     "html.native-on video::-webkit-media-text-track-container{display:none !important}" +
     ".native-cues{position:fixed;left:0;right:0;bottom:7%;visibility:visible;pointer-events:none;" +
-    "text-align:center;color:#fff;font:500 min(5vh,3.1vw)/1.35 sans-serif;padding:0 2%;z-index:60}" +
+    "text-align:center;color:#fff;font:500 min(4.6vh,2.85vw)/1.35 sans-serif;padding:0 2%;z-index:60}" +
     ".native-cues.top{bottom:auto;top:7%}" +
     ".native-cues>div>span{white-space:pre-line;padding:.05em .3em;-webkit-box-decoration-break:clone;" +
     "box-decoration-break:clone}";

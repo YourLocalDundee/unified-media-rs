@@ -155,9 +155,11 @@ pub fn mark(v: V, way: Way, rel: i64) {
 pub fn has_sound(v: V) -> bool {
     #[cfg(feature = "hydrate")]
     if let Some(el) = v.el() {
-        return super::player::js::get(&el.into(), "webkitAudioDecodedByteCount")
-            .and_then(|n| n.as_f64())
-            .is_none_or(|n| n > 0.0);
+        let el = el.into();
+        let decoded = |what| super::player::js::get(&el, what).and_then(|n| n.as_f64());
+        // Samsung TVs have the counters and leave both at zero, whatever is playing.
+        return decoded("webkitAudioDecodedByteCount").is_none_or(|n| n > 0.0)
+            || decoded("webkitVideoDecodedByteCount").is_none_or(|n| n <= 0.0);
     }
     true
 }

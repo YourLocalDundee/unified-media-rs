@@ -30,7 +30,7 @@ const MAX_CONCURRENT_EXTRACTIONS: usize = 2;
 
 /// Part of a cached track's name, so one written by an older [`crate::cues`] is not served. Raise
 /// it when the cues change, with the one in the player's subtitle addresses.
-const CUES_VERSION: u32 = 3;
+const CUES_VERSION: u32 = 4;
 
 // ---------------------------------------------------------------------------
 // SRT to WebVTT
@@ -528,7 +528,7 @@ exit 1"#,
         let path = ex.cached_path(&media_id(), 7);
         assert_eq!(
             path,
-            Path::new("/tmp/transcode/.subs/002aa79ac574af98c87650d03cc22047/7.3.vtt")
+            Path::new("/tmp/transcode/.subs/002aa79ac574af98c87650d03cc22047/7.4.vtt")
         );
         // Extracted WebVTT is kilobytes next to gigabytes of segments, and regenerating it costs
         // one short ffmpeg run, so evicting it would be churn for nothing.

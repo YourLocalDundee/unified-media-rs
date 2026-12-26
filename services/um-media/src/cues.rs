@@ -411,7 +411,7 @@ fn plain(text: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn render(events: Vec<Event>) -> String {
-    let events = credits_up(one_of_each(events));
+    let events = titles_once(credits_up(one_of_each(events)));
     let starts: BTreeSet<i64> = events
         .iter()
         .filter(|e| e.place == Place::Bottom)
@@ -842,6 +842,35 @@ fn lanes(mut events: Vec<Event>) -> (Vec<Event>, Vec<Event>) {
         }
     }
     (low, high)
+}
+
+/// The title of the next episode, once: a line such as `Next time: "The Hunt"` says what the cards
+/// "Next Time" and "The Hunt" beside it do.
+fn titles_once(events: Vec<Event>) -> Vec<Event> {
+    let key = |text: &str| {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let full: Vec<(i64, i64, String, String)> = events
+        .iter()
+        .filter_map(|e| {
+            let (before, title) = e.words.split_once(':')?;
+            let (before, title) = (key(before), key(title));
+            let next = before.starts_with("nexttime") || before.starts_with("nextepisode");
+            (next && !title.is_empty()).then_some((e.start, e.end, before, title))
+        })
+        .collect();
+    events
+        .into_iter()
+        .filter(|e| {
+            let own = key(&e.words);
+            !full.iter().any(|(start, end, before, title)| {
+                e.start < *end && e.end > *start && (own == *before || own == *title)
+            })
+        })
+        .collect()
 }
 
 /// Whether a sign's words are part of a longer line that is up for most of the same time: the card
@@ -1457,5 +1486,20 @@ Dialogue: 0,0:00:01.50,0:00:05.00,Default,,0,0,0,,Next episode: "The Legacy"
         assert!(got.iter().any(|c| c.ends_with(
             "00:00:04.000\nI've been blessed to accompany\nLord Sesshomaru on his travels."
         )));
+    }
+
+    #[test]
+    fn the_next_title_is_written_once() {
+        let got = srt(&[
+            (1.0, 6.0, "The Hunt"),
+            (
+                3.0,
+                5.0,
+                "Next time on Naruto Shippuden: \u{201c}The Hunt\u{201d}",
+            ),
+            (9.0, 10.0, "The Hunt"),
+        ]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].contains("Next time"));
     }
 }

@@ -1,5 +1,6 @@
 //! Checks what the subtitle conversion puts on screen, over real files:
 //!   cargo run --example cuecheck -- <list file of .srt/.ass paths> [how many of the worst to print]
+//! With CUES_OUT=<folder> the converted tracks are written there.
 //! For each moment it counts the rows at the bottom and at the top, and looks for the same line
 //! twice and for words of the original that are in no cue.
 
@@ -154,6 +155,11 @@ fn main() {
         } else {
             um_media::cues::srt_to_vtt(&raw).unwrap_or_default()
         };
+        if let Ok(dir) = std::env::var("CUES_OUT") {
+            let name = std::path::Path::new(path).with_extension("vtt");
+            let name = name.file_name().unwrap_or_default();
+            let _ = std::fs::write(std::path::Path::new(&dir).join(name), &vtt);
+        }
         tracks += 1;
         let cues = cues(&vtt);
         for (start, end, text) in said(&raw, path.ends_with(".ass")) {
