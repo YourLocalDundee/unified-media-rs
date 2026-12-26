@@ -17,6 +17,7 @@
 //! /hls/{media_id}/master.m3u8         audio track 0, for a client that predates track switching
 //! /hls/{media_id}/a{n}/master.m3u8    the manifest for track n
 //! /hls/{media_id}/a{n}/seg00001.ts    a segment of track n
+//! /hls/{media_id}/a{n}v/...          the same, with the picture as stored (init.mp4, seg00001.m4s)
 //! /hls/{media_id}/a{n}h720/...        the same two, re-encoded no taller than 720 lines
 //! ```
 
@@ -103,14 +104,18 @@ impl AudioTrack {
     }
 }
 
-/// Parse the `aN` or `aNhH` component: the audio track, and a ceiling on the output height.
+/// Parse the `aN`, `aNv` or `aNhH` component: the audio track, a ceiling on the output height, and
+/// whether the picture is kept as stored.
 ///
 /// Both live in the path because hls.js resolves segment URIs against the manifest, so a query
 /// parameter would reach the manifest request and no segment. A height off the ladder means no
 /// ceiling, as in the reference.
-fn parse_variant(raw: &str) -> Result<(AudioTrack, Option<u32>), HlsPathError> {
+fn parse_variant(raw: &str) -> Result<(AudioTrack, Option<u32>, bool), HlsPathError> {
+    if let Some(track) = raw.strip_suffix('v') {
+        return Ok((AudioTrack::parse(track)?, None, true));
+    }
     let Some((track, height)) = raw.split_once('h') else {
-        return Ok((AudioTrack::parse(raw)?, None));
+        return Ok((AudioTrack::parse(raw)?, None, false));
     };
     if height.is_empty() || !height.bytes().all(|b| b.is_ascii_digit()) {
         return Err(HlsPathError::AudioTrack);
@@ -119,12 +124,12 @@ fn parse_variant(raw: &str) -> Result<(AudioTrack, Option<u32>), HlsPathError> {
         .parse()
         .ok()
         .filter(|h: &u32| ALLOWED_HEIGHTS.contains(h));
-    Ok((AudioTrack::parse(track)?, height))
+    Ok((AudioTrack::parse(track)?, height, false))
 }
 
 /// The name of one HLS segment.
 ///
-/// Only `seg%05d.ts` — the pattern given to ffmpeg's `-hls_segment_filename`, so it is the only
+/// Only `seg%05d.ts` (or `.m4s`, when the picture is kept as stored) — the pattern given to ffmpeg's `-hls_segment_filename`, so it is the only
 /// name that can exist in the cache. Five digits is what the muxer writes; more are accepted
 /// because ffmpeg widens the field rather than wrapping once a transcode passes 99,999 segments,
 /// which a long enough file at four seconds a segment eventually does.
@@ -135,7 +140,10 @@ impl SegmentName {
     pub fn parse(raw: &str) -> Result<Self, HlsPathError> {
         let digits = raw
             .strip_prefix("seg")
-            .and_then(|rest| rest.strip_suffix(".ts"))
+            .and_then(|rest| {
+                rest.strip_suffix(".ts")
+                    .or_else(|| rest.strip_suffix(".m4s"))
+            })
             .ok_or(HlsPathError::SegmentName)?;
         if digits.len() < 5 || digits.len() > 12 || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return Err(HlsPathError::SegmentName);
@@ -148,6 +156,7 @@ impl SegmentName {
         self.0
             .trim_start_matches("seg")
             .trim_end_matches(".ts")
+            .trim_end_matches(".m4s")
             .parse()
             .unwrap_or(0)
     }
@@ -162,6 +171,8 @@ impl SegmentName {
 pub enum HlsResource {
     /// The playlist, which is regenerated as the transcode appends to it.
     Manifest,
+    /// What an fMP4 player reads before the first segment.
+    Init,
     /// One segment, which is immutable once written.
     Segment(SegmentName),
 }
@@ -171,6 +182,9 @@ impl HlsResource {
         if raw == "master.m3u8" {
             return Ok(Self::Manifest);
         }
+        if raw == "init.mp4" {
+            return Ok(Self::Init);
+        }
         SegmentName::parse(raw).map(Self::Segment)
     }
 
@@ -178,7 +192,8 @@ impl HlsResource {
     pub fn content_type(&self) -> &'static str {
         match self {
             Self::Manifest => "application/x-mpegURL",
-            Self::Segment(_) => "video/mp2t",
+            Self::Segment(name) if name.as_str().ends_with(".ts") => "video/mp2t",
+            Self::Init | Self::Segment(_) => "video/mp4",
         }
     }
 
@@ -192,7 +207,7 @@ impl HlsResource {
     pub fn cache_control(&self) -> &'static str {
         match self {
             Self::Manifest => "no-cache, no-store",
-            Self::Segment(_) => "public, max-age=31536000, immutable",
+            Self::Init | Self::Segment(_) => "public, max-age=31536000, immutable",
         }
     }
 }
@@ -204,6 +219,8 @@ pub struct HlsRequest {
     pub audio_track: AudioTrack,
     /// The tallest the picture may be, or `None` for the file's own height.
     pub max_height: Option<u32>,
+    /// The picture as stored, for a player that can show it.
+    pub keep_video: bool,
     pub resource: HlsResource,
 }
 
@@ -216,8 +233,8 @@ impl HlsRequest {
     /// handed the result to a path builder, which is the shape this is written not to have.
     pub fn parse(media_id: &str, rest: &[&str]) -> Result<Self, HlsPathError> {
         let media_id = MediaId::parse(media_id)?;
-        let ((audio_track, max_height), resource) = match rest {
-            [only] => ((AudioTrack::ZERO, None), HlsResource::parse(only)?),
+        let ((audio_track, max_height, keep_video), resource) = match rest {
+            [only] => ((AudioTrack::ZERO, None, false), HlsResource::parse(only)?),
             [variant, only] => (parse_variant(variant)?, HlsResource::parse(only)?),
             [] => return Err(HlsPathError::Shape),
             _ => return Err(HlsPathError::Shape),
@@ -226,13 +243,16 @@ impl HlsRequest {
             media_id,
             audio_track,
             max_height,
+            keep_video,
             resource,
         })
     }
 
     /// The transcode this request belongs to.
     pub fn session_key(&self) -> SessionKey {
-        SessionKey::new(self.media_id.as_str(), self.audio_track.index()).capped(self.max_height)
+        SessionKey::new(self.media_id.as_str(), self.audio_track.index())
+            .capped(self.max_height)
+            .keeping_video(self.keep_video)
     }
 
     /// Whether this is a manifest request, which is the one that may start a transcode.
@@ -249,11 +269,16 @@ impl HlsRequest {
 pub fn resolve(cache_root: &Path, req: &HlsRequest) -> PathBuf {
     let file = match &req.resource {
         HlsResource::Manifest => "master.m3u8",
+        HlsResource::Init => "init.mp4",
         HlsResource::Segment(name) => name.as_str(),
     };
     cache_root
         .join(req.media_id.as_str())
-        .join(variant_dir(req.audio_track.index(), req.max_height))
+        .join(variant_dir(
+            req.audio_track.index(),
+            req.max_height,
+            req.keep_video,
+        ))
         .join(file)
 }
 
@@ -309,6 +334,16 @@ mod tests {
             Path::new("/c").join(id).join("a1h720/seg00001.ts")
         );
 
+        // The picture as stored has its own directory, and an init file besides the segments.
+        for file in ["init.mp4", "seg00001.m4s"] {
+            let req = HlsRequest::parse(id, &["a1v", file]).unwrap();
+            assert_eq!(req.resource.content_type(), "video/mp4");
+            assert_eq!(
+                resolve(Path::new("/c"), &req),
+                Path::new("/c").join(id).join("a1v").join(file)
+            );
+        }
+
         // Off the ladder: no ceiling, and the uncapped directory.
         let req = HlsRequest::parse(id, &["a0h999", "master.m3u8"]).unwrap();
         assert_eq!(req.max_height, None);
@@ -317,7 +352,17 @@ mod tests {
             Path::new("/c").join(id).join("a0/master.m3u8")
         );
 
-        for bad in ["a0h", "h720", "a0h7x", "a0h-1", "a0h720h480", "a64h720"] {
+        for bad in [
+            "v",
+            "a0vv",
+            "a0h720v",
+            "a0h",
+            "h720",
+            "a0h7x",
+            "a0h-1",
+            "a0h720h480",
+            "a64h720",
+        ] {
             assert!(
                 HlsRequest::parse(id, &[bad, "master.m3u8"]).is_err(),
                 "{bad}"

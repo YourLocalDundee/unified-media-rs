@@ -47,6 +47,9 @@ pub enum TranscodeTier {
     FullVaapi,
     /// Tier D: re-encode the video on the CPU.
     FullSoftware,
+    /// The picture as stored, for a player that said it can show it: only the sound is re-encoded,
+    /// and not even that when it is already AAC. In fMP4 segments, which can carry HEVC and AV1.
+    KeepVideo { copy_audio: bool, hevc: bool },
 }
 
 impl TranscodeTier {
@@ -58,6 +61,7 @@ impl TranscodeTier {
             Self::AudioTranscode => "audio_transcode",
             Self::FullVaapi => "full_vaapi",
             Self::FullSoftware => "full_software",
+            Self::KeepVideo { .. } => "keep_video",
         }
     }
 
@@ -128,6 +132,17 @@ pub fn capped_tier(hw_accel: HwAccelMode) -> TranscodeTier {
     }
 }
 
+/// The tier for a player that shows the picture as stored (the `v` variant).
+pub fn keep_video_tier(video_codec: Option<&str>, audio_codec: Option<&str>) -> TranscodeTier {
+    let is = |codec: Option<&str>, names: &[&str]| {
+        codec.is_some_and(|c| names.iter().any(|n| c.eq_ignore_ascii_case(n)))
+    };
+    TranscodeTier::KeepVideo {
+        copy_audio: is(audio_codec, &["aac"]),
+        hevc: is(video_codec, &["hevc", "h265"]),
+    }
+}
+
 /// Target, peak and buffer bitrates for a height ceiling, sized for a phone's connection.
 fn bitrate_for_height(height: u32) -> (&'static str, &'static str, &'static str) {
     match height {
@@ -188,7 +203,10 @@ pub struct TranscodeRequest<'a> {
 /// being built, and `-ss` before `-i` is the fast keyframe-aligned input seek rather than the slow
 /// output seek that decodes everything up to the target and throws it away.
 pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String> {
-    let seg_file = req.cache_dir.join("seg%05d.ts");
+    let fmp4 = matches!(req.tier, TranscodeTier::KeepVideo { .. });
+    let seg_file = req
+        .cache_dir
+        .join(if fmp4 { "seg%05d.m4s" } else { "seg%05d.ts" });
     let manifest = req.cache_dir.join("master.m3u8");
 
     let mut args: Vec<String> = vec!["-y".into()];
@@ -260,9 +278,23 @@ pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String>
         TranscodeTier::Remux | TranscodeTier::AudioTranscode => {
             args.extend(["-c:v".into(), "copy".into()]);
         }
+        TranscodeTier::KeepVideo { hevc, .. } => {
+            args.extend(["-c:v".into(), "copy".into()]);
+            if hevc {
+                // The tag browsers and TVs expect; ffmpeg's default, hev1, is refused by some.
+                args.extend(["-tag:v".into(), "hvc1".into()]);
+            }
+        }
     }
 
-    if req.tier == TranscodeTier::Remux {
+    if matches!(
+        req.tier,
+        TranscodeTier::Remux
+            | TranscodeTier::KeepVideo {
+                copy_audio: true,
+                ..
+            }
+    ) {
         args.extend(["-c:a".into(), "copy".into()]);
     } else {
         // `-ac 2` downmixes surround to stereo for maximum browser compatibility. Passing
@@ -277,6 +309,14 @@ pub fn build_args(req: &TranscodeRequest<'_>, cfg: &FfmpegConfig) -> Vec<String>
         ]);
     }
 
+    if fmp4 {
+        args.extend([
+            "-hls_segment_type".into(),
+            "fmp4".into(),
+            "-hls_fmp4_init_filename".into(),
+            "init.mp4".into(),
+        ]);
+    }
     args.extend([
         "-hls_time".into(),
         cfg.hls_time.to_string(),
@@ -311,11 +351,13 @@ fn format_seek(seconds: f64) -> String {
     }
 }
 
-/// The directory one variant's segments go in: `a0`, or `a0h720` with a height ceiling.
+/// The directory one variant's segments go in: `a0`, `a0h720` with a height ceiling, or `a0v` with
+/// the picture as stored.
 ///
 /// Each audio track and each ceiling is a different encode, so none may share a directory.
-pub fn variant_dir(audio_idx: usize, max_height: Option<u32>) -> String {
+pub fn variant_dir(audio_idx: usize, max_height: Option<u32>, keep_video: bool) -> String {
     match max_height {
+        _ if keep_video => format!("a{audio_idx}v"),
         Some(h) => format!("a{audio_idx}h{h}"),
         None => format!("a{audio_idx}"),
     }
@@ -327,8 +369,10 @@ pub fn cache_dir(
     media_id: &str,
     audio_idx: usize,
     max_height: Option<u32>,
+    keep_video: bool,
 ) -> PathBuf {
-    root.join(media_id).join(variant_dir(audio_idx, max_height))
+    root.join(media_id)
+        .join(variant_dir(audio_idx, max_height, keep_video))
 }
 
 #[cfg(test)]
@@ -631,7 +675,7 @@ mod tests {
     #[test]
     fn each_variant_gets_its_own_cache_directory() {
         let root = Path::new("/tmp/transcode");
-        let dir = |audio, height| cache_dir(root, "abc123", audio, height);
+        let dir = |audio, height| cache_dir(root, "abc123", audio, height, false);
         assert_eq!(dir(0, None), Path::new("/tmp/transcode/abc123/a0"));
         assert_eq!(dir(2, None), Path::new("/tmp/transcode/abc123/a2"));
         assert_eq!(dir(0, Some(720)), Path::new("/tmp/transcode/abc123/a0h720"));
@@ -660,5 +704,36 @@ mod tests {
         );
         assert_eq!(value_after(&args, "-maxrate").as_deref(), Some("1000k"));
         assert_eq!(value_after(&args, "-b:v"), None);
+    }
+
+    #[test]
+    fn keeping_the_picture_only_touches_the_sound() {
+        let args = |video, audio| {
+            build_args(
+                &TranscodeRequest {
+                    input_path: Path::new("/m/a.mkv"),
+                    cache_dir: Path::new("/c"),
+                    tier: keep_video_tier(Some(video), Some(audio)),
+                    start_num: 0,
+                    audio_idx: 1,
+                    max_height: None,
+                    seek_sec: None,
+                },
+                &FfmpegConfig::default(),
+            )
+            .join(" ")
+        };
+        let dts = args("hevc", "dts");
+        assert!(
+            dts.contains("-map 0:a:1 -c:v copy -tag:v hvc1 -c:a aac"),
+            "{dts}"
+        );
+        assert!(dts.contains("-hls_segment_type fmp4") && dts.contains("/c/seg%05d.m4s"));
+        let aac = args("av1", "aac");
+        assert!(
+            aac.contains("-c:v copy -c:a copy") && !aac.contains("hvc1"),
+            "{aac}"
+        );
+        assert_eq!(variant_dir(1, None, true), "a1v");
     }
 }

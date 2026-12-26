@@ -33,8 +33,8 @@ use std::time::{Duration, SystemTime};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::transcode::{
-    build_args, cache_dir, capped_tier, choose_tier, FfmpegConfig, HwAccelMode, TranscodeRequest,
-    TranscodeTier,
+    build_args, cache_dir, capped_tier, choose_tier, keep_video_tier, FfmpegConfig, HwAccelMode,
+    TranscodeRequest, TranscodeTier,
 };
 
 /// Everything the runner needs that does not come from the file being played.
@@ -145,6 +145,8 @@ pub struct SessionKey {
     pub audio_idx: usize,
     /// The height ceiling, which is a different encode again.
     pub max_height: Option<u32>,
+    /// The picture as stored, which is not the encode the other variants make.
+    pub keep_video: bool,
 }
 
 impl SessionKey {
@@ -153,12 +155,19 @@ impl SessionKey {
             media_id: media_id.into(),
             audio_idx,
             max_height: None,
+            keep_video: false,
         }
     }
 
     /// The same track with a height ceiling.
     pub fn capped(mut self, max_height: Option<u32>) -> Self {
         self.max_height = max_height;
+        self
+    }
+
+    /// The same track with the picture as stored.
+    pub fn keeping_video(mut self, keep: bool) -> Self {
+        self.keep_video = keep;
         self
     }
 }
@@ -403,6 +412,7 @@ impl TranscodeRegistry {
             &key.media_id,
             key.audio_idx,
             key.max_height,
+            key.keep_video,
         )
     }
 
@@ -450,6 +460,7 @@ impl TranscodeRegistry {
         }
 
         let tier = match key.max_height {
+            _ if key.keep_video => keep_video_tier(video_codec, audio_codec),
             Some(_) => capped_tier(hw_accel),
             None => choose_tier(video_codec, audio_codec, hw_accel),
         };
@@ -808,7 +819,11 @@ async fn count_segments(dir: &Path) -> usize {
     };
     let mut count = 0;
     while let Ok(Some(item)) = read.next_entry().await {
-        if item.path().extension().is_some_and(|ext| ext == "ts") {
+        if item
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "ts" || ext == "m4s")
+        {
             count += 1;
         }
     }

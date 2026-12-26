@@ -38,6 +38,10 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.0")
 
+    // Sound (and picture) decoders for what the device has none for: AC3, EAC3, DTS. The number
+    // before the dash is the media3 version it is built for. GPL-3.0.
+    implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.0-0.15.0")
+
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Not androidx.car.app: with it Android Auto may class this as a Car App Library app, and

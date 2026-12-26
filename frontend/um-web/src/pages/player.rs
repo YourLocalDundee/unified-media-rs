@@ -26,6 +26,8 @@ use leptos_router::hooks::{use_navigate, use_params_map};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::native_play::{self, ways, Way};
+
 use crate::{
     api,
     dialog::{close_outside, focus_trap},
@@ -108,6 +110,7 @@ pub struct Playback {
     /// Where the opening is, in seconds, when the server knows.
     pub intro_start: Option<f64>,
     pub intro_end: Option<f64>,
+    pub video_codec: Option<String>,
     pub native_width: i64,
     pub native_height: i64,
     pub available_qualities: Vec<Quality>,
@@ -243,6 +246,16 @@ fn height_cap(url: &str) -> String {
             cap.to_owned()
         }
         _ => String::new(),
+    }
+}
+
+/// The address for one of the installed apps' ways of playing, and whether it is HLS. `None` for
+/// the server's own choice.
+fn way_address(id: &str, way: Way, rel: i64) -> Option<(String, bool)> {
+    match way {
+        Way::Stored | Way::Native => Some((format!("/api/media/stream/{id}"), false)),
+        Way::KeepPicture => Some((format!("/api/media/hls/{id}/a{rel}v/master.m3u8"), true)),
+        Way::Convert => None,
     }
 }
 
@@ -1020,9 +1033,42 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     // the player gets new `<track>` elements, which load their text again.
     let track_set = RwSignal::new(0u32);
     let aspect = RwSignal::new("auto".to_owned());
+    // In the installed apps: the ways this device can play the file, best first, and the one in use.
+    // Everywhere else the only one is the server's choice.
+    let ways_for = move |rel: i64| {
+        d.with_value(|d| {
+            let sound = d.audio_streams.iter().find(|a| a.rel_index == rel);
+            ways(
+                native_play::device(
+                    d.video_codec.as_deref().unwrap_or_default(),
+                    sound.map(|a| a.codec.as_str()).unwrap_or_default(),
+                ),
+                rel,
+            )
+        })
+    };
+    let way = StoredValue::new(ways_for(server_audio_rel));
+    // Counts the times a way of playing turned out not to work.
+    let way_failed = RwSignal::new(0u32);
+    // The file as stored comes first in the menu when the app can play it.
+    let mut qualities = qualities;
+    if way.with_value(|w| w[0] != Way::Convert) {
+        qualities.sort_by_key(|q| !q.is_direct);
+    }
+    let converted = StoredValue::new(qualities.iter().find(|q| !q.is_direct).cloned());
     let quality = RwSignal::new(qualities.first().cloned());
-    let active_url = RwSignal::new(data.stream_url.clone());
-    let active_hls = RwSignal::new(data.is_hls);
+    // How the chosen quality is played: only the stored file has more than one way.
+    let way_now = move || {
+        let stored = quality.with_untracked(|q| q.as_ref().is_some_and(|q| q.is_direct));
+        way.with_value(|w| w.first().copied().filter(|_| stored))
+            .unwrap_or(Way::Convert)
+    };
+    let (first_url, first_hls) = d.with_value(|d| {
+        way_address(&d.item_id, way_now(), server_audio_rel)
+            .unwrap_or_else(|| (d.stream_url.clone(), d.is_hls))
+    });
+    let active_url = RwSignal::new(first_url);
+    let active_hls = RwSignal::new(first_hls);
     let active_sub = RwSignal::new(-1i64);
     let sub_menu = RwSignal::new(false);
     let sub_search = RwSignal::new(false);
@@ -1277,10 +1323,11 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             if gen > Some(1) {
                 track_set.update(|n| *n += 1);
             }
+            native_play::mark(v, way_now(), audio_rel.get_untracked());
             v.set_src(&url);
             loading.set(false);
             v.play(move || {
-                let _ = playing.try_set(false);
+                let _ = playing.try_set(!v.paused());
             });
             return;
         }
@@ -1307,7 +1354,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                             resume_target.set_value(Some((resume_seconds, 0)));
                         }
                         v.play(move || {
-                            let _ = playing.try_set(false);
+                            let _ = playing.try_set(!v.paused());
                         });
                     };
                     let on_error = move |e: hls::HlsError| {
@@ -1315,6 +1362,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                             return;
                         }
                         leptos::logging::error!("[HLS] {} {} {:?}", e.kind, e.details, e.code);
+                        if e.kind != "networkError" && way_now() == Way::KeepPicture {
+                            way_failed.update(|n| *n += 1);
+                            return;
+                        }
                         loading.set(false);
                         let msg = if e.details == "manifestLoadError" {
                             match e.code {
@@ -1369,7 +1420,7 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
                     track_set.update(|n| *n += 1);
                     loading.set(false);
                     v.play(move || {
-                        let _ = playing.try_set(false);
+                        let _ = playing.try_set(!v.paused());
                     });
                 }
                 _ => {
@@ -1415,7 +1466,8 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
             }
             let screen_h = screen_height();
             let mut selected = None;
-            if screen_h > 0.0 && screen_h < native_h as f64 * 0.75 {
+            // Not in an app that can play the file as it is: a smaller one means converting it.
+            if way_now() == Way::Convert && screen_h > 0.0 && screen_h < native_h as f64 * 0.75 {
                 selected = qualities
                     .iter()
                     .find(|q| !q.is_direct && (q.max_height as f64) <= screen_h)
@@ -1442,12 +1494,30 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
     let switch_stream = move || {
         keep_place();
         let (url, is_hls) = d.with_value(|d| {
-            quality.with_untracked(|q| stream_for(d, q.as_ref(), audio_rel.get_untracked()))
+            let rel = audio_rel.get_untracked();
+            way_address(&d.item_id, way_now(), rel)
+                .unwrap_or_else(|| quality.with_untracked(|q| stream_for(d, q.as_ref(), rel)))
         });
         active_hls.set(is_hls);
         active_url.set(url);
         retry.update(|r| *r += 1);
     };
+    // The device could not play it that way after all: the next one, from the same place.
+    Effect::new(move |seen: Option<u32>| {
+        let n = way_failed.get();
+        if seen.is_some_and(|seen| seen != n) && way.with_value(|w| w.len() > 1) {
+            way.update_value(|w| {
+                w.remove(0);
+            });
+            if way_now() == Way::Convert {
+                // The menu says what is on.
+                quality.set(converted.get_value());
+            }
+            loading.set(true);
+            switch_stream();
+        }
+        n
+    });
     let change_quality = move |q: Quality| {
         if quality.with_untracked(|now| now.as_ref() == Some(&q)) {
             return;
@@ -1462,6 +1532,15 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         }
         audio_rel.set(rel);
         audio_menu.set(false);
+        let was = way_now();
+        way.set_value(ways_for(rel));
+        // The TV switches the sound of the file it is playing, without starting it again.
+        if was == Way::Stored
+            && way_now() == Way::Stored
+            && native_play::pick_sound(v, rel, d.with_value(|d| d.audio_streams.len()))
+        {
+            return;
+        }
         switch_stream();
     };
 
@@ -1823,6 +1902,43 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         }
         resolution.set(v.size());
         rate.set(v.rate());
+        if way_now() == Way::Stored
+            && !native_play::pick_sound(
+                v,
+                audio_rel.get_untracked(),
+                d.with_value(|d| d.audio_streams.len()),
+            )
+        {
+            way_failed.update(|n| *n += 1);
+            return;
+        }
+        if way_now() == Way::Stored {
+            // Some devices say they have a Dolby decoder and then play the picture in silence.
+            let gen = stream_gen.get_value();
+            leptos::task::spawn_local(async move {
+                let mut heard_from = None::<f64>;
+                loop {
+                    crate::browser::sleep(1000).await;
+                    if !is_alive() || stream_gen.try_get_value() != Some(gen) {
+                        return;
+                    }
+                    if v.paused() || v.time() <= 0.0 {
+                        continue;
+                    }
+                    if native_play::has_sound(v) {
+                        return;
+                    }
+                    let from = *heard_from.get_or_insert(v.time());
+                    if v.time() - from > 3.0 {
+                        way_failed.update(|n| *n += 1);
+                        return;
+                    }
+                    if v.time() < from {
+                        heard_from = None; // jumped back
+                    }
+                }
+            });
+        }
         if let Some(t) = pending_seek.get_value() {
             v.set_time(t);
             pending_seek.set_value(None);
@@ -1852,6 +1968,10 @@ pub fn VideoPlayer(data: Playback) -> impl IntoView {
         #[cfg(feature = "hydrate")]
         if v.error_code() == 3 && hls::live() {
             recover("");
+            return;
+        }
+        if way_now() != Way::Convert && v.error_code() != 2 {
+            way_failed.update(|n| *n += 1);
             return;
         }
         loading.set(false);

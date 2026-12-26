@@ -14,7 +14,7 @@ crates are not in the offline cargo cache. The working copy is `D:\Dev\um-native
 export CARGO_HOME=/d/Dev/cargo PATH="/d/Dev/cargo/bin:$PATH"
 export ANDROID_HOME='D:\Dev\Android\sdk' NDK_HOME='D:\Dev\Android\sdk\ndk\30.0.16248370'
 export CARGO_TARGET_DIR=/d/Dev/cargo-target/um-native GRADLE_USER_HOME='D:\Dev\gradle-home'
-cargo tauri android build --apk --target aarch64 armv7            # release, ~11 MB, unsigned
+cargo tauri android build --apk --target aarch64 armv7            # release, ~27 MB, unsigned
 cargo tauri android build --debug --apk --target x86_64           # for the emulator
 
 # Sign the release build (the PC's Android debug key; fine for sideloading, not for a store).
@@ -39,6 +39,21 @@ giving it to anybody.
 
 Installing on a real TV: turn on Developer options → USB/Network debugging on the TV, then
 `adb connect <tv-ip>:5555`, accept the prompt on the TV, and `adb install -r out/unified-media-tv.apk`.
+
+## Playing files without converting them
+
+`gen/android/car/.../video/NativeVideo.kt` is a player of the app's own (Media3 ExoPlayer, with the
+FFmpeg decoders of `io.github.anilbeesetti:nextlib-media3ext`, GPL-3.0; its version has to match
+Media3's). It plays what the WebView cannot: AC3, EAC3 and DTS sound, and any sound track but the
+first. Its picture is behind the page, which goes see-through, so the site's own controls, subtitles
+and Skip Intro are used.
+
+The page's half is `frontend/um-web/public/native.js`, which makes that player answer for the page's
+`<video>`, and `src/pages/native_play.rs`, which picks the way to play a file: as stored in the page,
+in this player, the stored picture with converted sound, or fully converted; the next one is tried
+when one fails. The Samsung TV app uses the same list without this player.
+
+With this player on, the picture filters, zoom and the equalizer of the player tools do nothing.
 
 ## Android Auto
 

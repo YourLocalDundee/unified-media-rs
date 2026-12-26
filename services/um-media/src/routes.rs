@@ -133,7 +133,8 @@ async fn hls(
         HlsResource::Manifest => {
             serve_manifest(&state, &req, std::path::Path::new(&file_path), &query).await
         }
-        HlsResource::Segment(ref name) => serve_segment(&state, &req, name.number()).await,
+        HlsResource::Init => serve_segment(&state, &req, None).await,
+        HlsResource::Segment(ref name) => serve_segment(&state, &req, Some(name.number())).await,
     }
 }
 
@@ -175,7 +176,7 @@ async fn serve_manifest(
                 };
                 return Redirect::temporary(&format!(
                     "../{}/master.m3u8{hw}",
-                    variant_dir(track.index(), req.max_height)
+                    variant_dir(track.index(), req.max_height, req.keep_video)
                 ))
                 .into_response();
             }
@@ -222,9 +223,11 @@ async fn serve_manifest(
 }
 
 /// Serve one segment, waiting for it if the transcode has not reached it yet.
-async fn serve_segment(state: &AppState, req: &HlsRequest, number: usize) -> Response {
+async fn serve_segment(state: &AppState, req: &HlsRequest, number: Option<usize>) -> Response {
     let key = req.session_key();
-    state.registry.segment_asked(&key, number);
+    if let Some(number) = number {
+        state.registry.segment_asked(&key, number);
+    }
     let path = resolve(&state.registry.config().cache_root, req);
 
     if !state.registry.wait_for_segment(&path).await {

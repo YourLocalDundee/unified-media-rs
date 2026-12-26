@@ -106,10 +106,12 @@ pub async fn describe(
     let mut subs: Vec<Value> = Vec::new();
     let mut intro = None;
     let (mut default_audio, mut default_sub, mut audio_direct) = (0i64, -1i64, true);
+    let mut video_codec = None;
     // A probe that fails leaves the empty defaults, as the reference's did: the file may still
     // direct-play.
     if let Ok(p) = prober.probe(Path::new(&file_path)).await {
         width = p.width;
+        video_codec = p.video_codec.clone();
         intro = crate::intros::known(pool, id, &file_path, p.file_size_bytes).await;
         height = p.height;
         audio = p
@@ -233,6 +235,7 @@ pub async fn describe(
         "chapters": [],
         "introStart": intro.map(|span| span.0),
         "introEnd": intro.map(|span| span.1),
+        "videoCodec": video_codec,
         "nativeWidth": width,
         "nativeHeight": height,
         "hlsTranscodeUrl": format!("/api/media/hls/{id}/a{audio_rel}/master.m3u8"),

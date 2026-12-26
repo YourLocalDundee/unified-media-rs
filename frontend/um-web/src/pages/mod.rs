@@ -16,6 +16,7 @@ pub mod dashboard;
 pub mod downloads;
 pub mod history;
 pub mod library;
+pub mod native_play;
 pub mod player;
 pub mod player_tools;
 pub mod requests;

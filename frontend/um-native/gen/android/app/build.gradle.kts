@@ -71,6 +71,8 @@ rust {
 
 dependencies {
     implementation(project(":car"))
+    // For the @UnstableApi marker on :car's NativeVideo, which MainActivity opts in to.
+    implementation("androidx.media3:media3-common:1.11.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

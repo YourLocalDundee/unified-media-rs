@@ -38,6 +38,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <script inner_html=TV_MARK></script>
                 // TV remote control: does nothing unless the page is on a TV (or opened with ?tv=1).
                 <script src="/tv.js" defer></script>
+                // The Android app's own video player: does nothing outside that app.
+                <script src="/native.js" defer></script>
                 <AutoReload options=options.clone() />
                 <HydrationScripts options />
                 <MetaTags />
