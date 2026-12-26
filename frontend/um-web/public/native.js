@@ -20,7 +20,7 @@
     "html.native-on .native-box{visibility:visible;background:transparent !important}" +
     "html.native-on video::-webkit-media-text-track-container{display:none !important}" +
     ".native-cues{position:fixed;left:0;right:0;bottom:7%;visibility:visible;pointer-events:none;" +
-    "text-align:center;color:#fff;font:500 min(5vh,5vw)/1.35 sans-serif;padding:0 5%;z-index:60}" +
+    "text-align:center;color:#fff;font:500 min(5vh,3.3vw)/1.35 sans-serif;padding:0 5%;z-index:60}" +
     ".native-cues.top{bottom:auto;top:7%}" +
     ".native-cues>div>span{white-space:pre-line;padding:.05em .3em;-webkit-box-decoration-break:clone;" +
     "box-decoration-break:clone}";
@@ -84,6 +84,75 @@
     });
   }
 
+  // --- picture tools: the page's CSS, as numbers the app's player can use ---
+  // Each is a 3x4 colour matrix: what red, green and blue become, and what is added (0 to 1).
+  function grey(r, g, b, n) { // n: how much of the colour is left
+    var k = 1 - n;
+    return [r * k + n, g * k, b * k, 0, r * k, g * k + n, b * k, 0, r * k, g * k, b * k + n, 0];
+  }
+  var paints = {
+    brightness: function (n) { return [n, 0, 0, 0, 0, n, 0, 0, 0, 0, n, 0]; },
+    contrast: function (n) { var o = (1 - n) / 2; return [n, 0, 0, o, 0, n, 0, o, 0, 0, n, o]; },
+    invert: function (n) { var k = 1 - 2 * n; return [k, 0, 0, n, 0, k, 0, n, 0, 0, k, n]; },
+    saturate: function (n) { return grey(0.213, 0.715, 0.072, n); },
+    grayscale: function (n) { return grey(0.2126, 0.7152, 0.0722, 1 - Math.min(n, 1)); },
+    sepia: function (n) {
+      var k = 1 - Math.min(n, 1);
+      return [0.393 + 0.607 * k, 0.769 * (1 - k), 0.189 * (1 - k), 0,
+        0.349 * (1 - k), 0.686 + 0.314 * k, 0.168 * (1 - k), 0,
+        0.272 * (1 - k), 0.534 * (1 - k), 0.131 + 0.869 * k, 0];
+    },
+    "hue-rotate": function (a) {
+      var c = Math.cos(a), s = Math.sin(a);
+      return [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0,
+        0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283, 0,
+        0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0];
+    }
+  };
+  function after(a, b) { // first b, then a
+    var out = [];
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++) {
+      out.push(a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + (c === 3 ? a[r * 4 + 3] : 0));
+    }
+    return out;
+  }
+  function look(css) {
+    var out = {}, m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], same = m.join();
+    var part, parts = /([a-z-]+)\(([-\d.e]+)(%|deg|px)?\)/g;
+    while ((part = parts.exec(css.filter))) {
+      var n = parseFloat(part[2]);
+      if (part[3] === "%") n /= 100;
+      if (part[3] === "deg") n *= Math.PI / 180;
+      if (part[1] === "blur") out.blur = n;
+      else if (paints[part[1]]) m = after(paints[part[1]](n), m);
+    }
+    m = m.map(function (x) { return Math.round(x * 1e5) / 1e5; });
+    if (m.join() !== same) {
+      out.matrix = [m[0], m[1], m[2], 0, m[3] * 255, m[4], m[5], m[6], 0, m[7] * 255,
+        m[8], m[9], m[10], 0, m[11] * 255, 0, 0, 0, 1, 0];
+    }
+    var t = /^matrix\(([^)]*)\)/.exec(css.transform);
+    if (t) {
+      t = t[1].split(",").map(Number);
+      var wide = Math.hypot(t[0], t[1]);
+      out.rotate = Math.atan2(t[1], t[0]) * 180 / Math.PI;
+      out.scaleX = wide;
+      out.scaleY = wide && (t[0] * t[3] - t[1] * t[2]) / wide;
+    }
+    var side = css.objectPosition.split(" ").map(function (p) { return Math.sign(parseFloat(p) - 50); });
+    out.x = side[0] || 0; out.y = side[1] || 0;
+    return JSON.stringify(out);
+  }
+  var plain = '{"x":0,"y":0}';
+
+  // --- sound tools: player_tools.rs says what is set, before and while something plays ---
+  var sound = "";
+  window.umNativeSound = function (json) {
+    if (json === sound) return;
+    sound = json;
+    if (cur && shell.nativeSound) shell.nativeSound(json);
+  };
+
   function close(s) {
     if (cur !== s) return;
     cur = null;
@@ -99,6 +168,7 @@
     cur = s;
     s.time = 0; s.at = performance.now(); s.duration = NaN; s.playing = false; s.ready = 0;
     s.want = false; s.ended = false; s.error = null; s.size = [0, 0]; s.buffered = 0; s.fit = "";
+    s.look = plain;
     s.shown = ["", ""];
     s.box = s.el;
     while (s.box.parentElement && s.box.parentElement !== document.body &&
@@ -114,10 +184,12 @@
     s.timer = setInterval(function () {
       if (!s.el.isConnected) return close(s);
       paint(s);
-      var fit = getComputedStyle(s.el).objectFit;
+      var css = getComputedStyle(s.el), fit = css.objectFit, seen = shell.nativeLook ? look(css) : plain;
       if (fit !== s.fit) { s.fit = fit; shell.nativeFit(fit); }
+      if (seen !== s.look) { s.look = seen; shell.nativeLook(seen); }
     }, 100);
     shell.nativeOpen(url, s.track);
+    if (sound && shell.nativeSound) shell.nativeSound(sound);
     shell.nativeVolume(s.el.muted ? 0 : s.el.volume);
     s.rate = s.el.defaultPlaybackRate || 1;
     shell.nativeRate(s.rate);

@@ -86,6 +86,12 @@ class MainActivity : TauriActivity() {
     fun nativeFit(mode: String) = runOnUiThread { video?.fit(mode) }
 
     @JavascriptInterface
+    fun nativeLook(json: String) = runOnUiThread { video?.look(json) }
+
+    @JavascriptInterface
+    fun nativeSound(json: String) = runOnUiThread { video?.sound(json) }
+
+    @JavascriptInterface
     fun nativeClose() = runOnUiThread { video?.close() }
   }
 }

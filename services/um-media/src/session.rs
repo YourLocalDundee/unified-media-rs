@@ -260,6 +260,9 @@ pub enum TranscodeError {
 pub struct TranscodeRegistry {
     cfg: TranscodeConfig,
     slots: Arc<Semaphore>,
+    /// Encodes of the sound alone wait here instead: they take a small part of one core, so they
+    /// need not wait for a picture to be done, nor hold one up.
+    sound_slots: Arc<Semaphore>,
     jobs: Arc<Mutex<HashMap<SessionKey, Job>>>,
     /// Encodes begun again because an earlier one was cut short. Once each: a file ffmpeg gives up
     /// on part-way plays as far as it got, and must not be encoded afresh at every playlist reload.
@@ -267,12 +270,16 @@ pub struct TranscodeRegistry {
     asked: std::sync::Mutex<HashMap<SessionKey, Asked>>,
 }
 
+/// How many encodes of the sound alone may run at once, whatever else is running.
+const SOUND_SLOTS: usize = 3;
+
 impl TranscodeRegistry {
     pub fn new(cfg: TranscodeConfig) -> Self {
         let slots = Arc::new(Semaphore::new(cfg.max_concurrent.max(1)));
         Self {
             cfg,
             slots,
+            sound_slots: Arc::new(Semaphore::new(SOUND_SLOTS)),
             jobs: Arc::new(Mutex::new(HashMap::new())),
             restarted: std::sync::Mutex::default(),
             asked: std::sync::Mutex::default(),
@@ -367,6 +374,8 @@ impl TranscodeRegistry {
         let idle: HashMap<SessionKey, Duration> = {
             let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             jobs.keys()
+                // Those of the other kind have slots of their own.
+                .filter(|k| k.keep_video == key.keep_video)
                 .filter_map(|k| Some((k.clone(), asked.get(k)?.at.elapsed())))
                 .filter(|(_, idle)| *idle >= self.cfg.idle_limit)
                 .collect()
@@ -377,7 +386,16 @@ impl TranscodeRegistry {
         }
         // Those still in the queue would be given the slot first.
         jobs.retain(|k, job| job.is_running() || !idle.contains_key(k));
-        if jobs.values().filter(|job| job.is_running()).count() < self.cfg.max_concurrent.max(1) {
+        let slots = if key.keep_video {
+            SOUND_SLOTS
+        } else {
+            self.cfg.max_concurrent.max(1)
+        };
+        let running = jobs
+            .iter()
+            .filter(|(k, job)| k.keep_video == key.keep_video && job.is_running())
+            .count();
+        if running < slots {
             return;
         }
         let Some((longest, idle)) = idle
@@ -688,7 +706,11 @@ impl TranscodeRegistry {
         // the cap bounds concurrent *encoding* rather than concurrent spawning. Acquiring it
         // inside the task means a queued transcode is claimed in the registry straight away, which
         // is what stops a second request for the same track starting a duplicate while it waits.
-        let slots = Arc::clone(&self.slots);
+        let slots = Arc::clone(if key.keep_video {
+            &self.sound_slots
+        } else {
+            &self.slots
+        });
         let bin = self.cfg.ffmpeg_bin.clone();
         let key_owned = key.clone();
         let vaapi_device = self.cfg.ffmpeg.vaapi_device.clone();
@@ -1352,6 +1374,19 @@ exec sleep 60"#;
         ask(&reg, &new).await.expect("the second viewer");
         assert!(reg.is_active(&new).await);
         assert!(!reg.is_active(&left).await);
+    }
+
+    #[tokio::test]
+    async fn sound_alone_does_not_wait_for_a_picture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = one_slot(tmp.path(), ENDLESS);
+        let (film, mut sound) = (SessionKey::new("film", 0), SessionKey::new("sound", 0));
+        sound.keep_video = true;
+        ask(&reg, &film).await.expect("the film");
+        reg.segment_asked(&film, 0);
+        ask(&reg, &sound).await.expect("the sound");
+        assert!(reg.is_active(&film).await, "and the film goes on");
+        assert!(reg.is_active(&sound).await);
     }
 
     #[tokio::test]

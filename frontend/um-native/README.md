@@ -53,7 +53,10 @@ The page's half is `frontend/um-web/public/native.js`, which makes that player a
 in this player, the stored picture with converted sound, or fully converted; the next one is tried
 when one fails. The Samsung TV app uses the same list without this player.
 
-With this player on, the picture filters, zoom and the equalizer of the player tools do nothing.
+The player tools work with it too: `native.js` hands over the page's picture filters, zoom, turns and
+alignment (`NativeVideo.look`) and the sound settings (`SoundTools.kt`, tests run with
+`gradlew :car:testDebugUnitTest`). Two exceptions: saving a picture of the film does nothing, and the
+sound tools do nothing while the device passes the sound on undecoded to a receiver.
 
 ## Android Auto
 

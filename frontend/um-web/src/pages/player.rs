@@ -280,7 +280,7 @@ fn stream_for(d: &Playback, quality: Option<&Quality>, rel: i64) -> (String, boo
 
 /// Part of every subtitle address, so a browser asks again rather than use a copy kept from before
 /// the cues changed. Raise it with um-media's `CUES_VERSION`.
-const CUES_VERSION: u32 = 2;
+const CUES_VERSION: u32 = 3;
 
 // Language matching: the same table and rules as um-media's `codecs` (the web crate shares no
 // crate with it), plus the reference player's preference for a default-flagged full track.

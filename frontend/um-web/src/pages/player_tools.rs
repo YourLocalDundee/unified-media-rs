@@ -631,6 +631,7 @@ impl Sound {
         {
             let p = self.prefs();
             let eq_on = self.eq_on.get_untracked();
+            tell_app(&p, eq_on.then(|| self.eq.get_untracked()));
             let needed = eq_on || p.changes_sound();
             if audio::with(|_| ()).is_none() && !(needed && chain(self.v)) {
                 return;
@@ -676,6 +677,26 @@ impl Sound {
             audio::resume();
         }
     }
+}
+
+/// The same settings for the Android app's own player, which plays without the page's audio graph.
+/// Does nothing where there is none (`native.js`).
+#[cfg(feature = "hydrate")]
+fn tell_app(p: &AudioPrefs, bands: Option<[f64; 10]>) {
+    let settings = serde_json::json!({
+        "eq": bands.unwrap_or_default(),
+        "gain": p.gain.unwrap_or(1.0),
+        "pan": p.pan.unwrap_or(0.0),
+        "compressor": p.compressor_on == Some(true),
+        "normalizer": p.normalizer == Some(true),
+        "gate": if p.noise_gate == Some(true) { p.noise_gate_threshold.unwrap_or(0.05) } else { 0.0 },
+        "karaoke": p.karaoke == Some(true),
+    });
+    super::player::js::call(
+        &super::player::js::window(),
+        "umNativeSound",
+        &[settings.to_string().into()],
+    );
 }
 
 /// The saved equalizer. The old player saved only the bands.

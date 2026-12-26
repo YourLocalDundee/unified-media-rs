@@ -1,10 +1,20 @@
 package dev.minijoe.unified.video
 
+import android.content.Context
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
@@ -21,6 +31,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import dev.minijoe.unified.car.api.UnifiedApi
@@ -46,6 +58,7 @@ class NativeVideo(private val web: WebView) {
     private var track = 0
     private var trackChosen = false
     private var wantsPlay = false
+    private val tools = SoundTools()
 
     /** The last jump, play or pause the page asked for, so it can tell which reports came before it. */
     private var seq = 0
@@ -75,7 +88,7 @@ class NativeVideo(private val web: WebView) {
                 source.setDefaultRequestProperties(mapOf("Cookie" to it))
             }
         }
-        val renderers = NextRenderersFactory(web.context)
+        val renderers = Renderers(web.context, tools)
             // The device's own decoders first, FFmpeg for what it has none for.
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
@@ -97,7 +110,7 @@ class NativeVideo(private val web: WebView) {
         frame = box
         (web.parent as ViewGroup).apply {
             setBackgroundColor(Color.BLACK)
-            val at = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, android.view.Gravity.CENTER)
+            val at = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER)
             addView(box, 0, at)
         }
         web.setBackgroundColor(Color.TRANSPARENT)
@@ -151,6 +164,59 @@ class NativeVideo(private val web: WebView) {
             "cover" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
+    /** The page's sound tools: see [SoundTools.Settings]. */
+    fun sound(json: String) {
+        tools.settings = SoundTools.Settings.read(json)
+    }
+
+    /**
+     * The page's picture tools. `matrix` is a [ColorMatrix], `blur` is in the page's pixels, `x` and
+     * `y` say which side the picture is moved to (-1, 0, 1), the rest is a view's own.
+     */
+    fun look(json: String) {
+        val exo = player ?: return
+        val box = frame ?: return
+        val o = JSONObject(json)
+        val matrix = o.optJSONArray("matrix")
+        val blur = o.optDouble("blur", 0.0).toFloat() * web.resources.displayMetrics.density
+        val turned = o.optDouble("rotate", 0.0).toFloat()
+        val scaleX = o.optDouble("scaleX", 1.0).toFloat()
+        val scaleY = o.optDouble("scaleY", 1.0).toFloat()
+
+        (box.layoutParams as FrameLayout.LayoutParams).let {
+            val across = when (o.optInt("x")) { -1 -> Gravity.LEFT; 1 -> Gravity.RIGHT; else -> Gravity.CENTER_HORIZONTAL }
+            val down = when (o.optInt("y")) { -1 -> Gravity.TOP; 1 -> Gravity.BOTTOM; else -> Gravity.CENTER_VERTICAL }
+            it.gravity = across or down
+            box.layoutParams = it
+        }
+
+        // A SurfaceView is the better picture and cannot be coloured or turned.
+        val plain = matrix == null && blur == 0f && turned == 0f && scaleX == 1f && scaleY == 1f
+        var view = box.getChildAt(0)
+        if (plain != (view is SurfaceView)) {
+            box.removeAllViews()
+            view = if (plain) SurfaceView(web.context) else TextureView(web.context)
+            box.addView(view, MATCH_PARENT, MATCH_PARENT)
+            if (view is TextureView) exo.setVideoTextureView(view)
+            else exo.setVideoSurfaceView(view as SurfaceView)
+        }
+        if (view !is TextureView) return
+        view.rotation = turned
+        view.scaleX = scaleX
+        view.scaleY = scaleY
+        val paint = matrix?.let { m ->
+            Paint().apply {
+                colorFilter = ColorMatrixColorFilter(ColorMatrix(FloatArray(20) { m.getDouble(it).toFloat() }))
+            }
+        }
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        if (Build.VERSION.SDK_INT >= 31) {
+            view.setRenderEffect(
+                if (blur > 0) RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP) else null,
+            )
         }
     }
 
@@ -218,6 +284,19 @@ class NativeVideo(private val web: WebView) {
         if (error != null) message.put("error", error.errorCodeName)
         else if (missing) message.put("error", "no decoder")
         web.evaluateJavascript("window.umNativeEvent&&umNativeEvent($message)", null)
+    }
+
+    /** The device's decoders and FFmpeg's, with the sound tools before the speaker. */
+    private class Renderers(context: Context, private val tools: SoundTools) : NextRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParams: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioProcessors(arrayOf(tools))
+            .build()
     }
 
     private companion object {
